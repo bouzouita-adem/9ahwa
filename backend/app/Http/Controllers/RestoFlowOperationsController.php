@@ -1,0 +1,264 @@
+<?php
+namespace App\Http\Controllers;
+
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+use App\Support\CashLedger;
+
+/** Pack 02: private restaurant operations. No payment gateway/fiscal receipt. */
+class RestoFlowOperationsController extends Controller
+{
+    private const ROLES = ['owner', 'waiter', 'kitchen', 'bar', 'cashier'];
+
+    private function identity(Request $request, array $roles = self::ROLES): array
+    {
+        $user = $request->user();
+        abort_unless($user && $user->restaurant_id && $user->tokenCan('business')
+            && in_array($user->role, $roles, true) && $user->is_active, 403);
+        $restaurantId = (int) $user->restaurant_id;
+        abort_unless(DB::table('restaurants')->where('id', $restaurantId)
+            ->where('active', true)->exists(), 403, 'Restaurant désactivé.');
+        return [$restaurantId, $user];
+    }
+
+    public function employees(Request $request)
+    {
+        [$restaurant] = $this->identity($request, ['owner']);
+        return DB::table('users')->where('restaurant_id', $restaurant)
+            ->select('id', 'name', 'email', 'role', 'is_active', 'created_at')
+            ->orderBy('name')->get();
+    }
+
+    public function createEmployee(Request $request)
+    {
+        [$restaurant] = $this->identity($request, ['owner']);
+        $data = $request->validate([
+            'name' => 'required|string|max:100',
+            'email' => 'required|email|max:255|unique:users,email',
+            'password' => 'required|string|min:12|max:128',
+            'role' => ['required', Rule::in(['waiter', 'kitchen', 'bar', 'cashier'])],
+        ]);
+        $id = DB::table('users')->insertGetId([
+            'restaurant_id' => $restaurant, 'name' => $data['name'],
+            'email' => $data['email'], 'password' => Hash::make($data['password']),
+            'role' => $data['role'], 'is_active' => true,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        return response()->json(['id' => $id], 201);
+    }
+
+    public function updateEmployee(Request $request, int $id)
+    {
+        [$restaurant] = $this->identity($request, ['owner']);
+        $data = $request->validate(['is_active' => 'required|boolean']);
+        $query = DB::table('users')->where('restaurant_id', $restaurant)
+            ->where('id', $id)->whereIn('role', ['waiter', 'kitchen', 'bar', 'cashier']);
+        abort_unless($query->exists(), 404);
+        $query->update(['is_active' => $data['is_active'], 'updated_at' => now()]);
+        // Sessions already issued to a disabled employee stop working on the next request.
+        return response()->noContent();
+    }
+
+    private function getOpenTable(int $restaurant, int $id, bool $lock = false)
+    {
+        $query = DB::table('dining_tables')->where('restaurant_id', $restaurant)->where('id', $id);
+        if ($lock) $query->lockForUpdate();
+        $table = $query->first();
+        abort_unless($table && $table->visit_id, 409, 'Aucune session active pour cette table.');
+        return $table;
+    }
+
+    private function bill(int $restaurant, $table): array
+    {
+        // Rejected orders are not chargeable. Prices remain in integer millimes.
+        $total = (int) DB::table('restaurant_orders')
+            ->where('restaurant_id', $restaurant)->where('table_id', $table->id)
+            ->where('visit_id', $table->visit_id)->where('status', '!=', 'rejected')
+            ->sum('total_millimes');
+        $paid = (int) DB::table('table_payments')
+            ->where('restaurant_id', $restaurant)->where('table_id', $table->id)
+            ->where('visit_id', $table->visit_id)->sum('amount_millimes');
+        return ['total_millimes' => $total, 'paid_millimes' => $paid,
+            'due_millimes' => max(0, $total - $paid)];
+    }
+
+    public function operations(Request $request)
+    {
+        [$restaurant, $user] = $this->identity($request);
+        $tables = DB::table('dining_tables')->where('restaurant_id', $restaurant)
+            ->select('id', 'name', 'visit_id', 'visit_expires_at')->orderBy('id')->get();
+        $bills = [];
+        if (in_array($user->role, ['owner', 'cashier', 'waiter'], true)) {
+            foreach ($tables as $table) {
+                if ($table->visit_id) $bills[] = ['id' => $table->id, 'name' => $table->name]
+                    + $this->bill($restaurant, $table);
+            }
+        }
+        $orders = DB::table('restaurant_orders as o')
+            ->join('dining_tables as t', 't.id', '=', 'o.table_id')
+            ->where('o.restaurant_id', $restaurant)
+            ->select('o.id', 'o.status', 'o.total_millimes', 'o.created_at', 't.name as table_name')
+            ->orderByDesc('o.id')->limit(100)->get();
+        $items = DB::table('restaurant_order_items')->whereIn('order_id', $orders->pluck('id'))
+            ->select('id', 'order_id', 'name', 'quantity', 'station', 'prep_status')
+            ->get()->groupBy('order_id');
+        foreach ($orders as $order) {
+            $list = $items->get($order->id, collect());
+            if (in_array($user->role, ['kitchen', 'bar'], true)) {
+                $list = $list->where('station', $user->role);
+            }
+            $order->items = $list->values();
+        }
+        if (in_array($user->role, ['kitchen', 'bar'], true)) {
+            $orders = $orders->filter(fn($order) => $order->items->isNotEmpty())->values();
+        }
+        $requests = [];
+        if (in_array($user->role, ['owner', 'waiter', 'cashier'], true)) {
+            $query = DB::table('service_requests as sr')
+                ->join('dining_tables as t', 't.id', '=', 'sr.table_id')
+                ->where('sr.restaurant_id', $restaurant)->where('sr.status', 'open')
+                ->select('sr.id', 'sr.type', 'sr.created_at', 't.name as table_name');
+            if ($user->role === 'cashier') $query->where('sr.type', 'request_bill');
+            $requests = $query->orderBy('sr.id')->limit(100)->get();
+        }
+        return ['role' => $user->role, 'cash_drawers' => in_array($user->role, ['owner', 'cashier'], true)
+                ? DB::table('cash_drawers')->where('restaurant_id', $restaurant)->where('active', true)
+                    ->select('id', 'name', 'is_default')->orderByDesc('is_default')->orderBy('id')->get()
+                : [], 'restaurant' => DB::table('restaurants')->where('id', $restaurant)->value('name'),
+            'orders' => $orders, 'requests' => $requests, 'bills' => $bills];
+    }
+
+    public function transition(Request $request, int $id)
+    {
+        [$restaurant] = $this->identity($request, ['owner', 'waiter']);
+        $data = $request->validate(['status' => ['required', Rule::in(['accepted', 'rejected', 'served'])]]);
+        DB::transaction(function () use ($restaurant, $id, $data) {
+            $query = DB::table('restaurant_orders')->where('restaurant_id', $restaurant)->where('id', $id);
+            $order = $query->lockForUpdate()->first();
+            abort_unless($order, 404);
+            $allowed = ['pending' => ['accepted', 'rejected'], 'accepted' => ['rejected'], 'ready' => ['served']];
+            abort_unless(in_array($data['status'], $allowed[$order->status] ?? [], true), 409,
+                'Transition non autorisée.');
+            $query->update(['status' => $data['status'], 'updated_at' => now()]);
+        });
+        return response()->noContent();
+    }
+
+    public function markItemReady(Request $request, int $itemId)
+    {
+        [$restaurant, $user] = $this->identity($request, ['owner', 'kitchen', 'bar']);
+        DB::transaction(function () use ($restaurant, $user, $itemId) {
+            $item = DB::table('restaurant_order_items as i')
+                ->join('restaurant_orders as o', 'o.id', '=', 'i.order_id')
+                ->where('o.restaurant_id', $restaurant)->where('i.id', $itemId)
+                ->select('i.id', 'i.order_id', 'i.station', 'i.prep_status', 'o.status')
+                ->first();
+            abort_unless($item, 404);
+            abort_unless($user->role === 'owner' || $item->station === $user->role, 403);
+            // Serialize all item completion for a single order using an order lock.
+            $order = DB::table('restaurant_orders')->where('restaurant_id', $restaurant)
+                ->where('id', $item->order_id)->lockForUpdate()->first();
+            abort_unless($order && in_array($order->status, ['accepted', 'preparing'], true), 409,
+                'La commande doit être acceptée avant préparation.');
+            DB::table('restaurant_order_items')->where('id', $itemId)->update(['prep_status' => 'ready']);
+            $remaining = DB::table('restaurant_order_items')->where('order_id', $item->order_id)
+                ->where('prep_status', '!=', 'ready')->exists();
+            DB::table('restaurant_orders')->where('id', $item->order_id)
+                ->update(['status' => $remaining ? 'preparing' : 'ready', 'updated_at' => now()]);
+        });
+        return response()->noContent();
+    }
+
+    public function updateServiceRequest(Request $request, int $id)
+    {
+        [$restaurant, $user] = $this->identity($request, ['owner', 'waiter', 'cashier']);
+        $query = DB::table('service_requests')->where('restaurant_id', $restaurant)
+            ->where('id', $id)->where('status', 'open');
+        if ($user->role === 'cashier') $query->where('type', 'request_bill');
+        abort_unless($query->exists(), 404);
+        $query->update(['status' => 'resolved', 'updated_at' => now()]);
+        return response()->noContent();
+    }
+
+    public function requestService(Request $request, string $token)
+    {
+        $data = $request->validate([
+            'pin' => 'required|string|regex:/^[0-9]{6}$/',
+            'type' => ['required', Rule::in(['call_server', 'request_bill'])],
+        ]);
+        DB::transaction(function () use ($token, $data) {
+            $table = DB::table('dining_tables')->where('qr_token', $token)->lockForUpdate()->first();
+            abort_unless($table && $table->visit_id && $table->visit_expires_at && $table->pin_hash
+                && now()->lt(\Illuminate\Support\Carbon::parse($table->visit_expires_at))
+                && Hash::check($data['pin'], $table->pin_hash), 422,
+                'Session inactive ou PIN incorrect.');
+            abort_unless(DB::table('restaurants')->where('id', $table->restaurant_id)
+                ->where('active', true)->exists(), 404);
+            $exists = DB::table('service_requests')->where('restaurant_id', $table->restaurant_id)
+                ->where('table_id', $table->id)->where('visit_id', $table->visit_id)
+                ->where('type', $data['type'])->where('status', 'open')->exists();
+            abort_if($exists, 409, 'Demande déjà transmise.');
+            DB::table('service_requests')->insert([
+                'restaurant_id' => $table->restaurant_id, 'table_id' => $table->id,
+                'visit_id' => $table->visit_id, 'type' => $data['type'], 'status' => 'open',
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
+        });
+        return response()->json(['message' => 'Demande transmise.'], 201);
+    }
+
+    public function pay(Request $request, int $tableId)
+    {
+        [$restaurant, $user] = $this->identity($request, ['owner', 'cashier']);
+        $data = $request->validate([
+            'request_id' => 'required|uuid',
+            'amount_millimes' => 'required|integer|min:1|max:100000000',
+            'method' => ['required', Rule::in(['cash', 'card_terminal'])],
+            'cash_drawer_id' => 'nullable|integer|min:1',
+        ]);
+        return DB::transaction(function () use ($restaurant, $user, $tableId, $data) {
+            $drawerId = null;
+            if ($data['method'] === 'cash') {
+                DB::table('restaurants')->where('id', $restaurant)->lockForUpdate()->first();
+                $default = CashLedger::ensureDefaultDrawer($restaurant);
+                $drawerId = (int) ($data['cash_drawer_id'] ?? $default->id);
+                abort_unless(DB::table('cash_drawers')->where('restaurant_id', $restaurant)
+                    ->where('id', $drawerId)->where('active', true)->lockForUpdate()->first(),
+                    422, 'Caisse invalide ou inactive.');
+            } else {
+                abort_if(!empty($data['cash_drawer_id']), 422,
+                    'Un paiement TPE ne peut pas être affecté à une caisse espèces.');
+            }
+            $table = $this->getOpenTable($restaurant, $tableId, true);
+            // A repeated request must be identical: no double payment on retries.
+            $existing = DB::table('table_payments')->where('restaurant_id', $restaurant)
+                ->where('request_id', $data['request_id'])->first();
+            if ($existing) {
+                abort_unless((int) $existing->table_id === $tableId && $existing->visit_id === $table->visit_id
+                    && (int) $existing->amount_millimes === $data['amount_millimes']
+                    && $existing->method === $data['method']
+                    && (int) ($existing->cash_drawer_id ?? 0) === (int) ($drawerId ?? 0), 409);
+                return ['id' => $existing->id, 'duplicate' => true] + $this->bill($restaurant, $table);
+            }
+            // Cashier must not accept money against pending/unfinished orders.
+            $unfinished = DB::table('restaurant_orders')->where('restaurant_id', $restaurant)
+                ->where('table_id', $tableId)->where('visit_id', $table->visit_id)
+                ->whereNotIn('status', ['served', 'rejected'])->exists();
+            abort_if($unfinished, 409, 'Commandes non servies : encaissement impossible.');
+            $bill = $this->bill($restaurant, $table);
+            abort_unless($data['amount_millimes'] <= $bill['due_millimes'], 422,
+                'Montant supérieur au reste dû.');
+            $paymentId = DB::table('table_payments')->insertGetId([
+                'restaurant_id' => $restaurant, 'table_id' => $tableId,
+                'visit_id' => $table->visit_id, 'request_id' => $data['request_id'],
+                'amount_millimes' => $data['amount_millimes'], 'method' => $data['method'],
+                'recorded_by' => $user->id, 'cash_drawer_id' => $drawerId,
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
+            return ['id' => $paymentId, 'duplicate' => false] + $this->bill($restaurant, $table);
+        });
+    }
+}
