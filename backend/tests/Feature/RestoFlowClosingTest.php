@@ -22,7 +22,7 @@ final class RestoFlowClosingTest extends TestCase
         DB::purge('sqlite');
         $this->assertSame(':memory:', DB::connection()->getDatabaseName());
         CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-11-24 12:00:00', 'Africa/Tunis'));
-        Artisan::call('migrate:fresh', ['--force' => true]);
+        $this->artisan('migrate', ['--database' => 'sqlite'])->assertSuccessful();
         Artisan::call('db:seed', ['--class' => 'Database\\Seeders\\RestoFlowDemoSeeder', '--force' => true]);
     }
 

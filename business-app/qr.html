@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>RestoFlow — QR table</title>
+    <style>
+      body { font: 16px system-ui; text-align: center; padding: 24px; color: #163d34; }
+      input { padding: 10px; width: min(80%, 360px); }
+      button { padding: 10px; }
+      canvas { display: block; margin: 24px auto; }
+      canvas[hidden] { display: none; }
+      p { overflow-wrap: anywhere; }
+      @media print { form, button { display: none; } }
+    </style>
+  </head>
+  <body>
+    <h1>RestoFlow · Menu</h1>
+    <form>
+      <label>Adresse du menu<br><input id="base" type="url" required></label>
+      <button>Générer</button>
+    </form>
+    <canvas id="canvas" hidden></canvas>
+    <p id="link" aria-live="polite"></p>
+    <button id="print" type="button" disabled>Imprimer</button>
+    <script src="/qr-lib.js"></script>
+    <script type="module" src="/src/qr.ts"></script>
+  </body>
+</html>

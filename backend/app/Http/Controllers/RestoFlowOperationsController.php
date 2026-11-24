@@ -1,6 +1,7 @@
 <?php
 namespace App\Http\Controllers;
 
+use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -59,6 +60,65 @@ class RestoFlowOperationsController extends Controller
         abort_unless($query->exists(), 404);
         $query->update(['is_active' => $data['is_active'], 'updated_at' => now()]);
         // Sessions already issued to a disabled employee stop working on the next request.
+        return response()->noContent();
+    }
+
+    /**
+     * Reset a staff member's password, authenticated by the owner's current password.
+     *
+     * - Owner only. Target must belong to the same restaurant.
+     * - Only non-owner, non-super_admin roles are reachable (whereIn guard).
+     * - Owner re-authentication is required: a valid 8-hour session token is not
+     *   sufficient on its own for a password-change action.
+     * - All existing Sanctum tokens for the target employee are revoked immediately
+     *   so any active sessions are invalidated.
+     * - Throttled at 5 attempts per owner per hour by the named rate
+     *   limiter registered in AppServiceProvider; throttle key is user-based,
+     *   not IP-based, to remain effective behind NAT/shared IPs.
+     *
+     * POST /api/business/employees/{id}/reset-password
+     */
+    public function resetEmployeePassword(Request $request, int $id)
+    {
+        [$restaurant, $owner] = $this->identity($request, ['owner']);
+
+        $data = $request->validate([
+            'current_password' => 'required|string|max:255',
+            'password'         => [
+                'bail', 'required', 'string', 'min:12', 'max:128',
+                function (string $attribute, string $password, \Closure $fail): void {
+                    if (str_contains($password, "\0") || (Hash::getDefaultDriver() === 'bcrypt' && strlen($password) > 72)) {
+                        $fail('Le nouveau mot de passe ne peut pas être utilisé avec la configuration actuelle.');
+                    }
+                },
+            ],
+        ]);
+
+        // Re-authenticate the owner. A live session token is not sufficient
+        // for a password-mutation action — the owner must prove knowledge of
+        // their current credential at this moment.
+        abort_unless(
+            Hash::check($data['current_password'], $owner->password),
+            403,
+            'Mot de passe propriétaire incorrect.'
+        );
+
+        // The target must be a staff member (waiter/kitchen/bar/cashier) in
+        // the same restaurant. Owner and super_admin roles are excluded by the
+        // whereIn clause, so an owner cannot escalate or accidentally reset
+        // another owner's credentials through this endpoint.
+        DB::transaction(function () use ($restaurant, $id, $data) {
+            $target = User::query()
+                ->where('restaurant_id', $restaurant)
+                ->whereIn('role', ['waiter', 'kitchen', 'bar', 'cashier'])
+                ->lockForUpdate()
+                ->findOrFail($id);
+
+            $target->password = Hash::make($data['password']);
+            $target->save();
+            $target->tokens()->delete();
+        });
+
         return response()->noContent();
     }
 

@@ -16,6 +16,7 @@ const label:Record<string,string>={call_server:'Appel serveur',request_bill:"Dem
 export default function Operations({token,role,onLogout,mode='all'}:Props){
  const [data,setData]=useState<Snapshot|null>(null)
  const [employees,setEmployees]=useState<Employee[]>([])
+ const [resetTarget,setResetTarget]=useState<Employee|null>(null)
  const [error,setError]=useState('')
  const [notice,setNotice]=useState('')
  const [busy,setBusy]=useState(false)
@@ -69,6 +70,20 @@ export default function Operations({token,role,onLogout,mode='all'}:Props){
   const ok=await perform('/business/employees','POST',{name:fd.get('name'),email:fd.get('email'),password:fd.get('password'),role:fd.get('role')})
   if(ok){form.reset();await refreshEmployees()}
  }
+ async function resetEmployeePassword(e:FormEvent<HTMLFormElement>, employee:Employee){
+  e.preventDefault()
+  const form=e.currentTarget
+  const fields=new FormData(form)
+  form.reset()
+  setBusy(true);setError('');setNotice('')
+  try{
+   await api(`/business/employees/${employee.id}/reset-password`,'POST',{
+    current_password:fields.get('current_password'),password:fields.get('password'),
+   },token)
+   setResetTarget(null)
+   setNotice('Mot de passe réinitialisé. Les sessions de cet employé ont été révoquées.')
+  }catch(e){setError(errorText(e))}finally{setBusy(false)}
+ }
  return <div className="stack">
   {!isOwner&&<header className="top"><div><div className="eyebrow">RestoFlow · Personnel</div><h1>{data?.restaurant??'Espace de travail'}</h1><p>Connecté en tant que {label[role]??role}</p></div><button className="secondary" onClick={onLogout}>Déconnexion</button></header>}
   {error&&<div className="error" role="alert">{error}</div>}
@@ -108,7 +123,27 @@ export default function Operations({token,role,onLogout,mode='all'}:Props){
     <div className="stack"><label>Nom</label><input name="name" required maxLength={100}/><label>Email</label><input name="email" type="email" required/></div>
     <div className="stack"><label>Rôle</label><select name="role"><option value="waiter">Serveur</option><option value="kitchen">Cuisine</option><option value="bar">Bar</option><option value="cashier">Caissier</option></select><label>Mot de passe (12 caractères minimum)</label><input name="password" type="password" minLength={12} required autoComplete="new-password"/><button disabled={busy}>Créer le compte employé</button></div>
    </form>
-   {employees.map(emp=><div className="row line" key={emp.id}><div><strong>{emp.name}</strong><p>{emp.email} · {label[emp.role]??emp.role}</p></div>{emp.role==='owner'?<span className="pill">Patron</span>:<button className="secondary" disabled={busy} onClick={async()=>{if(await perform(`/business/employees/${emp.id}`,'PATCH',{is_active:!Boolean(emp.is_active)}))await refreshEmployees()}}>{emp.is_active?'Désactiver':'Réactiver'}</button>}</div>)}
+   {employees.map(emp=><div className="row line" key={emp.id}>
+    <div><strong>{emp.name}</strong><p>{emp.email} · {label[emp.role]??emp.role}</p></div>
+    {emp.role==='owner'?<span className="pill">Patron</span>:<div className="row">
+     <button className="secondary" disabled={busy} onClick={async()=>{if(await perform(`/business/employees/${emp.id}`,'PATCH',{is_active:!Boolean(emp.is_active)}))await refreshEmployees()}}>{emp.is_active?'Désactiver':'Réactiver'}</button>
+     <button className="secondary" disabled={busy} onClick={()=>{setResetTarget(emp);setError('');setNotice('')}}>Réinitialiser le mot de passe</button>
+    </div>}
+   </div>)}
+   {resetTarget&&<form key={resetTarget.id} className="stack" onSubmit={e=>void resetEmployeePassword(e,resetTarget)}>
+    <h3>Réinitialiser le mot de passe de {resetTarget.name}</h3>
+    <p>Les sessions de cet employé seront fermées.</p>
+    <label>Votre mot de passe propriétaire
+     <input name="current_password" type="password" required maxLength={255} autoComplete="current-password"/>
+    </label>
+    <label>Nouveau mot de passe (12 caractères minimum)
+     <input name="password" type="password" required minLength={12} maxLength={128} autoComplete="new-password"/>
+    </label>
+    <div className="row">
+     <button disabled={busy}>Réinitialiser</button>
+     <button className="secondary" type="button" disabled={busy} onClick={()=>setResetTarget(null)}>Annuler</button>
+    </div>
+   </form>}
   </section>}
  </div>
 }

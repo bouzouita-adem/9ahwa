@@ -13,7 +13,7 @@ class RestoFlowFoundationTest extends TestCase {
         DB::purge('sqlite');
         $this->assertSame('sqlite',DB::connection()->getDriverName());
         $this->assertSame(':memory:',DB::connection()->getDatabaseName());
-        Artisan::call('migrate:fresh',['--force'=>true]);
+        $this->artisan('migrate',['--database'=>'sqlite'])->assertSuccessful();
         Artisan::call('db:seed',['--class'=>'Database\\Seeders\\RestoFlowDemoSeeder','--force'=>true]);
     }
     public function test_roles_and_restaurants_are_isolated():void {

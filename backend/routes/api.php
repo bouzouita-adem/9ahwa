@@ -27,6 +27,7 @@ Route::middleware(['auth:sanctum','throttle:120,1'])->group(function(){
         Route::get('/employees',[Ops::class,'employees']);
         Route::post('/employees',[Ops::class,'createEmployee']);
         Route::patch('/employees/{id}',[Ops::class,'updateEmployee'])->whereNumber('id');
+        Route::post('/employees/{id}/reset-password',[Ops::class,'resetEmployeePassword'])->whereNumber('id')->middleware('throttle:employee-password-reset');
         Route::patch('/operations/orders/{id}',[Ops::class,'transition'])->whereNumber('id');
         Route::post('/operations/items/{id}/ready',[Ops::class,'markItemReady'])->whereNumber('id');
         Route::post('/operations/requests/{id}/resolve',[Ops::class,'updateServiceRequest'])->whereNumber('id');

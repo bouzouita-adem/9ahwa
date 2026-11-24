@@ -20,7 +20,7 @@ class RestoFlowCashLedgerTest extends TestCase
             'database.connections.sqlite.url' => null, 'cache.default' => 'array']);
         DB::purge('sqlite');
         $this->assertSame(':memory:', DB::connection()->getDatabaseName());
-        Artisan::call('migrate:fresh', ['--force' => true]);
+        $this->artisan('migrate', ['--database' => 'sqlite'])->assertSuccessful();
         Artisan::call('db:seed', ['--class' => 'Database\\Seeders\\RestoFlowDemoSeeder', '--force' => true]);
     }
 

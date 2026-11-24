@@ -10,7 +10,31 @@ use Illuminate\Validation\ValidationException;
 class RestoFlowController extends Controller {
     private function tenant(Request $r): int { $u=$r->user(); abort_unless($u->role==='owner' && $u->restaurant_id && $u->tokenCan('business'),403); abort_unless(DB::table('restaurants')->where('id',$u->restaurant_id)->where('active',true)->exists(),403,'Restaurant désactivé'); return (int)$u->restaurant_id; }
     private function admin(Request $r): void {abort_unless($r->user()->role==='super_admin' && $r->user()->tokenCan('admin'),403);}
-    public function login(Request $r,string $space){$v=$r->validate(['email'=>'required|email|max:255','password'=>'required|string|max:255']);$u=User::where('email',$v['email'])->first();if(!$u || !Hash::check($v['password'],$u->password) || !$u->is_active || ($space==='admin' ? $u->role!=='super_admin' : !in_array($u->role,['owner','waiter','kitchen','bar','cashier'],true)))throw ValidationException::withMessages(['email'=>'Identifiants invalides.']);if($space==='business')abort_unless(DB::table('restaurants')->where('id',$u->restaurant_id)->where('active',true)->exists(),403,'Restaurant désactivé');return ['token'=>$u->createToken('restoflow-'.$space,[$space],now()->addHours(8))->plainTextToken,'user'=>$u->only(['name','email','role'])];}
+    public function login(Request $request, string $space)
+    {
+        $data = $request->validate(['email' => 'required|email|max:255', 'password' => 'required|string|max:255']);
+        $user = User::where('email', $data['email'])->first();
+        if (!$user || !Hash::check($data['password'], $user->password)) {
+            throw ValidationException::withMessages(['email' => 'Identifiants invalides.']);
+        }
+
+        return DB::transaction(function () use ($user, $space) {
+            // Serialize token issuance with password resets and recheck the verified hash.
+            $current = User::query()->lockForUpdate()->find($user->id);
+            $roles = $space === 'admin' ? ['super_admin'] : ['owner', 'waiter', 'kitchen', 'bar', 'cashier'];
+            if (!$current || $current->password !== $user->password || !$current->is_active || !in_array($current->role, $roles, true)) {
+                throw ValidationException::withMessages(['email' => 'Identifiants invalides.']);
+            }
+            if ($space === 'business') {
+                abort_unless(DB::table('restaurants')->where('id', $current->restaurant_id)->where('active', true)->exists(), 403, 'Restaurant désactivé');
+            }
+
+            return [
+                'token' => $current->createToken('restoflow-'.$space, [$space], now()->addHours(8))->plainTextToken,
+                'user' => $current->only(['name', 'email', 'role']),
+            ];
+        });
+    }
     public function logout(Request $r){$r->user()->currentAccessToken()->delete();return response()->noContent();}
     public function user(Request $r){return $r->user()->only(['id','name','email','role','restaurant_id']);}
     public function restaurants(Request $r){$this->admin($r);return DB::table('restaurants')->select('id','name','slug','active','created_at')->orderByDesc('id')->get();}
