@@ -13,7 +13,11 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        //
+        // API clients may omit Accept. Do not send unauthenticated API requests
+        // to Laravel's default login route, which is not registered in this API.
+        $middleware->redirectGuestsTo(fn (Request $request) =>
+            $request->is('api/*') ? null : route('login')
+        );
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(

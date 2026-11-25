@@ -77,6 +77,13 @@ class RestoFlowSecurityTest extends TestCase
     // CORS Tests
     // -------------------------------------------------------------------------
 
+    public function test_unauthenticated_api_request_without_accept_header_returns_json_401(): void
+    {
+        $this->call('GET', '/api/business/pack05/readiness')
+            ->assertUnauthorized()
+            ->assertExactJson(['message' => 'Unauthenticated.']);
+    }
+
     /**
      * An allowed origin receives the Access-Control-Allow-Origin response header.
      */
