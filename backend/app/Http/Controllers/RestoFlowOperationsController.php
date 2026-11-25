@@ -41,7 +41,7 @@ class RestoFlowOperationsController extends Controller
             'name' => 'required|string|max:100',
             'email' => 'required|email|max:255|unique:users,email',
             'password' => 'required|string|min:12|max:128',
-            'role' => ['required', Rule::in(['waiter', 'kitchen', 'bar', 'cashier', 'manager'])],
+            'role' => ['required', Rule::in(['waiter', 'kitchen', 'bar', 'cashier'])],
         ]);
         $id = DB::transaction(function () use ($restaurant, $request, $data) {
             $id = DB::table('users')->insertGetId([
@@ -77,6 +77,12 @@ class RestoFlowOperationsController extends Controller
                 ->whereIn('role', ['waiter', 'kitchen', 'bar', 'cashier', 'manager'])
                 ->lockForUpdate()->find($id);
             abort_unless($employee, 404);
+            if (($data['is_active'] ?? false) && $employee->role === 'manager') {
+                $acceptedInvitation = DB::table('manager_invitations')->where('restaurant_id', $restaurant)
+                    ->where('user_id', $employee->id)->whereNotNull('accepted_at')->whereNull('revoked_at')->exists();
+                abort_unless($acceptedInvitation, 422,
+                    'Un manager doit accepter une invitation avant son activation.');
+            }
             if (array_key_exists('is_active', $data)) {
                 $employee->is_active = $data['is_active'];
                 if (!$data['is_active'] && $employee->role === 'manager') {
@@ -85,6 +91,8 @@ class RestoFlowOperationsController extends Controller
             }
             $roleChanged = isset($data['role']) && $data['role'] !== $employee->role;
             if ($roleChanged) {
+                abort_if($data['role'] === 'manager', 422,
+                    'Les managers doivent être intégrés par invitation sécurisée.');
                 $oldRole = $employee->role;
                 $employee->role = $data['role'];
                 // Never carry a manager's approval credential across a role transition.

@@ -9,6 +9,7 @@ type Bill={id:number;name:string;total_millimes:number;paid_millimes:number;due_
 type ServiceRequest={id:number;type:'call_server'|'request_bill';table_name:string;created_at:string}
 type Snapshot={role:string;restaurant:string;orders:Order[];requests:ServiceRequest[];bills:Bill[];cash_drawers:{id:number;name:string;is_default:boolean}[]}
 type Employee={id:number;name:string;email:string;role:string;is_active:boolean|number}
+type ManagerInvitation={id:number;user_id:number;name:string;email:string;status:'pending'|'accepted'|'expired'|'revoked';expires_at:string;created_at:string}
 type Props={token:string;role:string;onLogout?:()=>void;mode?:'all'|'service'|'cashier'|'employees'}
 
 const label:Record<string,string>={call_server:'Appel serveur',request_bill:"Demande d’addition",kitchen:'Cuisine',bar:'Bar',cash:'Espèces',card_terminal:'TPE confirmé',manager:'Manager'}
@@ -16,6 +17,8 @@ const label:Record<string,string>={call_server:'Appel serveur',request_bill:"Dem
 export default function Operations({token,role,onLogout,mode='all'}:Props){
  const [data,setData]=useState<Snapshot|null>(null)
  const [employees,setEmployees]=useState<Employee[]>([])
+ const [invitations,setInvitations]=useState<ManagerInvitation[]>([])
+ const [invitationLink,setInvitationLink]=useState('')
  const [resetTarget,setResetTarget]=useState<Employee|null>(null)
  const [error,setError]=useState('')
  const [notice,setNotice]=useState('')
@@ -36,7 +39,7 @@ export default function Operations({token,role,onLogout,mode='all'}:Props){
  }
  async function refreshEmployees(){
   if(!isOwner||mode!=='employees')return
-  try{setEmployees(await api<Employee[]>('/business/employees','GET',undefined,token))}catch(e){setError(errorText(e))}
+  try{const [people,invites]=await Promise.all([api<Employee[]>('/business/employees','GET',undefined,token),api<ManagerInvitation[]>('/business/manager-invitations','GET',undefined,token)]);setEmployees(people);setInvitations(invites)}catch(e){setError(errorText(e))}
  }
  useEffect(()=>{let live=true
   const reload=()=>api<Snapshot>('/business/operations','GET',undefined,token).then(d=>{if(live)setData(d)}).catch(e=>{if(live)setError(errorText(e))})
@@ -69,6 +72,20 @@ export default function Operations({token,role,onLogout,mode='all'}:Props){
   e.preventDefault();const form=e.currentTarget;const fd=new FormData(form)
   const ok=await perform('/business/employees','POST',{name:fd.get('name'),email:fd.get('email'),password:fd.get('password'),role:fd.get('role')})
   if(ok){form.reset();await refreshEmployees()}
+ }
+ async function inviteManager(e:FormEvent<HTMLFormElement>){
+  e.preventDefault();const form=e.currentTarget;const fd=new FormData(form);setBusy(true);setError('');setNotice('');setInvitationLink('')
+  try{
+   const result=await api<{invitation_token:string}>('/business/manager-invitations','POST',{
+    name:fd.get('manager_name'),email:fd.get('manager_email'),current_password:fd.get('owner_password')
+   },token)
+   const link=new URL(window.location.pathname,window.location.origin);link.hash=new URLSearchParams({'manager-invitation':result.invitation_token}).toString()
+   setInvitationLink(link.toString());form.reset();await refreshEmployees();setNotice('Invitation créée. Le lien privé est affiché une seule fois.')
+  }catch(e){setError(errorText(e))}finally{setBusy(false)}
+ }
+ async function copyInvitationLink(){
+  try{await navigator.clipboard.writeText(invitationLink);setNotice('Lien copié. Transmettez-le uniquement au manager invité.')}
+  catch{setNotice('La copie automatique est indisponible. Sélectionnez le lien pour le copier manuellement.')}
  }
  async function resetEmployeePassword(e:FormEvent<HTMLFormElement>, employee:Employee){
   e.preventDefault()
@@ -118,15 +135,20 @@ export default function Operations({token,role,onLogout,mode='all'}:Props){
    </section>}
    {canCash&&mode==='all'&&<CashLedgerView token={token} role={role}/>}
   </>}
-  {isOwner&&mode==='employees'&&<section className="panel"><h2>Gestion des employés</h2>
+  {isOwner&&mode==='employees'&&<section className="panel stack"><h2>Gestion des employés</h2>
+   <section className="panel stack"><h3>Inviter un manager financier</h3><p>Le manager choisira son mot de passe et son PIN. Le lien expire après 48 heures et ne peut être utilisé qu’une fois.</p>
+    <form className="split" onSubmit={e=>void inviteManager(e)}><div className="stack"><label>Nom</label><input name="manager_name" required maxLength={100}/><label>Email</label><input name="manager_email" type="email" required/></div><div className="stack"><label>Votre mot de passe propriétaire</label><input name="owner_password" type="password" required autoComplete="current-password"/><button disabled={busy}>Créer une invitation</button></div></form>
+    {invitationLink&&<div className="success"><p>Lien à transmettre au manager. Gardez-le privé :</p><textarea readOnly value={invitationLink} rows={3} onFocus={e=>e.currentTarget.select()}/><button type="button" className="secondary" onClick={()=>void copyInvitationLink()}>Copier le lien</button></div>}
+    <div className="row"><h4>Invitations</h4><button className="secondary" type="button" disabled={busy} onClick={()=>void refreshEmployees()}>Actualiser</button></div>{invitations.map(invite=><div className="row line" key={invite.id}><div><strong>{invite.name}</strong><p>{invite.email}</p><small>Créée {new Date(invite.created_at).toLocaleString('fr-TN')} · expiration {new Date(invite.expires_at).toLocaleString('fr-TN')}</small></div><span className="pill">{{pending:'En attente',accepted:'Acceptée',expired:'Expirée',revoked:'Révoquée'}[invite.status]}</span></div>)}{!invitations.length&&<p>Aucune invitation manager.</p>}
+   </section>
    <form className="split" onSubmit={e=>void createEmployee(e)}>
-    <div className="stack"><label>Nom</label><input name="name" required maxLength={100}/><label>Email</label><input name="email" type="email" required/></div>
-    <div className="stack"><label>Rôle</label><select name="role"><option value="waiter">Serveur</option><option value="kitchen">Cuisine</option><option value="bar">Bar</option><option value="cashier">Caissier</option><option value="manager">Manager financier</option></select><label>Mot de passe (12 caractères minimum)</label><input name="password" type="password" minLength={12} required autoComplete="new-password"/><button disabled={busy}>Créer le compte employé</button></div>
+    <div className="stack"><h3>Créer un autre employé</h3><label>Nom</label><input name="name" required maxLength={100}/><label>Email</label><input name="email" type="email" required/></div>
+    <div className="stack"><label>Rôle</label><select name="role"><option value="waiter">Serveur</option><option value="kitchen">Cuisine</option><option value="bar">Bar</option><option value="cashier">Caissier</option></select><label>Mot de passe (12 caractères minimum)</label><input name="password" type="password" minLength={12} required autoComplete="new-password"/><button disabled={busy}>Créer le compte employé</button></div>
    </form>
    {employees.map(emp=><div className="row line" key={emp.id}>
     <div><strong>{emp.name}</strong><p>{emp.email} · {label[emp.role]??emp.role}</p></div>
     {emp.role==='owner'?<span className="pill">Patron</span>:<div className="row">
-     <select aria-label={`Rôle de ${emp.name}`} value={emp.role} disabled={busy} onChange={async e=>{if(await perform(`/business/employees/${emp.id}`,'PATCH',{role:e.target.value}))await refreshEmployees()}}><option value="waiter">Serveur</option><option value="kitchen">Cuisine</option><option value="bar">Bar</option><option value="cashier">Caissier</option><option value="manager">Manager financier</option></select>
+     <select aria-label={`Rôle de ${emp.name}`} value={emp.role} disabled={busy} onChange={async e=>{if(await perform(`/business/employees/${emp.id}`,'PATCH',{role:e.target.value}))await refreshEmployees()}}><option value="waiter">Serveur</option><option value="kitchen">Cuisine</option><option value="bar">Bar</option><option value="cashier">Caissier</option><option value="manager" disabled={emp.role!=='manager'}>Manager financier (invitation requise)</option></select>
      <button className="secondary" disabled={busy} onClick={async()=>{if(await perform(`/business/employees/${emp.id}`,'PATCH',{is_active:!Boolean(emp.is_active)}))await refreshEmployees()}}>{emp.is_active?'Désactiver':'Réactiver'}</button>
      <button className="secondary" disabled={busy} onClick={()=>{setResetTarget(emp);setError('');setNotice('')}}>Réinitialiser le mot de passe</button>
     </div>}

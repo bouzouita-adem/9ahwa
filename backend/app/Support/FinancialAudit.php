@@ -16,6 +16,10 @@ final class FinancialAudit
         'employee_status_changed' => ['employee_id', 'is_active'],
         'approval_policy_changed' => ['from_threshold_millimes', 'to_threshold_millimes'],
         'closing_cutoff_changed' => ['from', 'to'],
+        'manager_invitation_created' => ['invitation_id', 'manager_user_id', 'expires_at'],
+        'manager_invitation_accepted' => ['manager_user_id'],
+        'manager_activated' => ['manager_user_id'],
+        'pack05_financial_activated' => ['restaurant_id'],
     ];
 
     public static function record(

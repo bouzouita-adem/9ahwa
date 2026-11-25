@@ -5,8 +5,10 @@ use App\Http\Controllers\RestoFlowOperationsController as Ops;
 use App\Http\Controllers\RestoFlowCashController as Cash;
 use App\Http\Controllers\RestoFlowClosingController as Closing;
 use App\Http\Controllers\FinancialAuditController as FinancialAuditLog;
+use App\Http\Controllers\ManagerOnboardingController as ManagerOnboarding;
 Route::get('/health',fn()=>['status'=>'ok','service'=>'restoflow-v3']);
 Route::post('/login/{space}',[RF::class,'login'])->whereIn('space',['business','admin'])->middleware('throttle:8,1');
+Route::post('/business/manager-invitations/accept',[ManagerOnboarding::class,'acceptInvitation'])->middleware('throttle:manager-invitation-accept');
 Route::get('/menu/{token}',[RF::class,'menu'])->middleware('throttle:120,1');
 Route::post('/menu/{token}/orders',[RF::class,'placeOrder'])->middleware('throttle:12,1');
 Route::post('/tracking',[RF::class,'tracking'])->middleware('throttle:60,1');
@@ -16,6 +18,10 @@ Route::middleware(['auth:sanctum','throttle:120,1'])->group(function(){
     Route::get('/user',[RF::class,'user']);
     Route::prefix('admin')->group(function(){Route::get('/restaurants',[RF::class,'restaurants']);Route::post('/restaurants',[RF::class,'createRestaurant']);Route::patch('/restaurants/{id}',[RF::class,'updateRestaurant'])->whereNumber('id');});
     Route::prefix('business')->group(function(){
+        Route::get('/manager-invitations',[ManagerOnboarding::class,'invitations']);
+        Route::post('/manager-invitations',[ManagerOnboarding::class,'createInvitation'])->middleware('throttle:manager-invites');
+        Route::get('/pack05/readiness',[ManagerOnboarding::class,'readiness']);
+        Route::post('/pack05/activate',[ManagerOnboarding::class,'activate'])->middleware('throttle:pack05-activation');
         Route::get('/closing/preview',[Closing::class,'preview']);
         Route::get('/closing/history',[Closing::class,'history']);
         Route::get('/closing/history/{id}',[Closing::class,'show'])->whereNumber('id');

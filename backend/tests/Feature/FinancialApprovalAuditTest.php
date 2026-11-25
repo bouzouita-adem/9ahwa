@@ -22,6 +22,9 @@ class FinancialApprovalAuditTest extends TestCase
         $this->assertSame(':memory:', DB::connection()->getDatabaseName());
         $this->artisan('migrate', ['--database' => 'sqlite'])->assertSuccessful();
         Artisan::call('db:seed', ['--class' => 'Database\\Seeders\\RestoFlowDemoSeeder', '--force' => true]);
+        // This suite covers the active Phase 1B approval policy. Pack05C-specific
+        // tests separately verify the inactive Pack 04 default.
+        DB::table('restaurants')->update(['pack05_financial_active' => true]);
     }
 
     private function userFor(string $slug, string $role, string $email): User

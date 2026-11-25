@@ -71,5 +71,24 @@ class AppServiceProvider extends ServiceProvider
             $limits[] = Limit::perMinute(100)->by("financial-restaurant:{$restaurantId}");
             return $limits;
         });
+
+        RateLimiter::for('manager-invites', function (Request $request) {
+            $user = $request->user();
+            return [
+                Limit::perHour(5)->by('manager-invite:restaurant:'.($user?->restaurant_id ?? 'unknown')),
+                Limit::perHour(5)->by('manager-invite:owner:'.($user?->id ?? $request->ip())),
+            ];
+        });
+
+        RateLimiter::for('manager-invitation-accept', fn (Request $request) =>
+            Limit::perMinute(5)->by('manager-invitation-accept:'.$request->ip()));
+
+        RateLimiter::for('pack05-activation', function (Request $request) {
+            $user = $request->user();
+            return [
+                Limit::perHour(5)->by('pack05-activation:restaurant:'.($user?->restaurant_id ?? 'unknown')),
+                Limit::perHour(5)->by('pack05-activation:owner:'.($user?->id ?? $request->ip())),
+            ];
+        });
     }
 }

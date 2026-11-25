@@ -46,6 +46,8 @@ class RestoFlowCashController extends Controller
                 's.name as source', 't.name as target')
             ->orderByDesc('m.id')->limit(50)->get();
 
+        $restaurantState = DB::table('restaurants')->where('id', $restaurant)
+            ->first(['financial_approval_threshold_millimes', 'pack05_financial_active']);
         $approvers = DB::table('users')->where('restaurant_id', $restaurant)
             ->where('id', '!=', (int) $request->user()->id)
             ->whereIn('role', ['owner', 'manager'])->where('is_active', true)
@@ -56,8 +58,12 @@ class RestoFlowCashController extends Controller
             'drawers' => $drawers,
             'movements' => $movements,
             'approvers' => $approvers,
-            'approval_threshold_millimes' => (int) DB::table('restaurants')
-                ->where('id', $restaurant)->value('financial_approval_threshold_millimes'),
+            'approval_threshold_millimes' => (int) $restaurantState->financial_approval_threshold_millimes,
+            'pack05_financial_active' => (bool) $restaurantState->pack05_financial_active,
+            'eligible_manager_count' => DB::table('manager_invitations as i')->join('users as u', function ($join) {
+                $join->on('u.id', '=', 'i.user_id')->on('u.restaurant_id', '=', 'i.restaurant_id');
+            })->where('i.restaurant_id', $restaurant)->whereNotNull('i.accepted_at')->whereNull('i.revoked_at')
+                ->where('u.role', 'manager')->where('u.is_active', true)->whereNotNull('u.approval_pin_hash')->distinct()->count('u.id'),
         ];
     }
 
@@ -135,7 +141,8 @@ class RestoFlowCashController extends Controller
             }
             $threshold = (int) DB::table('restaurants')->where('id', $restaurant)
                 ->value('financial_approval_threshold_millimes');
-            $requiresApproval = in_array($kind, ['expense', 'withdrawal', 'transfer'], true)
+            $requiresApproval = (bool) $tenant->pack05_financial_active
+                && in_array($kind, ['expense', 'withdrawal', 'transfer'], true)
                 && $data['amount_millimes'] >= $threshold;
             $approver = null;
             if ($requiresApproval) {

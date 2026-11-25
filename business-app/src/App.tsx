@@ -5,6 +5,7 @@ import Operations from './Operations'
 import CashLedgerView from './CashLedgerView'
 import ClosingView from './ClosingView'
 import FinancialAuditView from './FinancialAuditView'
+import ManagerInvitationAccept from './ManagerInvitationAccept'
 import {clientAppUrl,menuUrl} from './clientMenuUrl'
 type Product={id:number;category_id:number;name:string;description:string|null;price_millimes:number;available:boolean|number;station:'bar'|'kitchen'}
 type Table={id:number;name:string;qr_token:string;visit_id:string|null;visit_expires_at:string|null}
@@ -12,7 +13,9 @@ type Order={id:number;table_name:string;status:string;total_millimes:number;item
 type Data={restaurant:{name:string;color:string;auto_accept:boolean|number};categories:{id:number;name:string}[];products:Product[];tables:Table[];orders:Order[]}
 const next:Record<string,string[]>={pending:['accepted','rejected'],accepted:['preparing','rejected'],preparing:['ready'],ready:['served']}
 export default function App(){
+ const [inviteToken,setInviteToken]=useState(()=>new URLSearchParams(window.location.hash.slice(1)).get('manager-invitation')??'')
  const [token,setToken]=useState('');const [role,setRole]=useState('owner');const [data,setData]=useState<Data|null>(null);const [tab,setTab]=useState('Commandes');const [err,setErr]=useState('');const [info,setInfo]=useState('');const [busy,setBusy]=useState(false);const [pins,setPins]=useState<Record<number,string>>({});const [edit,setEdit]=useState<Product|null>(null)
+ useEffect(()=>{if(inviteToken)window.history.replaceState(null,'',window.location.pathname+window.location.search)},[inviteToken])
  async function refresh(t=token){if(role!=='owner')return;try{setData(await api<Data>('/business/dashboard','GET',undefined,t))}catch(e){setErr(errorText(e))}}
  useEffect(()=>{if(!token||role!=='owner')return;let live=true;const run=()=>api<Data>('/business/dashboard','GET',undefined,token).then(d=>{if(live)setData(d)}).catch(e=>{if(live)setErr(errorText(e))});void run();const id=setInterval(run,4000);return()=>{live=false;clearInterval(id)}},[token,role]);
  async function act(path:string,method:string,payload?:unknown){setBusy(true);setErr('');setInfo('');try{await api(path,method,payload,token);await refresh();setInfo('Enregistré.');return true}catch(e){setErr(errorText(e));return false}finally{setBusy(false)}}
@@ -21,6 +24,7 @@ export default function App(){
  async function open(id:number){setBusy(true);setErr('');try{const d=await api<{pin:string}>('/business/tables/'+id+'/open','POST',undefined,token);setPins(p=>({...p,[id]:d.pin}));await refresh()}catch(e){setErr(errorText(e))}finally{setBusy(false)}}
  function simple(path:string){return async(e:FormEvent<HTMLFormElement>)=>{e.preventDefault();const form=e.currentTarget;const f=new FormData(form);if(await act(path,'POST',{name:f.get('name')}))form.reset()}}
  async function saveProduct(e:FormEvent<HTMLFormElement>){e.preventDefault();const form=e.currentTarget;const f=new FormData(form);const payload={name:f.get('name'),description:f.get('description')||null,category_id:Number(f.get('category_id')),price_millimes:Math.round(Number(f.get('price'))*1000),available:f.get('available')==='on',station:f.get('station')};if(await act('/business/products'+(edit?'/'+edit.id:''),edit?'PATCH':'POST',payload)){setEdit(null);form.reset()}}
+ if(inviteToken)return <ManagerInvitationAccept token={inviteToken} onDone={()=>{setInviteToken('');window.history.replaceState(null,'',window.location.pathname+window.location.search)}}/>
  if(!token)return <main className="shell"><section className="panel login"><div className="eyebrow">RestoFlow · Business</div><h1>Espace patron</h1><p>Gérez votre établissement, votre carte et vos tables.</p>{err&&<div className="error">{err}</div>}<form className="stack" onSubmit={login}><label>Email</label><input name="email" type="email" required autoComplete="username"/><label>Mot de passe</label><input name="password" type="password" required autoComplete="current-password"/><button disabled={busy}>Se connecter</button></form></section></main>
  if(role==='manager')return <main className="shell"><header className="top"><div><div className="eyebrow">RestoFlow · Gestion financière</div><h1>Journal et caisses</h1><p>Connecté en tant que manager</p></div><button className="secondary" onClick={logout}>Déconnexion</button></header><CashLedgerView token={token} role={role}/><FinancialAuditView token={token}/></main>
  if(role!=='owner')return <main className="shell"><Operations token={token} role={role} onLogout={logout}/></main>

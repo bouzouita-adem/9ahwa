@@ -43,6 +43,7 @@ class MariaDbFinancialSecurityIntegrationTest extends TestCase
 
         $this->restaurantId = (int) DB::table('restaurants')->insertGetId([
             'name' => 'Integration Fixture', 'slug' => 'int-'.Str::lower(Str::random(16)),
+            'pack05_financial_active' => true,
             'created_at' => now(), 'updated_at' => now(),
         ]);
         $this->owner = $this->createUser('owner');
@@ -70,11 +71,15 @@ class MariaDbFinancialSecurityIntegrationTest extends TestCase
     protected function tearDown(): void
     {
         if (isset($this->restaurantId) && DB::connection('mysql')->getDatabaseName() === 'restoflow_v3_integration_test') {
+            $fixtureUserIds = DB::table('users')->where('restaurant_id', $this->restaurantId)->pluck('id');
+            DB::table('personal_access_tokens')->where('tokenable_type', User::class)
+                ->whereIn('tokenable_id', $fixtureUserIds)->delete();
             $orderIds = DB::table('restaurant_orders')->where('restaurant_id', $this->restaurantId)->pluck('id');
             if ($orderIds->isNotEmpty()) {
                 DB::table('restaurant_order_items')->whereIn('order_id', $orderIds)->delete();
             }
             DB::table('financial_audit_events')->where('restaurant_id', $this->restaurantId)->delete();
+            DB::table('manager_invitations')->where('restaurant_id', $this->restaurantId)->delete();
             DB::table('business_day_audit_events')->where('restaurant_id', $this->restaurantId)->delete();
             DB::table('business_day_closures')->where('restaurant_id', $this->restaurantId)->delete();
             DB::table('table_payments')->where('restaurant_id', $this->restaurantId)->delete();
@@ -89,6 +94,9 @@ class MariaDbFinancialSecurityIntegrationTest extends TestCase
 
         if ($this->foreignRestaurantId !== null
             && DB::connection('mysql')->getDatabaseName() === 'restoflow_v3_integration_test') {
+            $foreignUserIds = DB::table('users')->where('restaurant_id', $this->foreignRestaurantId)->pluck('id');
+            DB::table('personal_access_tokens')->where('tokenable_type', User::class)
+                ->whereIn('tokenable_id', $foreignUserIds)->delete();
             DB::table('users')->where('restaurant_id', $this->foreignRestaurantId)->delete();
             DB::table('restaurants')->where('id', $this->foreignRestaurantId)->delete();
         }
@@ -157,6 +165,81 @@ class MariaDbFinancialSecurityIntegrationTest extends TestCase
 
         $balance = DB::table('cash_drawers')->where('id', $drawer)->first();
         $this->assertSame(7500, \App\Support\CashLedger::balance($this->restaurantId, (int) $balance->id));
+    }
+
+    public function test_mariadb_manager_invitation_pack04_gate_activation_audit_and_pack05_approval(): void
+    {
+        DB::table('restaurants')->where('id', $this->restaurantId)->update(['pack05_financial_active' => false]);
+        $drawer = $this->fundDrawer(10000);
+        $this->actAsBusiness($this->owner);
+
+        // An inactive restaurant keeps the Pack 04 cash workflow.
+        $pack04 = $this->movement($drawer);
+        $this->postJson('/api/business/cash/movements', $pack04)->assertCreated();
+
+        $invitation = $this->postJson('/api/business/manager-invitations', [
+            'name' => 'Invited MariaDB Manager',
+            'email' => 'invite+'.Str::lower(Str::random(12)).'@integration.invalid',
+            'current_password' => 'Fixture-Password-Only-123',
+        ])->assertCreated()->json();
+        $pending = User::query()->findOrFail($invitation['user_id']);
+        $storedTokenHash = DB::table('manager_invitations')->where('id', $invitation['id'])->value('token_hash');
+        $this->assertFalse((bool) $pending->is_active);
+        $this->assertSame(hash('sha256', $invitation['invitation_token']), $storedTokenHash);
+
+        $this->patchJson('/api/business/employees/'.$pending->id, ['is_active' => true])->assertUnprocessable();
+        $this->postJson('/api/business/manager-invitations/accept', [
+            'token' => $invitation['invitation_token'],
+            'password' => 'Manager-Private-Password-123', 'approval_pin' => $this->managerPin,
+            // The request cannot choose a tenant; the invitation record controls it.
+            'restaurant_id' => $this->restaurantId + 100000,
+        ])->assertOk()->assertExactJson(['accepted' => true]);
+
+        $manager = $pending->fresh();
+        $this->assertTrue((bool) $manager->is_active);
+        $this->assertTrue(Hash::check('Manager-Private-Password-123', $manager->password));
+        $this->assertTrue(Hash::check($this->managerPin, $manager->approval_pin_hash));
+        $this->postJson('/api/business/manager-invitations/accept', [
+            'token' => $invitation['invitation_token'], 'password' => 'Manager-Private-Password-123',
+            'approval_pin' => $this->managerPin,
+        ])->assertNotFound();
+        $this->getJson('/api/business/pack05/readiness')->assertOk()
+            ->assertJson(['active' => false, 'eligible_manager_count' => 1]);
+
+        $trigger = 'rf_pack05_activation_fail_'.Str::lower(Str::random(8));
+        DB::unprepared("CREATE TRIGGER `{$trigger}` BEFORE INSERT ON financial_audit_events FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='simulated activation audit failure'");
+        try {
+            $this->postJson('/api/business/pack05/activate', ['current_password' => 'Fixture-Password-Only-123'])
+                ->assertServerError();
+            $this->assertFalse((bool) DB::table('restaurants')->where('id', $this->restaurantId)->value('pack05_financial_active'));
+        } finally {
+            DB::unprepared("DROP TRIGGER IF EXISTS `{$trigger}`");
+        }
+
+        $this->postJson('/api/business/pack05/activate', ['current_password' => 'wrong-password'])->assertForbidden();
+        $this->postJson('/api/business/pack05/activate', ['current_password' => 'Fixture-Password-Only-123'])
+            ->assertOk()->assertJson(['active' => true, 'already_active' => false]);
+        $this->postJson('/api/business/pack05/activate', ['current_password' => 'Fixture-Password-Only-123'])
+            ->assertOk()->assertJson(['active' => true, 'already_active' => true]);
+
+        $this->actAsBusiness($this->owner);
+        $blocked = $this->movement($drawer);
+        $this->postJson('/api/business/cash/movements', $blocked)->assertUnprocessable();
+        $blocked['approver_id'] = $manager->id;
+        $blocked['approval_pin'] = '111111';
+        $this->postJson('/api/business/cash/movements', $blocked)->assertForbidden();
+        $blocked['approval_pin'] = $this->managerPin;
+        $this->postJson('/api/business/cash/movements', $blocked)->assertCreated();
+        $this->postJson('/api/business/cash/movements', $blocked)->assertOk()->assertJsonPath('duplicate', true);
+
+        $this->assertSame(1, DB::table('financial_audit_events')
+            ->where('restaurant_id', $this->restaurantId)->where('event_type', 'pack05_financial_activated')->count());
+        $this->assertSame(1, DB::table('financial_audit_events')->where('restaurant_id', $this->restaurantId)
+            ->where('event_type', 'cash_movement')->whereNotNull('approver_id')->count());
+        $events = DB::table('financial_audit_events')->where('restaurant_id', $this->restaurantId)->get()->toJson();
+        foreach ([$invitation['invitation_token'], 'Manager-Private-Password-123', $this->managerPin] as $secret) {
+            $this->assertStringNotContainsString($secret, $events);
+        }
     }
 
     public function test_mariadb_audit_failure_and_unique_conflict_roll_back_new_movements(): void

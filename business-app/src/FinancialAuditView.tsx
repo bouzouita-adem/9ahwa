@@ -8,6 +8,8 @@ const labels:Record<string,string>={
  business_day_closed:'Clôture journalière',approval_pin_set:'PIN manager configuré',
  employee_role_changed:'Permission employé modifiée',approval_policy_changed:'Seuil d’approbation modifié',
  employee_status_changed:'Statut employé modifié',closing_cutoff_changed:'Horaire de clôture modifié',
+ manager_invitation_created:'Invitation manager créée',manager_invitation_accepted:'Invitation manager acceptée',
+ manager_activated:'Manager activé',pack05_financial_activated:'Pack 05 activé',
 }
 const movementLabels:Record<string,string>={deposit:'Apport de fonds',expense:'Dépense',withdrawal:'Retrait',transfer:'Transfert'}
 function description(event:Event):string{
@@ -21,6 +23,9 @@ function description(event:Event):string{
   case 'employee_status_changed':return `${event.subject_name??`Employé #${String(d.employee_id??'')}`} · ${d.is_active?'activé':'désactivé'}`
   case 'approval_policy_changed':return `${money(Number(d.from_threshold_millimes??0))} → ${money(Number(d.to_threshold_millimes??0))}`
   case 'closing_cutoff_changed':return `${String(d.from??'')} → ${String(d.to??'')}`
+  case 'manager_invitation_created':return `Invitation #${String(d.invitation_id??event.subject_id??'')} · expire ${String(d.expires_at??'')}`
+  case 'manager_invitation_accepted':case 'manager_activated':return event.subject_name??`Manager #${String(d.manager_user_id??event.subject_id??'')}`
+  case 'pack05_financial_activated':return `Restaurant #${String(d.restaurant_id??event.subject_id??'')} · approbations désormais obligatoires selon le seuil`
   default:return event.subject_id?`Réf. #${event.subject_id}`:''
  }
 }
