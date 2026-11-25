@@ -1,0 +1,336 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use App\Support\FinancialAudit;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
+use Symfony\Component\Process\Process;
+use Tests\TestCase;
+
+/** Opt-in integration suite. Refuses any database except the named disposable MariaDB schema. */
+class MariaDbFinancialSecurityIntegrationTest extends TestCase
+{
+    private int $restaurantId;
+    private ?int $foreignRestaurantId = null;
+    private User $owner;
+    private User $manager;
+    private User $cashier;
+    private string $managerPin = '482913';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        if (getenv('RESTOFLOW_MYSQL_INTEGRATION') !== '1') {
+            $this->markTestSkipped('Set RESTOFLOW_MYSQL_INTEGRATION=1 to enable disposable MariaDB tests.');
+        }
+
+        $this->assertSame('mysql', config('database.default'), 'Default database connection must be MySQL.');
+        $mysqlConfig = config('database.connections.mysql');
+        $this->assertSame('127.0.0.1', $mysqlConfig['host']);
+        $this->assertSame('3306', (string) $mysqlConfig['port']);
+        $this->assertSame('restoflow_v3_integration_test', $mysqlConfig['database']);
+        $this->assertSame('', (string) ($mysqlConfig['url'] ?? ''), 'DB_URL must not override the isolated connection.');
+        $this->assertSame('', (string) ($mysqlConfig['unix_socket'] ?? ''), 'Unix socket overrides are not allowed.');
+
+        $identity = DB::connection('mysql')->selectOne(
+            'SELECT DATABASE() AS schema_name, @@port AS server_port'
+        );
+        $this->assertSame('restoflow_v3_integration_test', $identity->schema_name);
+        $this->assertSame(3306, (int) $identity->server_port);
+
+        $this->restaurantId = (int) DB::table('restaurants')->insertGetId([
+            'name' => 'Integration Fixture', 'slug' => 'int-'.Str::lower(Str::random(16)),
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->owner = $this->createUser('owner');
+        $this->manager = $this->createUser('manager');
+        $this->manager->approval_pin_hash = Hash::make($this->managerPin);
+        $this->manager->save();
+        $this->cashier = $this->createUser('cashier');
+        \App\Support\CashLedger::ensureDefaultDrawer($this->restaurantId);
+    }
+
+    private function createUser(string $role): User
+    {
+        $user = User::create([
+            'name' => ucfirst($role).' Integration',
+            'email' => $role.'+'.Str::lower(Str::random(12)).'@integration.invalid',
+            'password' => Hash::make('Fixture-Password-Only-123'),
+        ]);
+        $user->restaurant_id = $this->restaurantId;
+        $user->role = $role;
+        $user->is_active = true;
+        $user->save();
+        return $user->fresh();
+    }
+
+    protected function tearDown(): void
+    {
+        if (isset($this->restaurantId) && DB::connection('mysql')->getDatabaseName() === 'restoflow_v3_integration_test') {
+            $orderIds = DB::table('restaurant_orders')->where('restaurant_id', $this->restaurantId)->pluck('id');
+            if ($orderIds->isNotEmpty()) {
+                DB::table('restaurant_order_items')->whereIn('order_id', $orderIds)->delete();
+            }
+            DB::table('financial_audit_events')->where('restaurant_id', $this->restaurantId)->delete();
+            DB::table('business_day_audit_events')->where('restaurant_id', $this->restaurantId)->delete();
+            DB::table('business_day_closures')->where('restaurant_id', $this->restaurantId)->delete();
+            DB::table('table_payments')->where('restaurant_id', $this->restaurantId)->delete();
+            DB::table('cash_movements')->where('restaurant_id', $this->restaurantId)->delete();
+            DB::table('restaurant_orders')->where('restaurant_id', $this->restaurantId)->delete();
+            DB::table('service_requests')->where('restaurant_id', $this->restaurantId)->delete();
+            DB::table('cash_drawers')->where('restaurant_id', $this->restaurantId)->delete();
+            DB::table('dining_tables')->where('restaurant_id', $this->restaurantId)->delete();
+            DB::table('users')->where('restaurant_id', $this->restaurantId)->delete();
+            DB::table('restaurants')->where('id', $this->restaurantId)->delete();
+        }
+
+        if ($this->foreignRestaurantId !== null
+            && DB::connection('mysql')->getDatabaseName() === 'restoflow_v3_integration_test') {
+            DB::table('users')->where('restaurant_id', $this->foreignRestaurantId)->delete();
+            DB::table('restaurants')->where('id', $this->foreignRestaurantId)->delete();
+        }
+
+        parent::tearDown();
+    }
+
+    private function actAsBusiness(User $user): void
+    {
+        $this->withToken($user->createToken('mariadb-integration', ['business'])->plainTextToken);
+        $this->app['auth']->forgetGuards();
+    }
+
+    private function movement(int $drawerId, string $kind = 'expense', ?string $requestId = null): array
+    {
+        return [
+            'request_id' => $requestId ?? (string) Str::uuid(),
+            'kind' => $kind,
+            'source_drawer_id' => $kind === 'deposit' ? null : $drawerId,
+            'target_drawer_id' => $kind === 'deposit' ? $drawerId : null,
+            'amount_millimes' => 2500,
+            'category' => $kind === 'expense' ? 'supplies' : null,
+            'reason' => 'Controlled integration fixture',
+        ];
+    }
+
+    private function drawerId(): int
+    {
+        return (int) DB::table('cash_drawers')->where('restaurant_id', $this->restaurantId)
+            ->where('is_default', true)->value('id');
+    }
+
+    private function fundDrawer(int $amount = 10000): int
+    {
+        $this->actAsBusiness($this->owner);
+        $body = $this->movement($this->drawerId(), 'deposit');
+        $body['amount_millimes'] = $amount;
+        $this->postJson('/api/business/cash/movements', $body)->assertCreated();
+        return $this->drawerId();
+    }
+
+    public function test_mariadb_hash_approval_threshold_identity_and_idempotency(): void
+    {
+        $drawer = $this->fundDrawer(10000);
+        $this->assertNotSame($this->managerPin, $this->manager->approval_pin_hash);
+        $this->assertTrue(Hash::check($this->managerPin, $this->manager->approval_pin_hash));
+        $this->actAsBusiness($this->owner);
+
+        $body = $this->movement($drawer);
+        $body['approver_id'] = $this->manager->id;
+        $body['approval_pin'] = '111111';
+        $this->postJson('/api/business/cash/movements', $body)->assertForbidden();
+        $body['approval_pin'] = $this->managerPin;
+        $this->postJson('/api/business/cash/movements', $body)->assertCreated();
+        $this->postJson('/api/business/cash/movements', $body)->assertOk()
+            ->assertJsonPath('duplicate', true);
+
+        $this->assertDatabaseCount('cash_movements', 2);
+        $this->assertDatabaseCount('financial_audit_events', 2);
+        $movement = DB::table('cash_movements')->where('kind', 'expense')->first();
+        $event = DB::table('financial_audit_events')->where('subject_id', $movement->id)->first();
+        $this->assertSame($this->owner->id, (int) $movement->recorded_by);
+        $this->assertSame($this->manager->id, (int) $movement->approved_by);
+        $this->assertSame($this->manager->id, (int) $event->approver_id);
+        $this->assertStringNotContainsString($this->managerPin, $event->details);
+
+        $balance = DB::table('cash_drawers')->where('id', $drawer)->first();
+        $this->assertSame(7500, \App\Support\CashLedger::balance($this->restaurantId, (int) $balance->id));
+    }
+
+    public function test_mariadb_audit_failure_and_unique_conflict_roll_back_new_movements(): void
+    {
+        $drawer = $this->drawerId();
+        $trigger = 'rf_audit_fail_'.Str::lower(Str::random(10));
+        DB::unprepared("CREATE TRIGGER `{$trigger}` BEFORE INSERT ON financial_audit_events FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='integration audit failure'");
+        try {
+            $this->actAsBusiness($this->owner);
+            $this->postJson('/api/business/cash/movements', $this->movement($drawer, 'deposit'))
+                ->assertServerError();
+            $this->assertDatabaseCount('cash_movements', 0);
+            $this->assertDatabaseCount('financial_audit_events', 0);
+        } finally {
+            DB::unprepared("DROP TRIGGER IF EXISTS `{$trigger}`");
+        }
+
+        $requestId = (string) Str::uuid();
+        FinancialAudit::record($this->restaurantId, $this->owner, 'cash_movement',
+            'cash_movement', 999999, requestId: $requestId, amountMillimes: 2500);
+        $this->postJson('/api/business/cash/movements',
+            $this->movement($drawer, 'deposit', $requestId))->assertServerError();
+        $this->assertDatabaseCount('cash_movements', 0);
+        $this->assertDatabaseCount('financial_audit_events', 1);
+    }
+
+    public function test_mariadb_cash_payment_total_and_audit_retry_are_consistent(): void
+    {
+        $tableId = DB::table('dining_tables')->insertGetId([
+            'restaurant_id' => $this->restaurantId, 'name' => 'Integration Table',
+            'qr_token' => Str::random(64), 'visit_id' => (string) Str::uuid(),
+            'pin_hash' => Hash::make('654321'), 'visit_expires_at' => now()->addHours(4),
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $table = DB::table('dining_tables')->where('id', $tableId)->first();
+        DB::table('restaurant_orders')->insert([
+            'restaurant_id' => $this->restaurantId, 'table_id' => $tableId,
+            'visit_id' => $table->visit_id, 'request_id' => (string) Str::uuid(),
+            'tracking_hash' => hash('sha256', Str::random(64)), 'status' => 'served',
+            'total_millimes' => 9000, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $drawer = $this->drawerId();
+        $this->actAsBusiness($this->owner);
+        $requestId = (string) Str::uuid();
+        $payload = ['request_id' => $requestId, 'method' => 'cash',
+            'amount_millimes' => 4000, 'cash_drawer_id' => $drawer];
+        $endpoint = '/api/business/operations/tables/'.$tableId.'/payments';
+        $this->postJson($endpoint, $payload)->assertOk()->assertJsonPath('due_millimes', 5000);
+        $this->postJson($endpoint, $payload)->assertOk()->assertJsonPath('duplicate', true);
+        $this->assertSame(4000, \App\Support\CashLedger::balance($this->restaurantId, $drawer));
+        $this->assertSame(1, DB::table('financial_audit_events')
+            ->where('event_type', 'payment_recorded')->count());
+    }
+
+    public function test_mariadb_rate_limit_and_tenant_isolation(): void
+    {
+        $foreignRestaurantId = $this->foreignRestaurantId = (int) DB::table('restaurants')->insertGetId([
+            'name' => 'Foreign Integration Fixture', 'slug' => 'foreign-'.Str::lower(Str::random(16)),
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $foreignManager = User::create(['name' => 'Foreign Manager',
+            'email' => 'foreign+'.Str::lower(Str::random(12)).'@integration.invalid',
+            'password' => Hash::make('Fixture-Password-Only-123')]);
+        $foreignManager->restaurant_id = $foreignRestaurantId;
+        $foreignManager->role = 'manager';
+        $foreignManager->is_active = true;
+        $foreignManager->approval_pin_hash = Hash::make($this->managerPin);
+        $foreignManager->save();
+
+        $drawer = $this->drawerId();
+        $this->actAsBusiness($this->owner);
+        $foreign = $this->movement($drawer);
+        $foreign['approver_id'] = $foreignManager->id;
+        $foreign['approval_pin'] = $this->managerPin;
+        $response = $this->postJson('/api/business/cash/movements', $foreign)->assertForbidden();
+        $missing = $this->movement($drawer);
+        $missing['approver_id'] = PHP_INT_MAX;
+        $missing['approval_pin'] = $this->managerPin;
+        $this->assertSame($response->json('message'),
+            $this->postJson('/api/business/cash/movements', $missing)->assertForbidden()->json('message'));
+
+        $this->actAsBusiness($this->owner);
+        for ($i = 0; $i < 5; $i++) {
+            $payload = $this->movement($drawer);
+            $payload['approver_id'] = $this->manager->id;
+            $payload['approval_pin'] = '111111';
+            $this->postJson('/api/business/cash/movements', $payload)->assertForbidden();
+        }
+        $this->actAsBusiness($this->cashier);
+        $payload = $this->movement($drawer);
+        $payload['approver_id'] = $this->manager->id;
+        $payload['approval_pin'] = $this->managerPin;
+        $this->postJson('/api/business/cash/movements', $payload)->assertStatus(429);
+    }
+
+    public function test_mariadb_approval_locks_serialize_with_deactivation_and_pin_rotation(): void
+    {
+        $this->runConcurrentUpdate('deactivate');
+        $this->assertFalse((bool) $this->manager->fresh()->is_active);
+        $this->actAsBusiness($this->owner);
+        $afterDeactivation = $this->movement($this->drawerId());
+        $afterDeactivation['approver_id'] = $this->manager->id;
+        $afterDeactivation['approval_pin'] = $this->managerPin;
+        $this->postJson('/api/business/cash/movements', $afterDeactivation)->assertForbidden();
+
+        DB::table('users')->where('id', $this->manager->id)->update([
+            'is_active' => true, 'approval_pin_hash' => Hash::make($this->managerPin),
+        ]);
+        $this->runConcurrentUpdate('rotate-pin');
+        $this->assertFalse(Hash::check($this->managerPin,
+            DB::table('users')->where('id', $this->manager->id)->value('approval_pin_hash')));
+        $this->assertTrue(Hash::check('739152',
+            DB::table('users')->where('id', $this->manager->id)->value('approval_pin_hash')));
+        $this->actAsBusiness($this->owner);
+        $afterRotation = $this->movement($this->drawerId());
+        $afterRotation['approver_id'] = $this->manager->id;
+        $afterRotation['approval_pin'] = $this->managerPin;
+        $this->postJson('/api/business/cash/movements', $afterRotation)->assertForbidden();
+        $afterRotation['approval_pin'] = '739152';
+        $this->postJson('/api/business/cash/movements', $afterRotation)->assertCreated();
+    }
+
+    private function runConcurrentUpdate(string $mode): void
+    {
+        $drawerId = $this->fundDrawer(10000);
+        $connection = DB::connection('mysql');
+        $connection->beginTransaction();
+        $marker = tempnam(sys_get_temp_dir(), 'rf-mdb-lock-');
+        @unlink($marker);
+        $process = null;
+        try {
+            $connection->select('SELECT id FROM restaurants WHERE id = ? FOR UPDATE', [$this->restaurantId]);
+            $connection->select('SELECT id FROM users WHERE id = ? FOR UPDATE', [$this->manager->id]);
+
+            // The HTTP operation uses this connection's outer transaction and
+            // holds the same tenant/user locks while the second connection races.
+            $movementCountBefore = DB::table('cash_movements')->where('restaurant_id', $this->restaurantId)
+                ->where('kind', 'expense')->count();
+            $auditCountBefore = DB::table('financial_audit_events')->where('restaurant_id', $this->restaurantId)
+                ->where('event_type', 'cash_movement')->whereNotNull('approver_id')->count();
+            $this->actAsBusiness($this->owner);
+            $payload = $this->movement($drawerId);
+            $payload['approver_id'] = $this->manager->id;
+            $payload['approval_pin'] = $this->managerPin;
+            $this->postJson('/api/business/cash/movements', $payload)->assertCreated();
+
+            $worker = base_path('tests/Support/mariadb_financial_lock_worker.php');
+            $process = new Process([PHP_BINARY, '-c', getenv('PHPRC'), $worker,
+                $mode, (string) $this->restaurantId, (string) $this->manager->id, $marker]);
+            $process->start();
+            $deadline = microtime(true) + 5;
+            while (!file_exists($marker) && microtime(true) < $deadline) usleep(20000);
+            $this->assertFileExists($marker, 'Lock worker did not start.');
+            usleep(300000);
+            $this->assertTrue($process->isRunning(), 'Concurrent privilege update should wait for the approval transaction.');
+
+            if ($mode === 'deactivate') {
+                $this->assertTrue((bool) $this->manager->fresh()->is_active);
+            } else {
+                $currentHash = DB::table('users')->where('id', $this->manager->id)->value('approval_pin_hash');
+                $this->assertTrue(Hash::check($this->managerPin, $currentHash));
+            }
+
+            $connection->commit();
+            $process->wait();
+            $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+            $this->assertSame(1, DB::table('cash_movements')->where('restaurant_id', $this->restaurantId)
+                ->where('kind', 'expense')->count() - $movementCountBefore);
+            $this->assertSame(1, DB::table('financial_audit_events')->where('restaurant_id', $this->restaurantId)
+                ->where('event_type', 'cash_movement')->whereNotNull('approver_id')->count() - $auditCountBefore);
+        } finally {
+            if ($connection->transactionLevel() > 0) $connection->rollBack();
+            if ($process && $process->isRunning()) $process->stop(1);
+            @unlink($marker);
+        }
+    }
+}
