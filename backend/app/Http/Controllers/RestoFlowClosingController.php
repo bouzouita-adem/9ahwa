@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\User;
 use App\Support\BusinessDayReport;
+use App\Support\FinancialAudit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -86,7 +88,11 @@ final class RestoFlowClosingController extends Controller
             'cutoff_time' => ['required', 'string', 'regex:/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/'],
         ]);
         return DB::transaction(function () use ($restaurant, $user, $data) {
-            DB::table('restaurants')->where('id', $restaurant)->lockForUpdate()->first();
+            $tenant = DB::table('restaurants')->where('id', $restaurant)->lockForUpdate()->first();
+            abort_unless($tenant && $tenant->active, 403, 'Restaurant désactivé.');
+            $actor = User::query()->where('restaurant_id', $restaurant)
+                ->lockForUpdate()->find($user->id);
+            abort_unless($actor && $actor->is_active && $actor->role === 'owner', 403);
             abort_if(DB::table('business_day_closures')->where('restaurant_id', $restaurant)->exists(),
                 409, 'Horaire verrouillé après la première clôture.');
             $previous = $this->config($restaurant);
@@ -98,6 +104,10 @@ final class RestoFlowClosingController extends Controller
                 'details' => json_encode(['from' => $previous, 'to' => $data['cutoff_time']], JSON_THROW_ON_ERROR),
                 'created_at' => now(),
             ]);
+            FinancialAudit::record($restaurant, $actor, 'closing_cutoff_changed',
+                subjectType: 'restaurant', subjectId: $restaurant, details: [
+                    'from' => $previous, 'to' => $data['cutoff_time'],
+                ]);
             return ['cutoff_time' => $data['cutoff_time']];
         });
     }
@@ -113,12 +123,15 @@ final class RestoFlowClosingController extends Controller
             'manager_password' => 'required|string',
             'discrepancy_reason' => 'nullable|string|max:500',
         ]);
-        abort_unless(Hash::check($data['manager_password'], $user->password), 403,
-            'Mot de passe incorrect.');
-
         return DB::transaction(function () use ($restaurant, $user, $data) {
             // Same per-restaurant lock as the cash ledger; no duplicate close or cutoff change.
-            DB::table('restaurants')->where('id', $restaurant)->lockForUpdate()->first();
+            $tenant = DB::table('restaurants')->where('id', $restaurant)->lockForUpdate()->first();
+            abort_unless($tenant && $tenant->active, 403, 'Restaurant désactivé.');
+            $actor = User::query()->where('restaurant_id', $restaurant)
+                ->lockForUpdate()->find($user->id);
+            abort_unless($actor && $actor->is_active && $actor->role === 'owner', 403);
+            abort_unless(Hash::check($data['manager_password'], $actor->password), 403,
+                'Mot de passe incorrect.');
             $existing = DB::table('business_day_closures')->where('restaurant_id', $restaurant)
                 ->where('request_id', $data['request_id'])->first();
             if ($existing) {
@@ -175,17 +188,23 @@ final class RestoFlowClosingController extends Controller
                 'snapshot' => $snapshot, 'counts' => $countsJson,
                 'discrepancy_reason' => $reason ?: null,
                 'snapshot_sha256' => hash('sha256', $snapshot.'|'.$countsJson),
-                'closed_by' => $user->id, 'created_at' => now(), 'updated_at' => now(),
+                'closed_by' => $actor->id, 'created_at' => now(), 'updated_at' => now(),
             ]);
             DB::table('business_day_audit_events')->insert([
-                'restaurant_id' => $restaurant, 'actor_id' => $user->id,
+                'restaurant_id' => $restaurant, 'actor_id' => $actor->id,
                 'event_type' => 'day_closed',
                 'details' => json_encode(['closure_id' => $id, 'business_date' => $data['business_date'],
                     'has_discrepancy' => $hasDiscrepancy], JSON_THROW_ON_ERROR),
                 'created_at' => now(),
             ]);
+            FinancialAudit::record($restaurant, $actor, 'business_day_closed',
+                subjectType: 'business_day_closure', subjectId: $id,
+                requestId: $data['request_id'], details: [
+                    'business_date' => $data['business_date'],
+                    'has_discrepancy' => $hasDiscrepancy,
+                ]);
             return response()->json(['duplicate' => false, 'id' => $id, 'status' => 'closed',
-                'report' => $report, 'counts' => $counts, 'closed_by' => $user->id,
+                'report' => $report, 'counts' => $counts, 'closed_by' => $actor->id,
                 'discrepancy_reason' => $reason ?: null], 201);
         });
     }

@@ -11,7 +11,7 @@ type Snapshot={role:string;restaurant:string;orders:Order[];requests:ServiceRequ
 type Employee={id:number;name:string;email:string;role:string;is_active:boolean|number}
 type Props={token:string;role:string;onLogout?:()=>void;mode?:'all'|'service'|'cashier'|'employees'}
 
-const label:Record<string,string>={call_server:'Appel serveur',request_bill:"Demande d’addition",kitchen:'Cuisine',bar:'Bar',cash:'Espèces',card_terminal:'TPE confirmé'}
+const label:Record<string,string>={call_server:'Appel serveur',request_bill:"Demande d’addition",kitchen:'Cuisine',bar:'Bar',cash:'Espèces',card_terminal:'TPE confirmé',manager:'Manager'}
 
 export default function Operations({token,role,onLogout,mode='all'}:Props){
  const [data,setData]=useState<Snapshot|null>(null)
@@ -121,11 +121,12 @@ export default function Operations({token,role,onLogout,mode='all'}:Props){
   {isOwner&&mode==='employees'&&<section className="panel"><h2>Gestion des employés</h2>
    <form className="split" onSubmit={e=>void createEmployee(e)}>
     <div className="stack"><label>Nom</label><input name="name" required maxLength={100}/><label>Email</label><input name="email" type="email" required/></div>
-    <div className="stack"><label>Rôle</label><select name="role"><option value="waiter">Serveur</option><option value="kitchen">Cuisine</option><option value="bar">Bar</option><option value="cashier">Caissier</option></select><label>Mot de passe (12 caractères minimum)</label><input name="password" type="password" minLength={12} required autoComplete="new-password"/><button disabled={busy}>Créer le compte employé</button></div>
+    <div className="stack"><label>Rôle</label><select name="role"><option value="waiter">Serveur</option><option value="kitchen">Cuisine</option><option value="bar">Bar</option><option value="cashier">Caissier</option><option value="manager">Manager financier</option></select><label>Mot de passe (12 caractères minimum)</label><input name="password" type="password" minLength={12} required autoComplete="new-password"/><button disabled={busy}>Créer le compte employé</button></div>
    </form>
    {employees.map(emp=><div className="row line" key={emp.id}>
     <div><strong>{emp.name}</strong><p>{emp.email} · {label[emp.role]??emp.role}</p></div>
     {emp.role==='owner'?<span className="pill">Patron</span>:<div className="row">
+     <select aria-label={`Rôle de ${emp.name}`} value={emp.role} disabled={busy} onChange={async e=>{if(await perform(`/business/employees/${emp.id}`,'PATCH',{role:e.target.value}))await refreshEmployees()}}><option value="waiter">Serveur</option><option value="kitchen">Cuisine</option><option value="bar">Bar</option><option value="cashier">Caissier</option><option value="manager">Manager financier</option></select>
      <button className="secondary" disabled={busy} onClick={async()=>{if(await perform(`/business/employees/${emp.id}`,'PATCH',{is_active:!Boolean(emp.is_active)}))await refreshEmployees()}}>{emp.is_active?'Désactiver':'Réactiver'}</button>
      <button className="secondary" disabled={busy} onClick={()=>{setResetTarget(emp);setError('');setNotice('')}}>Réinitialiser le mot de passe</button>
     </div>}

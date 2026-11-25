@@ -45,5 +45,31 @@ class AppServiceProvider extends ServiceProvider
 
             return Limit::perHour(5)->by($key);
         });
+
+        RateLimiter::for('financial-approvals', function (Request $request) {
+            $user = $request->user();
+            $restaurantId = $user?->restaurant_id ?? 'unknown';
+            $initiatorId = $user?->id ?? 'guest:'.$request->ip();
+            $rawApproverId = $request->is('api/business/cash/approval-pin')
+                ? $user?->id
+                : filter_var($request->input('approver_id'), FILTER_VALIDATE_INT);
+            $approverId = is_int($rawApproverId) && $rawApproverId > 0
+                ? $rawApproverId
+                : 'invalid';
+
+            $limits = [];
+            $verifiesPin = $request->is('api/business/cash/approval-pin')
+                || $request->exists('approval_pin');
+            if ($verifiesPin) {
+                // Target-based cap means multiple staff accounts cannot multiply
+                // guesses against one manager. Invalid IDs share a generic bucket.
+                $limits[] = Limit::perMinute(5)
+                    ->by("financial-approver:{$restaurantId}:{$approverId}");
+            }
+            $limits[] = Limit::perMinute(20)
+                ->by("financial-initiator:{$restaurantId}:{$initiatorId}");
+            $limits[] = Limit::perMinute(100)->by("financial-restaurant:{$restaurantId}");
+            return $limits;
+        });
     }
 }

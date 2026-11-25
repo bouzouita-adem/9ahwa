@@ -1,0 +1,52 @@
+<?php
+
+namespace App\Support;
+
+use App\Models\User;
+use Illuminate\Support\Facades\DB;
+
+final class FinancialAudit
+{
+    private const ALLOWED_DETAILS = [
+        'cash_movement' => ['kind', 'category', 'source_drawer_id', 'target_drawer_id'],
+        'payment_recorded' => ['method', 'table_id', 'visit_id', 'cash_drawer_id'],
+        'business_day_closed' => ['business_date', 'has_discrepancy'],
+        'approval_pin_set' => ['user_id'],
+        'employee_role_changed' => ['employee_id', 'from_role', 'to_role'],
+        'employee_status_changed' => ['employee_id', 'is_active'],
+        'approval_policy_changed' => ['from_threshold_millimes', 'to_threshold_millimes'],
+        'closing_cutoff_changed' => ['from', 'to'],
+    ];
+
+    public static function record(
+        int $restaurantId,
+        User $actor,
+        string $eventType,
+        ?string $subjectType = null,
+        ?int $subjectId = null,
+        ?int $approverId = null,
+        ?string $requestId = null,
+        ?int $amountMillimes = null,
+        array $details = [],
+    ): void {
+        $allowed = self::ALLOWED_DETAILS[$eventType] ?? [];
+        $safeDetails = array_intersect_key($details, array_flip($allowed));
+        $operationKey = $requestId === null
+            ? null
+            : hash('sha256', implode('|', [$restaurantId, $eventType, $subjectType ?? '', $requestId]));
+
+        DB::table('financial_audit_events')->insert([
+            'restaurant_id' => $restaurantId,
+            'actor_id' => $actor->id,
+            'approver_id' => $approverId,
+            'event_type' => $eventType,
+            'subject_type' => $subjectType,
+            'subject_id' => $subjectId,
+            'request_id' => $requestId,
+            'operation_key' => $operationKey,
+            'amount_millimes' => $amountMillimes,
+            'details' => json_encode($safeDetails, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
+            'created_at' => now(),
+        ]);
+    }
+}

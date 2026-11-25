@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -39,9 +40,19 @@ class RestoFlowCashLedgerTest extends TestCase
             'amount_millimes' => $amount, 'category' => $category, 'reason' => 'Test cash movement'];
     }
 
+    private function resetApprovalThrottle(): void
+    {
+        $ownerId = User::where('email', 'moka@restoflow.test')->value('id');
+        RateLimiter::clear(md5('financial-approvalsfinancial-approval:'.$ownerId));
+    }
+
     public function test_cash_deposits_expenses_transfers_and_idempotency(): void
     {
         $restaurant = $this->asOwner();
+        // Exercise ledger balances independently of the default approval policy;
+        // approval enforcement is covered in FinancialApprovalAuditTest.
+        DB::table('restaurants')->where('id', $restaurant)
+            ->update(['financial_approval_threshold_millimes' => 100000]);
         $drawer = (int) DB::table('cash_drawers')->where('restaurant_id', $restaurant)->value('id');
         $this->postJson('/api/business/cash/drawers', ['name' => 'Terrasse'])
             ->assertCreated();
@@ -50,22 +61,28 @@ class RestoFlowCashLedgerTest extends TestCase
         $endpoint = '/api/business/cash/movements';
         $deposit = $this->body('deposit', null, $drawer, 25000);
         $this->postJson($endpoint, $deposit)->assertCreated()->assertJsonPath('duplicate', false);
+        $this->resetApprovalThrottle();
         $this->postJson($endpoint, $deposit)->assertOk()->assertJsonPath('duplicate', true);
         $this->assertDatabaseCount('cash_movements', 1);
         $altered = $deposit;
         $altered['amount_millimes'] = 26000;
+        $this->resetApprovalThrottle();
         $this->postJson($endpoint, $altered)->assertStatus(409);
 
+        $this->resetApprovalThrottle();
         $this->postJson($endpoint, $this->body('expense', $drawer, null, 4000, 'supplies'))
             ->assertCreated();
+        $this->resetApprovalThrottle();
         $this->postJson($endpoint, $this->body('transfer', $drawer, $second, 10000))
             ->assertCreated();
         $this->getJson('/api/business/cash/overview')->assertOk()
             ->assertJsonPath('drawers.0.balance_millimes', 11000)
             ->assertJsonPath('drawers.1.balance_millimes', 10000)
             ->assertJsonCount(3, 'movements');
+        $this->resetApprovalThrottle();
         $this->postJson($endpoint, $this->body('expense', $drawer, null, 12000, 'supplies'))
             ->assertUnprocessable();
+        $this->resetApprovalThrottle();
         $this->postJson($endpoint, $this->body('transfer', $drawer, $drawer, 1000))
             ->assertUnprocessable();
     }
@@ -128,6 +145,8 @@ class RestoFlowCashLedgerTest extends TestCase
         $this->postJson($endpoint, $body)->assertStatus(409);
         $this->postJson($endpoint, ['request_id' => (string) Str::uuid(),
             'method' => 'card_terminal', 'amount_millimes' => 5000])->assertOk();
+        $this->assertDatabaseCount('financial_audit_events', 2);
+        $this->assertSame(2, DB::table('financial_audit_events')->where('event_type', 'payment_recorded')->count());
         $this->getJson('/api/business/cash/overview')->assertOk()
             ->assertJsonPath('drawers.0.balance_millimes', 0)
             ->assertJsonPath('drawers.1.balance_millimes', 4000);

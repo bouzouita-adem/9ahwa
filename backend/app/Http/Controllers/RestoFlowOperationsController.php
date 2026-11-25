@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use App\Support\CashLedger;
+use App\Support\FinancialAudit;
 
 /** Pack 02: private restaurant operations. No payment gateway/fiscal receipt. */
 class RestoFlowOperationsController extends Controller
@@ -40,25 +41,75 @@ class RestoFlowOperationsController extends Controller
             'name' => 'required|string|max:100',
             'email' => 'required|email|max:255|unique:users,email',
             'password' => 'required|string|min:12|max:128',
-            'role' => ['required', Rule::in(['waiter', 'kitchen', 'bar', 'cashier'])],
+            'role' => ['required', Rule::in(['waiter', 'kitchen', 'bar', 'cashier', 'manager'])],
         ]);
-        $id = DB::table('users')->insertGetId([
-            'restaurant_id' => $restaurant, 'name' => $data['name'],
-            'email' => $data['email'], 'password' => Hash::make($data['password']),
-            'role' => $data['role'], 'is_active' => true,
-            'created_at' => now(), 'updated_at' => now(),
-        ]);
+        $id = DB::transaction(function () use ($restaurant, $request, $data) {
+            $id = DB::table('users')->insertGetId([
+                'restaurant_id' => $restaurant, 'name' => $data['name'],
+                'email' => $data['email'], 'password' => Hash::make($data['password']),
+                'role' => $data['role'], 'is_active' => true,
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
+            FinancialAudit::record($restaurant, $request->user(), 'employee_role_changed',
+                subjectType: 'user', subjectId: $id, details: [
+                    'employee_id' => $id, 'from_role' => null, 'to_role' => $data['role'],
+                ]);
+            return $id;
+        });
         return response()->json(['id' => $id], 201);
     }
 
     public function updateEmployee(Request $request, int $id)
     {
         [$restaurant] = $this->identity($request, ['owner']);
-        $data = $request->validate(['is_active' => 'required|boolean']);
-        $query = DB::table('users')->where('restaurant_id', $restaurant)
-            ->where('id', $id)->whereIn('role', ['waiter', 'kitchen', 'bar', 'cashier']);
-        abort_unless($query->exists(), 404);
-        $query->update(['is_active' => $data['is_active'], 'updated_at' => now()]);
+        $data = $request->validate([
+            'is_active' => 'sometimes|required|boolean',
+            'role' => ['sometimes', 'required', Rule::in(['waiter', 'kitchen', 'bar', 'cashier', 'manager'])],
+        ]);
+        abort_unless(array_key_exists('is_active', $data) || array_key_exists('role', $data), 422);
+        DB::transaction(function () use ($restaurant, $request, $data, $id) {
+            $tenant = DB::table('restaurants')->where('id', $restaurant)->lockForUpdate()->first();
+            abort_unless($tenant && $tenant->active, 403, 'Restaurant désactivé.');
+            $actor = User::query()->where('restaurant_id', $restaurant)
+                ->lockForUpdate()->find($request->user()->id);
+            abort_unless($actor && $actor->is_active && $actor->role === 'owner', 403);
+            $employee = User::query()->where('restaurant_id', $restaurant)
+                ->whereIn('role', ['waiter', 'kitchen', 'bar', 'cashier', 'manager'])
+                ->lockForUpdate()->find($id);
+            abort_unless($employee, 404);
+            if (array_key_exists('is_active', $data)) {
+                $employee->is_active = $data['is_active'];
+                if (!$data['is_active'] && $employee->role === 'manager') {
+                    $employee->approval_pin_hash = null;
+                }
+            }
+            $roleChanged = isset($data['role']) && $data['role'] !== $employee->role;
+            if ($roleChanged) {
+                $oldRole = $employee->role;
+                $employee->role = $data['role'];
+                // Never carry a manager's approval credential across a role transition.
+                if ($oldRole === 'manager' || $data['role'] === 'manager') {
+                    $employee->approval_pin_hash = null;
+                }
+            }
+            $employee->save();
+            if (array_key_exists('is_active', $data)) {
+                FinancialAudit::record($restaurant, $actor, 'employee_status_changed',
+                    subjectType: 'user', subjectId: $id, details: [
+                        'employee_id' => $id, 'is_active' => (bool) $data['is_active'],
+                    ]);
+                if (!$data['is_active']) {
+                    $employee->tokens()->delete();
+                }
+            }
+            if ($roleChanged) {
+                FinancialAudit::record($restaurant, $actor, 'employee_role_changed',
+                    subjectType: 'user', subjectId: $id, details: [
+                        'employee_id' => $id, 'from_role' => $oldRole, 'to_role' => $data['role'],
+                    ]);
+                $employee->tokens()->delete();
+            }
+        });
         // Sessions already issued to a disabled employee stop working on the next request.
         return response()->noContent();
     }
@@ -110,7 +161,7 @@ class RestoFlowOperationsController extends Controller
         DB::transaction(function () use ($restaurant, $id, $data) {
             $target = User::query()
                 ->where('restaurant_id', $restaurant)
-                ->whereIn('role', ['waiter', 'kitchen', 'bar', 'cashier'])
+                ->whereIn('role', ['waiter', 'kitchen', 'bar', 'cashier', 'manager'])
                 ->lockForUpdate()
                 ->findOrFail($id);
 
@@ -280,9 +331,14 @@ class RestoFlowOperationsController extends Controller
             'cash_drawer_id' => 'nullable|integer|min:1',
         ]);
         return DB::transaction(function () use ($restaurant, $user, $tableId, $data) {
+            $tenant = DB::table('restaurants')->where('id', $restaurant)->lockForUpdate()->first();
+            abort_unless($tenant && $tenant->active, 403, 'Restaurant désactivé.');
+            $actor = User::query()->where('restaurant_id', $restaurant)
+                ->lockForUpdate()->find($user->id);
+            abort_unless($actor && $actor->is_active
+                && in_array($actor->role, ['owner', 'cashier'], true), 403);
             $drawerId = null;
             if ($data['method'] === 'cash') {
-                DB::table('restaurants')->where('id', $restaurant)->lockForUpdate()->first();
                 $default = CashLedger::ensureDefaultDrawer($restaurant);
                 $drawerId = (int) ($data['cash_drawer_id'] ?? $default->id);
                 abort_unless(DB::table('cash_drawers')->where('restaurant_id', $restaurant)
@@ -315,9 +371,14 @@ class RestoFlowOperationsController extends Controller
                 'restaurant_id' => $restaurant, 'table_id' => $tableId,
                 'visit_id' => $table->visit_id, 'request_id' => $data['request_id'],
                 'amount_millimes' => $data['amount_millimes'], 'method' => $data['method'],
-                'recorded_by' => $user->id, 'cash_drawer_id' => $drawerId,
+                'recorded_by' => $actor->id, 'cash_drawer_id' => $drawerId,
                 'created_at' => now(), 'updated_at' => now(),
             ]);
+            FinancialAudit::record($restaurant, $actor, 'payment_recorded', 'table_payment',
+                $paymentId, requestId: $data['request_id'], amountMillimes: $data['amount_millimes'], details: [
+                    'method' => $data['method'], 'table_id' => $tableId,
+                    'visit_id' => $table->visit_id, 'cash_drawer_id' => $drawerId,
+                ]);
             return ['id' => $paymentId, 'duplicate' => false] + $this->bill($restaurant, $table);
         });
     }

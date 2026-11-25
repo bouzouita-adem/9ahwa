@@ -2,9 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\User;
 use App\Support\CashLedger;
+use App\Support\FinancialAudit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 
 /** Pack 03: internal cash ledger only, not a fiscal/accounting journal. */
@@ -22,7 +25,7 @@ class RestoFlowCashController extends Controller
 
     public function overview(Request $request)
     {
-        [$restaurant] = $this->identity($request);
+        [$restaurant] = $this->identity($request, ['owner', 'cashier', 'manager']);
         DB::transaction(function () use ($restaurant) {
             DB::table('restaurants')->where('id', $restaurant)->lockForUpdate()->first();
             CashLedger::ensureDefaultDrawer($restaurant);
@@ -34,14 +37,28 @@ class RestoFlowCashController extends Controller
         }
         $movements = DB::table('cash_movements as m')
             ->join('users as u', 'u.id', '=', 'm.recorded_by')
+            ->leftJoin('users as a', 'a.id', '=', 'm.approved_by')
             ->leftJoin('cash_drawers as s', 's.id', '=', 'm.source_drawer_id')
             ->leftJoin('cash_drawers as t', 't.id', '=', 'm.target_drawer_id')
             ->where('m.restaurant_id', $restaurant)
             ->select('m.id', 'm.kind', 'm.amount_millimes', 'm.category', 'm.reason',
-                'm.created_at', 'u.name as employee', 's.name as source', 't.name as target')
+                'm.created_at', 'u.name as employee', 'a.name as approver',
+                's.name as source', 't.name as target')
             ->orderByDesc('m.id')->limit(50)->get();
 
-        return ['drawers' => $drawers, 'movements' => $movements];
+        $approvers = DB::table('users')->where('restaurant_id', $restaurant)
+            ->where('id', '!=', (int) $request->user()->id)
+            ->whereIn('role', ['owner', 'manager'])->where('is_active', true)
+            ->whereNotNull('approval_pin_hash')->orderBy('name')
+            ->get(['id', 'name', 'role']);
+
+        return [
+            'drawers' => $drawers,
+            'movements' => $movements,
+            'approvers' => $approvers,
+            'approval_threshold_millimes' => (int) DB::table('restaurants')
+                ->where('id', $restaurant)->value('financial_approval_threshold_millimes'),
+        ];
     }
 
     public function createDrawer(Request $request)
@@ -66,7 +83,7 @@ class RestoFlowCashController extends Controller
 
     public function createMovement(Request $request)
     {
-        [$restaurant, $user] = $this->identity($request, ['owner']);
+        [$restaurant, $user] = $this->identity($request, ['owner', 'cashier', 'manager']);
         $data = $request->validate([
             'request_id' => 'required|uuid',
             'kind' => ['required', Rule::in(['deposit', 'expense', 'withdrawal', 'transfer'])],
@@ -75,8 +92,13 @@ class RestoFlowCashController extends Controller
             'amount_millimes' => 'required|integer|min:1|max:100000000',
             'category' => ['nullable', Rule::in(['supplies', 'maintenance', 'utilities', 'other'])],
             'reason' => 'required|string|min:3|max:255',
+            'approver_id' => 'sometimes|required|integer|min:1',
+            'approval_pin' => 'sometimes|required|digits:6',
         ]);
         $kind = $data['kind'];
+        // Funding the drawer is an owner-controlled action; staff may record
+        // expenses, withdrawals and transfers only through the approval flow.
+        abort_if($kind === 'deposit' && $user->role !== 'owner', 403);
         $sourceId = $data['source_drawer_id'] ?? null;
         $targetId = $data['target_drawer_id'] ?? null;
         abort_unless(match ($kind) {
@@ -90,8 +112,14 @@ class RestoFlowCashController extends Controller
             'Catégorie réservée aux dépenses.');
 
         return DB::transaction(function () use ($restaurant, $user, $data, $sourceId, $targetId, $kind) {
-            // Serializes cash mutations for each restaurant, including retries.
-            DB::table('restaurants')->where('id', $restaurant)->lockForUpdate()->first();
+            // Lock order is restaurant -> actor -> approver -> drawers. Privilege
+            // changes use the same restaurant-first order to prevent stale approvals.
+            $tenant = DB::table('restaurants')->where('id', $restaurant)->lockForUpdate()->first();
+            abort_unless($tenant && $tenant->active, 403, 'Restaurant désactivé.');
+            $actor = User::query()->where('restaurant_id', $restaurant)
+                ->lockForUpdate()->find($user->id);
+            abort_unless($actor && $actor->is_active
+                && in_array($actor->role, ['owner', 'cashier', 'manager'], true), 403);
             CashLedger::ensureDefaultDrawer($restaurant);
             $existing = DB::table('cash_movements')->where('restaurant_id', $restaurant)
                 ->where('request_id', $data['request_id'])->first();
@@ -104,6 +132,24 @@ class RestoFlowCashController extends Controller
                     && ($existing->category ?? null) === ($data['category'] ?? null),
                     409, 'Identifiant de requête utilisé pour une autre opération.');
                 return ['id' => $existing->id, 'duplicate' => true];
+            }
+            $threshold = (int) DB::table('restaurants')->where('id', $restaurant)
+                ->value('financial_approval_threshold_millimes');
+            $requiresApproval = in_array($kind, ['expense', 'withdrawal', 'transfer'], true)
+                && $data['amount_millimes'] >= $threshold;
+            $approver = null;
+            if ($requiresApproval) {
+                abort_unless(isset($data['approver_id'], $data['approval_pin']), 422,
+                    'Approbation manager requise.');
+                abort_unless((int) $data['approver_id'] !== (int) $actor->id,
+                    403, 'Approbation manager refusée.');
+                $approver = User::query()->where('restaurant_id', $restaurant)
+                    ->lockForUpdate()->find($data['approver_id']);
+                abort_unless($approver && $approver->is_active
+                    && in_array($approver->role, ['owner', 'manager'], true)
+                    && $approver->approval_pin_hash
+                    && Hash::check($data['approval_pin'], $approver->approval_pin_hash),
+                    403, 'Approbation manager refusée.');
             }
             $ids = array_values(array_unique(array_filter([$sourceId, $targetId])));
             sort($ids);
@@ -121,9 +167,70 @@ class RestoFlowCashController extends Controller
                 'kind' => $kind, 'source_drawer_id' => $sourceId,
                 'target_drawer_id' => $targetId, 'amount_millimes' => $data['amount_millimes'],
                 'category' => $data['category'] ?? null, 'reason' => $data['reason'],
-                'recorded_by' => $user->id, 'created_at' => now(), 'updated_at' => now(),
+                'recorded_by' => $actor->id, 'approved_by' => $approver?->id,
+                'created_at' => now(), 'updated_at' => now(),
             ]);
+            FinancialAudit::record($restaurant, $actor, 'cash_movement', 'cash_movement', $id,
+                $approver?->id, $data['request_id'], $data['amount_millimes'], [
+                    'kind' => $kind, 'category' => $data['category'] ?? null,
+                    'source_drawer_id' => $sourceId,
+                    'target_drawer_id' => $targetId,
+                ]);
             return response()->json(['id' => $id, 'duplicate' => false], 201);
         });
+    }
+
+    public function setApprovalPin(Request $request)
+    {
+        [$restaurant, $user] = $this->identity($request, ['owner', 'manager']);
+        $data = $request->validate([
+            'current_password' => 'required|string|max:255',
+            'approval_pin' => 'required|digits:6',
+        ]);
+        DB::transaction(function () use ($restaurant, $user, $data) {
+            $tenant = DB::table('restaurants')->where('id', $restaurant)->lockForUpdate()->first();
+            abort_unless($tenant && $tenant->active, 403, 'Restaurant désactivé.');
+            $lockedUser = User::query()->where('restaurant_id', $restaurant)
+                ->lockForUpdate()->find($user->id);
+            abort_unless($lockedUser && $lockedUser->is_active
+                && in_array($lockedUser->role, ['owner', 'manager'], true), 403);
+            abort_unless(Hash::check($data['current_password'], $lockedUser->password), 403,
+                'Mot de passe incorrect.');
+            $lockedUser->approval_pin_hash = Hash::make($data['approval_pin']);
+            $lockedUser->save();
+            FinancialAudit::record($restaurant, $lockedUser, 'approval_pin_set',
+                subjectType: 'user', subjectId: (int) $user->id, details: ['user_id' => (int) $user->id]);
+        });
+
+        return response()->noContent();
+    }
+
+    public function updateApprovalPolicy(Request $request)
+    {
+        [$restaurant, $user] = $this->identity($request, ['owner']);
+        $data = $request->validate([
+            'approval_threshold_millimes' => 'required|integer|min:0|max:100000000',
+        ]);
+
+        DB::transaction(function () use ($restaurant, $user, $data) {
+            $tenant = DB::table('restaurants')->where('id', $restaurant)->lockForUpdate()->first();
+            abort_unless($tenant && $tenant->active, 403, 'Restaurant désactivé.');
+            $actor = User::query()->where('restaurant_id', $restaurant)
+                ->lockForUpdate()->find($user->id);
+            abort_unless($actor && $actor->is_active && $actor->role === 'owner', 403);
+            $previous = (int) DB::table('restaurants')->where('id', $restaurant)
+                ->value('financial_approval_threshold_millimes');
+            DB::table('restaurants')->where('id', $restaurant)->update([
+                'financial_approval_threshold_millimes' => $data['approval_threshold_millimes'],
+                'updated_at' => now(),
+            ]);
+            FinancialAudit::record($restaurant, $actor, 'approval_policy_changed',
+                subjectType: 'restaurant', subjectId: $restaurant, details: [
+                    'from_threshold_millimes' => $previous,
+                    'to_threshold_millimes' => $data['approval_threshold_millimes'],
+                ]);
+        });
+
+        return response()->noContent();
     }
 }
