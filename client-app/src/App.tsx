@@ -32,14 +32,14 @@ export default function App(){
  const languagePicker=<label className="language-picker" dir={direction}>{t('language')}<select aria-label={t('language')} value={locale} onChange={event=>setLocale(event.target.value as Locale)}><option value="fr">{t('french')}</option><option value="en">{t('english')}</option><option value="ar">{t('arabic')}</option></select></label>
 
  useEffect(()=>{document.documentElement.lang=locale;document.documentElement.dir=direction;try{localStorage.setItem('restoflow-client-locale',locale)}catch{/* Locale is still available for this page. */}},[locale,direction])
- useEffect(()=>{if(!qr)return;let alive=true;api<Menu>('/menu/'+encodeURIComponent(qr)).then(data=>{if(alive)setMenu(data)}).catch(error=>{if(alive)setErr(errorText(error))});return()=>{alive=false}},[qr])
- useEffect(()=>{if(!tracking)return;const id=setInterval(()=>api<Order>('/tracking','POST',{token:tracking}).then(setOrder).catch(error=>setErr(errorText(error))),5000);return()=>clearInterval(id)},[tracking])
+ useEffect(()=>{if(!qr)return;let alive=true;api<Menu>('/menu/'+encodeURIComponent(qr)).then(data=>{if(alive)setMenu(data)}).catch(error=>{if(alive)setErr(error instanceof ApiError&&error.status===404?translate(locale,'menuUnavailable'):errorText(error))});return()=>{alive=false}},[qr,locale])
+ useEffect(()=>{if(!tracking)return;let alive=true;const poll=()=>api<Order>('/tracking','POST',{token:tracking}).then(value=>{if(alive)setOrder(value)}).catch(error=>{if(!alive)return;if(error instanceof ApiError&&error.status===404){setTracking('');setErr(translate(locale,'trackingUnavailable'))}else setErr(errorText(error))});const id=setInterval(poll,5000);return()=>{alive=false;clearInterval(id)}},[tracking,locale])
 
  const total=menu?.products.reduce((sum,product)=>sum+((product.price_millimes+product.options.filter(option=>(chosen[product.id]??[]).includes(option.id)).reduce((value,option)=>value+option.price_delta_millimes,0))*(cart[product.id]??0)),0)??0
  const count=Object.values(cart).reduce((sum,quantity)=>sum+quantity,0)
  const selectionProblem=menu?.products.find(product=>(cart[product.id]??0)>0&&optionIssue(product,chosen[product.id]??[],locale))
 
- const load=()=>api<Menu>('/menu/'+encodeURIComponent(qr)).then(setMenu).catch(error=>setErr(errorText(error)))
+ const load=()=>api<Menu>('/menu/'+encodeURIComponent(qr)).then(setMenu).catch(error=>setErr(error instanceof ApiError&&error.status===404?translate(locale,'menuUnavailable'):errorText(error)))
  const add=(id:number,delta:number)=>{attempt.current=null;const next=Math.max(0,Math.min(20,(cart[id]??0)+delta));setCart(current=>({...current,[id]:next}));if(next===0)setChosen(current=>({...current,[id]:[]}))}
  const toggleOption=(product:Product,optionId:number,group?:OptionGroup)=>{attempt.current=null;const selected=chosen[product.id]??[]
   if(group?.selection_mode==='single'){const ids=selected.filter(id=>!group.options.some(option=>option.id===id));if(!selected.includes(optionId))ids.push(optionId);setChosen(current=>({...current,[product.id]:ids}));return}
