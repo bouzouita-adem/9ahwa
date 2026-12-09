@@ -6,8 +6,8 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 
 - **Objective:** Continue the user-authorized autonomous roadmap toward a release candidate, preserving existing work and stopping at protected infrastructure or production boundaries.
 - **Branch:** `feature/pack-10-advanced-restaurant-features`
-- **Committed base:** `aae2559` (`Add order-linked customer feedback ratings`), preserving Pack 09 and prior Pack 10 commits.
-- **Working tree:** Business App locale context and translations are implemented and verified for this checkpoint. `business-app/vite.demo.config.mts` is an unrelated local demo config and must never be staged.
+- **Committed base:** `64210f9` (`Add Business App localization for Pack 10`), preserving Pack 09 and prior Pack 10 commits.
+- **Working tree:** Only the unrelated local `business-app/vite.demo.config.mts` is untracked; it must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
 
 ## Pack 07 progress
@@ -70,11 +70,11 @@ The feedback rating is stored against the order ID only to enforce one response 
 
 Business locale changes add `business-app/src/i18n.tsx` and `business-app/src/locale-context.ts`; a locale picker is available at login and authenticated shells. Locale preference is stored in localStorage only. Arabic changes the root document direction; it does not translate restaurant-authored content or the older operation, finance, and admin subviews.
 
-Business production build, TypeScript check, and focused ESLint for the localization-touched files passed. Client and Admin builds passed on the immediately preceding Pack 10 source; rerun them as final cross-app verification for this checkpoint. The complete Business App ESLint script has pre-existing errors in unrelated older components. Laravel runtime tests are not run due the known PHP extension/Application Control blocker. MariaDB and browser verification are unverified. Added Pack 10 regression tests are not executed.
+Business, Client, and Admin production builds passed after the Business localization changes. TypeScript checks are included in each build; focused ESLint for the Business localization-touched files passed. The complete Business App ESLint script has pre-existing errors in unrelated older components. Laravel runtime tests are not run due the known PHP extension/Application Control blocker. MariaDB and browser verification are unverified. Added Pack 10 regression tests are not executed.
 
 ## Next concrete actions
 
-1. The Business App localization slice is build/lint verified and ready for a local checkpoint commit; stage only its reviewed source and docs, excluding business-app/vite.demo.config.mts.
+1. Localize the remaining Business operation and finance views or the Admin App; preserve role and error behavior and use locale-only browser storage.
 2. Continue with independent Pack 10 slices while documenting policy-dependent blockers; keep all new migrations unapplied and do not access protected databases.
 
 ## Resume rules

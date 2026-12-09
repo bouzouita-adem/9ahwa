@@ -2,8 +2,8 @@
 
 **Last updated:** 2026-12-09
 **Current branch:** `feature/pack-10-advanced-restaurant-features`
-**Last committed baseline:** `aae2559` (Pack 10 customer feedback ratings)
-**Working tree:** Pack 10 Business App localization is in progress. The unrelated `business-app/vite.demo.config.mts` is local-only and must remain uncommitted.
+**Last committed baseline:** `64210f9` (Pack 10 Business App localization)
+**Working tree:** Business App localization slice is committed; the unrelated `business-app/vite.demo.config.mts` is local-only and must remain uncommitted.
 
 ## Delivered foundation
 
@@ -42,4 +42,4 @@
 
 ## Current task and next step
 
-The current slice adds a persisted French/English/Arabic locale picker and RTL direction in the Business App, with translated shell/navigation, order status labels, floor layout, reservations, and customer feedback. Business production build and focused ESLint pass. Re-run all three frontend builds and `git diff --check`; Laravel is unaffected. Keep all Pack 10 migrations unapplied and do not access protected databases. The full Business ESLint baseline still has unrelated errors in older components; PHP tests and MariaDB/browser verification remain unavailable/unverified. Exclude the local Vite demo config from any commit. After this checkpoint, continue localizing remaining Business/Admin surfaces or tackle another Pack 10 task that does not depend on unresolved product policy.
+Business App localization for the shell/navigation, order status labels, floor layout, reservations, and customer feedback is committed in `64210f9`; French, English, and Arabic are supported with RTL and locale-only persistence. All three frontend builds and focused Business ESLint pass. Continue with the remaining Business/Admin localization surface; keep Pack 10 migrations unapplied and do not access protected databases. The full Business ESLint baseline has unrelated older-component errors; PHP tests and MariaDB/browser verification remain unavailable/unverified. Exclude the local Vite demo config from any commit.
