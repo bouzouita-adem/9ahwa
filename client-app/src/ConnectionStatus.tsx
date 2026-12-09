@@ -1,10 +1,23 @@
 import {useEffect, useState} from 'react'
 import type {ReactNode} from 'react'
+import {initialLocale, translate} from './i18n'
+import type {Locale} from './i18n'
 
 type State = 'checking' | 'available' | 'unavailable' | 'device-offline'
 
 export default function ConnectionStatus({children}: {children: ReactNode}) {
   const [state, setState] = useState<State>('checking')
+  const [locale, setLocale] = useState<Locale>(initialLocale)
+
+  useEffect(() => {
+    const syncLocale = () => {
+      const value = document.documentElement.lang
+      if (value === 'fr' || value === 'en' || value === 'ar') setLocale(value)
+    }
+    const observer = new MutationObserver(syncLocale)
+    observer.observe(document.documentElement, {attributes: true, attributeFilter: ['lang']})
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     let disposed = false
@@ -55,13 +68,13 @@ export default function ConnectionStatus({children}: {children: ReactNode}) {
   }, [])
 
   const offline = state === 'unavailable' || state === 'device-offline'
-  const message = state === 'available'
-    ? 'Serveur local disponible · les opérations restent enregistrées par le serveur.'
+  const message = translate(locale, state === 'available'
+    ? 'connectionAvailable'
     : state === 'device-offline'
-      ? 'Appareil hors réseau · aucune commande ou opération n’est mise en attente hors ligne.'
+      ? 'connectionDeviceOffline'
       : state === 'unavailable'
-        ? 'Serveur RestoFlow indisponible · vérifiez le statut avant de réessayer une commande.'
-        : 'Vérification du serveur local…'
+        ? 'connectionUnavailable'
+        : 'connectionChecking')
 
   return <>
     <aside role="status" aria-live="polite" style={{

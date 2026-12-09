@@ -6,8 +6,8 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 
 - **Objective:** Continue the user-authorized autonomous roadmap toward a release candidate, preserving existing work and stopping at protected infrastructure or production boundaries.
 - **Branch:** `feature/pack-10-advanced-restaurant-features`
-- **Code base for this localization slice:** `8a786fc` (`Localize Business branch, printer, and option views`), preserving Pack 09 and prior Pack 10 commits.
-- **Working tree after the current slice:** Business menu/table/settings and manager-invitation localization plus these status records are reviewed source changes; the unrelated local `business-app/vite.demo.config.mts` must never be staged.
+- **Code base before the current connectivity-status slice:** `d2be168` (`Localize Business menu and invitation screens`), preserving Pack 09 and prior Pack 10 commits.
+- **Working tree after the current slice:** Business and Client connectivity status localization and related roadmap/checkpoint records are modified; the unrelated local `business-app/vite.demo.config.mts` must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
 
 ## Pack 07 progress
@@ -42,6 +42,8 @@ Business and Client app roots now show device connectivity and same-origin local
 
 No cloud synchronization protocol, central endpoint, installation identity, encrypted local backup/recovery, or license grace system exists in the repository. Conflict/authority and key-management rules must be specified before bidirectional sync. Continue other independent work while leaving those parts explicitly incomplete.
 
+Connectivity safety banners now display in the selected French, English, or Arabic locale. The Business App follows its root `lang` attribute and saved locale; the Client App uses its translation catalog and observes locale changes. The messages continue to state that order and financial writes are not queued offline and uncertain in-flight actions should be checked before retrying. Business, Client, and Admin production builds and full ESLint scripts passed after this slice. No backend or database code changed; browser behavior and Laravel tests were not run for this frontend-only change.
+
 ## Pack 09 progress
 
 Commit `71abe5f` adds a Super Admin plan catalog, per-restaurant manual subscription records, explicit feature overrides, subscription audit events/idempotency, and a scheduled `subscriptions:expire` command. Optional gates cover multi-branch and simulated thermal printing. A restaurant without a subscription record keeps its legacy feature access; core order/payment workflows are not subscription-gated. The lifecycle assumptions are documented in `ROADMAP.md`, including period-start enforcement and cancellation access through period end.
@@ -70,7 +72,7 @@ The feedback rating is stored against the order ID only to enforce one response 
 
 Business locale changes add `business-app/src/i18n.tsx` and `business-app/src/locale-context.ts`; a locale picker is available at login and authenticated shells. Locale preference is stored in localStorage only. Arabic changes the root document direction; it does not translate restaurant-authored content or the older operation, finance, and admin subviews.
 
-Business, Client, and Admin production builds passed after the Business localization changes. Branch/printer/product-option changes passed the Business production build (`tsc -b` and Vite), focused ESLint for BranchProductCatalog/PrinterSettings/ProductOptions/i18n, and `git diff --check`. Current App/ManagerInvitationAccept changes pass the Business build and focused ESLint for App/ManagerInvitationAccept/i18n. The complete Business App ESLint script has pre-existing errors in unrelated older components. Laravel runtime tests are not run because this is frontend-only and the known PHP extension/Application Control blocker remains. MariaDB and browser verification are unverified. No protected database or production-like restaurant records were accessed.
+Business, Client, and Admin production builds passed after the localization slices. Full ESLint scripts for all three apps passed after the current connectivity-status changes. `git diff --check` is run for the current checkpoint. No backend code changed in the latest slice; Laravel tests, MariaDB, and browser verification are not applicable or were not run. Earlier PHP runtime limitations remain documented above. No protected database or production-like restaurant records were accessed.
 
 ## Next concrete actions
 

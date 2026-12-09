@@ -43,7 +43,7 @@ The feature does not add delivery, click-and-collect, thermal printing, or offli
 
 ## Pack 08 — Hybrid offline and cloud synchronization
 
-**Status: in progress; connectivity safety foundation implemented.** Business and QR apps now distinguish local API reachability from device network status and warn that uncertain requests must be checked before retrying. API requests, authentication state, and financial/order data are not cached or queued in browser storage. Existing explicit LAN host/proxy configuration supports an on-premises Laravel server while WAN access is unavailable; this is separate from offline browser writes.
+**Status: in progress; connectivity safety foundation implemented.** Business and QR apps distinguish local API reachability from device network status and warn that uncertain requests must be checked before retrying. Those safety notices follow the selected French, English, or Arabic locale. API requests, authentication state, and financial/order data are not cached or queued in browser storage. Existing explicit LAN host/proxy configuration supports an on-premises Laravel server while WAN access is unavailable; this is separate from offline browser writes.
 
 Cloud synchronization, durable sync event protocol, installation identity, conflict review, encrypted local backup/recovery, and license grace handling remain unimplemented. The repository has no cloud endpoint, device/install registration, key-management policy, or SaaS tenant mapping to extend. Before bidirectional financial synchronization, define authority per record type, identity mapping, encryption/key rotation, event retention, conflict approval, and recovery behavior. Do not resolve financial conflicts by last-write-wins or silently merge them.
 
