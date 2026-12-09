@@ -6,8 +6,8 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 
 - **Objective:** Continue the user-authorized autonomous roadmap toward a release candidate, preserving existing work and stopping at protected infrastructure or production boundaries.
 - **Branch:** `feature/pack-10-advanced-restaurant-features`
-- **Committed base:** `f916a13` (`Add Admin App localization for Pack 10`), preserving Pack 09 and prior Pack 10 commits.
-- **Working tree:** Business cash drawer and financial audit localization is in progress. The unrelated local `business-app/vite.demo.config.mts` must never be staged.
+- **Committed base:** `94c73f9` (`Localize Business cash and audit views`), preserving Pack 09 and prior Pack 10 commits.
+- **Working tree:** Only the unrelated local `business-app/vite.demo.config.mts` is untracked; it must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
 
 ## Pack 07 progress
@@ -62,7 +62,7 @@ Commit `d54e227` adds restaurant/branch-scoped floor zones and table placement c
 
 Commit 9eb0a4d adds owner-managed manual table reservations. Each booking requires an explicit time window and party size, is keyed by an idempotency UUID, records creator/canceller IDs, contains no customer PII, and conflicts with overlapping bookings or active sessions. Opening a table checks the next four-hour session against bookings. Migration 2026_12_10_030000_add_manual_table_reservations.php is additive and forward-only; it has not been applied. Focused tests cover same-tenant retries, overlaps, cancellations, role/tenant rejection, and open-session blocking; runtime execution remains blocked.
 
-The QR customer interface supports French, English, and Arabic UI copy, persists only the locale preference, sets document language and direction, formats Tunisian currency per locale, and applies RTL for Arabic. The Business App supports the same locale selection/persistence and RTL behavior in its shell/navigation, order status labels, cash drawer and financial audit, floor layout, reservations, and feedback views. Admin covers login, restaurant administration, subscription settings, group reports, and central catalog. Remaining Business service/team, takeaway, closing, branch, printer, and product-option views, dynamic audit event names, restaurant-authored menu labels/options, and server-originated validation errors are not translated.
+The QR customer interface supports French, English, and Arabic UI copy, persists only the locale preference, sets document language and direction, formats Tunisian currency per locale, and applies RTL for Arabic. The Business App supports the same locale selection/persistence and RTL behavior in its shell/navigation, order status labels, cash drawer, financial audit, closing report and CSV, floor layout, reservations, and feedback views. Admin covers login, restaurant administration, subscription settings, group reports, and central catalog. Remaining Business service/team, takeaway, branch, printer, and product-option views, dynamic audit event names, restaurant-authored menu labels/options, and server-originated validation errors are not translated.
 
 Commit `aae2559` adds a 1–5 rating after a dine-in order is served, authorized by the existing tracking token and limited to one rating per order. It collects no customer identifiers or free text, and the owner dashboard returns aggregate counts and averages only. Migration 2026_12_10_040000_add_dine_in_order_feedback.php is forward-only and unapplied. Regression coverage is added but not executable in the current PHP environment.
 
@@ -74,7 +74,7 @@ Business, Client, and Admin production builds passed after the Business localiza
 
 ## Next concrete actions
 
-1. Verify and checkpoint the Business cash/audit localization; then localize the Business closing and employee operations views without changing authorization or financial behavior.
+1. Localize Business employee operations and remaining service/team views without changing authorization or financial behavior.
 2. Continue with independent Pack 10 slices while documenting policy-dependent blockers; keep all new migrations unapplied and do not access protected databases.
 
 ## Resume rules
