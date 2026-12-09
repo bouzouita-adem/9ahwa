@@ -6,8 +6,8 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 
 - **Objective:** Continue the user-authorized autonomous roadmap toward a release candidate, preserving existing work and stopping at protected infrastructure or production boundaries.
 - **Branch:** `feature/pack-09-saas-admin`
-- **Committed base:** `a9485ab3390f7cf9f1de08f8d3aec6ffe7507682` (Pack 08 local API connectivity status checkpoint).
-- **Working tree:** Pack 09 manual subscription lifecycle, entitlement gates, group management/reporting, tests, and docs are uncommitted. The exact Pack 09 files are in `git status`; `business-app/vite.demo.config.mts` is an unrelated local demo config and must never be staged.
+- **Committed base:** `71abe5f` (`Implement manual SaaS subscriptions and group administration`), based on Pack 08 commit `a9485ab3390f7cf9f1de08f8d3aec6ffe7507682`.
+- **Working tree:** The manual SaaS subscription and group-management slice is committed. The next active scope is central catalog and branch product customization. `business-app/vite.demo.config.mts` is an unrelated local demo config and must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
 
 ## Pack 07 progress
@@ -44,21 +44,22 @@ No cloud synchronization protocol, central endpoint, installation identity, encr
 
 ## Pack 09 progress
 
-Current source adds a Super Admin plan catalog, per-restaurant manual subscription records, explicit feature overrides, subscription audit events/idempotency, and a scheduled `subscriptions:expire` command. Optional gates cover multi-branch and simulated thermal printing. A restaurant without a subscription record keeps its legacy feature access; core order/payment workflows are not subscription-gated. The lifecycle assumptions are documented in `ROADMAP.md`, including period-start enforcement and cancellation access through period end.
+Commit `71abe5f` adds a Super Admin plan catalog, per-restaurant manual subscription records, explicit feature overrides, subscription audit events/idempotency, and a scheduled `subscriptions:expire` command. Optional gates cover multi-branch and simulated thermal printing. A restaurant without a subscription record keeps its legacy feature access; core order/payment workflows are not subscription-gated. The lifecycle assumptions are documented in `ROADMAP.md`, including period-start enforcement and cancellation access through period end.
 
-Restaurant group creation, membership reassignment/removal, and aggregate recorded-payment reporting are also implemented. Reports are Super Admin only, date-bounded, and expose aggregate counts/amounts by restaurant/method without payment-row details. Membership updates lock affected restaurant rows in sorted ID order; empty membership is supported.
+Restaurant group creation, membership reassignment/removal, and aggregate recorded-payment reporting are in that commit. Reports are Super Admin only, date-bounded, and expose aggregate counts/amounts by restaurant/method without payment-row details. Membership updates lock affected restaurant rows in sorted ID order; empty membership is supported.
 
-Additive forward-only migration: `2026_12_09_030000_add_saas_subscription_management.php`. It creates group, plan, subscription, and SaaS audit tables, adds nullable `restaurants.group_id`, and seeds only Basic/Pro/Premium names with no invented prices or entitlements. It has not been applied to any database.
+The current uncommitted Pack 09 slice adds central catalog templates, explicit owner import into restaurant-owned products (owner chooses local category and price), branch-level name/description/price/availability overrides, and effective override application to QR and takeaway order creation. Order-time names/prices remain snapshots. Central template edits do not silently rewrite imported restaurant products.
 
-Admin UI includes manual plans/subscriptions and a groups/reporting view. Admin lint/build and all three frontend builds passed; changed Pack 09 PHP files pass syntax checks and `git diff --check` passes. Laravel tests were not run because the current PHP runtime lacks required PHPUnit extensions and XAMPP PHP 8.5.5 is blocked by Windows Application Control. MariaDB and browser verification are not performed. New tests cover role denial, idempotency/audit rollback, group movement/report isolation, pre-start feature gating, and schema-not-yet-migrated compatibility; these remain unexecuted.
+Additive forward-only migrations: `2026_12_09_030000_add_saas_subscription_management.php` and `2026_12_10_010000_add_central_catalog_and_branch_customizations.php`. Neither has been applied to any database.
 
-Not implemented in Pack 09 yet: central product catalog and branch customization, final pricing/entitlement policies, branch-admin UI integration, granular roles, device authorization, and billing-provider integration.
+Admin ESLint/build and all three frontend builds pass. Changed Pack 09 PHP source, migrations, and tests pass syntax checks; `git diff --check` passes. Laravel tests were not run because the current PHP runtime lacks required PHPUnit extensions and XAMPP PHP 8.5.5 is blocked by Windows Application Control. MariaDB and browser verification are not performed. Added tests for subscriptions, group reports/membership, central import, tenant isolation, branch menu pricing, and order snapshots remain unexecuted.
+
+Still open in Pack 09: final pricing/entitlement policies, granular role definitions, device authorization, billing-provider integration, and isolated MariaDB migration/runtime verification.
 
 ## Next concrete actions
 
-1. Review/stage only the current Pack 09 source, test, and documentation files; exclude `business-app/vite.demo.config.mts`, generated dependencies, local DBs, and secrets. Create a local checkpoint commit and keep the migration unapplied.
-2. Continue Pack 09 central product catalog/branch customization with explicit opt-in mappings that do not rewrite existing restaurant products or prices.
-3. Continue confirmed Pack 10 modules not already present, then Pack 11 release checks, preserving all outstanding PHP/MariaDB/browser blockers.
+1. Review/stage only the current central catalog and branch customization source/tests/docs; exclude `business-app/vite.demo.config.mts`, generated files, local databases, and secrets. Create a local checkpoint commit; leave both migrations unapplied.
+2. Continue with confirmed Pack 10 modules not already implemented; preserve all outstanding PHP/MariaDB/browser blockers.
 
 ## Resume rules
 

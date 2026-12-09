@@ -79,6 +79,13 @@ class SaaSAdminTest extends TestCase
         $this->as($owner, 'business')->getJson('/api/business/printing')->assertOk();
         $this->as($owner, 'business')->postJson('/api/business/printing/branches', ['name' => 'Denied by plan'])
             ->assertForbidden();
+        $branchId = (int) DB::table('restaurant_branches')->insertGetId([
+            'restaurant_id' => $restaurantId, 'name' => 'Existing synthetic branch', 'active' => true,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $table = DB::table('dining_tables')->where('restaurant_id', $restaurantId)->firstOrFail();
+        DB::table('dining_tables')->where('id', $table->id)->update(['branch_id' => $branchId]);
+        $this->getJson('/api/menu/'.$table->qr_token)->assertForbidden();
         $this->as($owner, 'business')->postJson('/api/business/tables', ['name' => 'Legacy global table'])
             ->assertCreated();
 
@@ -237,5 +244,118 @@ class SaaSAdminTest extends TestCase
         ])->assertOk();
         $this->assertNull(DB::table('restaurants')->where('id', $romaId)->value('group_id'));
         $this->assertSame(4, DB::table('saas_admin_events')->where('target_type', 'group_membership')->count());
+    }
+
+    public function test_central_catalog_import_is_owner_scoped_and_requires_local_price(): void
+    {
+        $admin = $this->user('admin@restoflow.test');
+        $owner = $this->user('moka@restoflow.test');
+        $romaOwner = $this->user('roma@restoflow.test');
+        $catalogId = $this->as($admin, 'admin')->postJson('/api/admin/saas/catalog', [
+            'slug' => 'synthetic-coffee', 'name' => 'Synthetic coffee', 'description' => 'Catalog template',
+            'station' => 'bar', 'active' => true,
+        ])->assertCreated()->json('item.id');
+
+        $this->as($owner, 'business')->getJson('/api/admin/saas/catalog')->assertForbidden();
+        $categoryId = (int) DB::table('menu_categories')->where('restaurant_id', $owner->restaurant_id)->value('id');
+        $payload = ['central_catalog_item_id' => $catalogId, 'category_id' => $categoryId,
+            'name' => 'Synthetic coffee', 'description' => 'Local copy', 'price_millimes' => 6700, 'available' => true];
+        $this->as($owner, 'business')->getJson('/api/business/catalog')->assertOk()
+            ->assertJsonFragment(['id' => $catalogId, 'name' => 'Synthetic coffee']);
+        $productId = $this->as($owner, 'business')->postJson('/api/business/catalog/import', $payload)
+            ->assertCreated()->json('id');
+        $this->assertDatabaseHas('menu_products', ['id' => $productId, 'restaurant_id' => $owner->restaurant_id,
+            'central_catalog_item_id' => $catalogId, 'price_millimes' => 6700, 'station' => 'bar']);
+        $this->as($owner, 'business')->postJson('/api/business/catalog/import', $payload)->assertStatus(409);
+
+        $this->as($romaOwner, 'business')->postJson('/api/business/catalog/import', $payload)->assertUnprocessable();
+        $this->assertDatabaseMissing('menu_products', ['restaurant_id' => $romaOwner->restaurant_id,
+            'central_catalog_item_id' => $catalogId]);
+    }
+
+    public function test_central_catalog_requires_the_subscription_entitlement(): void
+    {
+        $admin = $this->user('admin@restoflow.test');
+        $owner = $this->user('moka@restoflow.test');
+        $restaurantId = (int) $owner->restaurant_id;
+        $planId = (int) DB::table('subscription_plans')->where('slug', 'basic')->value('id');
+        $this->as($admin, 'admin')->putJson('/api/admin/saas/restaurants/'.$restaurantId.'/subscription', [
+            'request_id' => (string) Str::uuid(), 'plan_id' => $planId, 'custom_price_millimes' => null,
+            'feature_overrides' => [], 'status' => 'active', 'trial_ends_at' => null,
+            'period_starts_at' => now()->subMinute()->toDateTimeString(),
+            'period_ends_at' => now()->addMonth()->toDateTimeString(),
+        ])->assertOk();
+
+        $this->as($owner, 'business')->getJson('/api/business/catalog')->assertForbidden();
+    }
+
+    public function test_branch_overrides_apply_to_takeaway_prices_and_preserve_order_snapshots(): void
+    {
+        $owner = $this->user('moka@restoflow.test');
+        $romaOwner = $this->user('roma@restoflow.test');
+        $restaurantId = (int) $owner->restaurant_id;
+        $product = DB::table('menu_products')->where('restaurant_id', $restaurantId)->firstOrFail();
+        $branchId = $this->as($owner, 'business')->postJson('/api/business/printing/branches', [
+            'name' => 'Synthetic branch',
+        ])->assertCreated()->json('id');
+        $this->as($owner, 'business')->putJson('/api/business/branches/'.$branchId.'/products/'.$product->id.'/override', [
+            'name_override' => 'Branch-specific product', 'description_override' => 'Branch description',
+            'price_override_millimes' => 4500, 'available_override' => true,
+        ])->assertNoContent();
+
+        $this->as($romaOwner, 'business')->getJson('/api/business/branches/'.$branchId.'/products')->assertNotFound();
+        $requestId = (string) Str::uuid();
+        $orderPayload = ['request_id' => $requestId, 'branch_id' => $branchId,
+            'items' => [['product_id' => (int) $product->id, 'quantity' => 2, 'option_ids' => []]]];
+        $created = $this->as($owner, 'business')->postJson('/api/business/takeaway/orders', $orderPayload)
+            ->assertCreated()->assertJsonPath('total_millimes', 9000);
+        $orderId = (int) $created->json('id');
+        $this->assertDatabaseHas('takeaway_order_items', ['takeaway_order_id' => $orderId,
+            'name' => 'Branch-specific product', 'unit_millimes' => 4500]);
+
+        $this->as($owner, 'business')->putJson('/api/business/branches/'.$branchId.'/products/'.$product->id.'/override', [
+            'name_override' => 'Branch-specific product', 'description_override' => 'Changed later',
+            'price_override_millimes' => 8000, 'available_override' => true,
+        ])->assertNoContent();
+        $this->as($owner, 'business')->postJson('/api/business/takeaway/orders', $orderPayload)
+            ->assertOk()->assertJsonPath('duplicate', true)->assertJsonPath('total_millimes', 9000);
+
+        $this->as($owner, 'business')->putJson('/api/business/branches/'.$branchId.'/products/'.$product->id.'/override', [
+            'name_override' => 'Branch-specific product', 'description_override' => null,
+            'price_override_millimes' => 8000, 'available_override' => false,
+        ])->assertNoContent();
+        $newRequest = $orderPayload;
+        $newRequest['request_id'] = (string) Str::uuid();
+        $this->as($owner, 'business')->postJson('/api/business/takeaway/orders', $newRequest)->assertUnprocessable();
+        $this->assertDatabaseCount('takeaway_orders', 1);
+    }
+
+    public function test_branch_menu_and_dine_in_order_use_effective_override_values(): void
+    {
+        $owner = $this->user('moka@restoflow.test');
+        $restaurantId = (int) $owner->restaurant_id;
+        $product = DB::table('menu_products')->where('restaurant_id', $restaurantId)->firstOrFail();
+        $table = DB::table('dining_tables')->where('restaurant_id', $restaurantId)->firstOrFail();
+        $branchId = $this->as($owner, 'business')->postJson('/api/business/printing/branches', [
+            'name' => 'QR synthetic branch',
+        ])->assertCreated()->json('id');
+        $this->as($owner, 'business')->patchJson('/api/business/tables/'.$table->id.'/branch', [
+            'branch_id' => $branchId,
+        ])->assertNoContent();
+        $this->as($owner, 'business')->putJson('/api/business/branches/'.$branchId.'/products/'.$product->id.'/override', [
+            'name_override' => 'QR branch product', 'description_override' => null,
+            'price_override_millimes' => 5700, 'available_override' => true,
+        ])->assertNoContent();
+
+        $this->getJson('/api/menu/'.$table->qr_token)->assertOk()->assertJsonFragment([
+            'id' => (int) $product->id, 'name' => 'QR branch product', 'price_millimes' => 5700,
+        ]);
+        $opened = $this->as($owner, 'business')->postJson('/api/business/tables/'.$table->id.'/open')->assertOk();
+        $this->postJson('/api/menu/'.$table->qr_token.'/orders', [
+            'pin' => $opened->json('pin'), 'request_id' => (string) Str::uuid(),
+            'tracking_token' => str_repeat('a', 64),
+            'items' => [['product_id' => (int) $product->id, 'quantity' => 1, 'option_ids' => []]],
+        ])->assertCreated()->assertJsonPath('total_millimes', 5700);
+        $this->assertDatabaseHas('restaurant_order_items', ['name' => 'QR branch product', 'unit_millimes' => 5700]);
     }
 }

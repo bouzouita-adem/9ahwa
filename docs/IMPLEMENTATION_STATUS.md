@@ -2,8 +2,8 @@
 
 **Last updated:** 2026-12-09
 **Current branch:** `feature/pack-09-saas-admin`
-**Last committed baseline:** `a9485ab3390f7cf9f1de08f8d3aec6ffe7507682` (Pack 08 connectivity foundation)
-**Working tree:** Pack 09 manual subscription administration, optional entitlement checks, group management/reporting, and targeted tests are in progress and uncommitted. The temporary `business-app/vite.demo.config.mts` is local-only and must remain uncommitted.
+**Last committed baseline:** `71abe5f` (Pack 09 manual subscriptions and group administration; based on Pack 08 commit `a9485ab3390f7cf9f1de08f8d3aec6ffe7507682`)
+**Working tree:** Pack 09 central catalog import and branch product customization with targeted tests are in progress and uncommitted. The temporary `business-app/vite.demo.config.mts` is local-only and must remain uncommitted.
 
 ## Delivered foundation
 
@@ -14,9 +14,13 @@
 - **Pack 06C:** required/optional groups, min/max and single/multiple selection are implemented in the committed checkpoint. The shared backend validator, owner group-management API/UI, QR/takeaway selectors, grouped snapshots, and regression tests are present. Builds and PHP syntax checks passed; Laravel runtime tests and MariaDB migration validation are still pending.
 - **Pack 07:** branch-aware simulated printer configuration/routing, immutable prep/change/cancellation/payment-receipt jobs, failure handling, and owner UI are committed as `295c682`. Business, Client, and Admin production builds, TypeScript checks, PHP syntax checks, and `git diff --check` passed. Laravel feature tests remain unrun because the available PHP runtimes are blocked/missing required extensions. The migration has not been run; MariaDB behavior and browser demonstration remain unverified. No physical printer output is enabled.
 - **Pack 08:** Business and QR apps now show device network and local API health, do not cache API responses, and explain that requests are not queued offline. Existing LAN host/proxy configuration can keep local operations reachable during WAN outages if the local server/database/LAN are available. This is a safety foundation only: cloud sync, durable event replication, encrypted backup/recovery, device identity, conflict handling, and license grace periods are not implemented.
-- **Pack 09 (in progress):** Manual plans/subscriptions, SaaS audit events, optional feature gates, expiry command, restaurant groups, and group-level recorded-payment aggregates are implemented in the current working tree. The additive migration is not applied. No billing processor, final pricing/entitlements, central product catalog, branch customization UI, granular roles, or device authorization is implemented. Lifecycle assumptions and limitations are in `ROADMAP.md`.
+- **Pack 09 (in progress):** Manual plans/subscriptions, SaaS audit events, optional feature gates, expiry command, restaurant groups/reports, central catalog templates, explicit opt-in restaurant imports, branch product override UI, and server-side QR/takeaway effective pricing are implemented across local commits/worktree. Both Pack 09 migrations remain unapplied. No billing processor, final pricing/entitlement policy, granular roles, or device authorization is implemented. Lifecycle assumptions and limitations are in `ROADMAP.md`.
 
 ## Checks in this workspace
+
+- Pack 09 central catalog/branch customization Business, Admin, and Client production builds and TypeScript checks: **passed** on 2026-12-09; Admin ESLint: **passed**.
+- Changed Pack 09 PHP source, migrations, and tests passed `C:\php84\php.exe -n -l`; `git diff --check` passed. The Laravel runtime suite remains **not run**: PHP 8.4 lacks required PHPUnit extensions and XAMPP PHP 8.5.5 is blocked by Windows Application Control. New regression cases remain unexecuted.
+- Pack 09 MariaDB migration and browser E2E: **unverified**. No databases or local services were started or modified; neither Pack 09 migration was applied.
 
 - Pack 09 Business, Client, and Admin production builds and TypeScript checks: **passed** on 2026-12-09. Admin ESLint: **passed** after correcting the new group screen.
 - Pack 09 PHP syntax checks for the controller, entitlement service, migration, routes, and tests using `C:\php84\php.exe -n -l`: **passed**. `git diff --check`: **passed** after Pack 09 changes.
@@ -37,4 +41,4 @@
 
 ## Current task and next step
 
-Pack 09 subscription/group-management slice is ready for a local checkpoint after reviewing and staging only its 14 source/test/documentation files; exclude the local Vite demo config. Keep its migration unapplied. Next, continue Pack 09 with a bounded, reversible central product catalog/branch customization slice; preserve existing restaurant menus and require explicit opt-in assignment. Continue to mark Packs 06B/06C/07 MariaDB/runtime blockers separately.
+Review and checkpoint the Pack 09 central catalog/branch customization slice, excluding the local demo Vite config. Keep both migrations unapplied. Continue with confirmed Pack 10 modules not already implemented while preserving outstanding PHP, MariaDB, and browser verification blockers.

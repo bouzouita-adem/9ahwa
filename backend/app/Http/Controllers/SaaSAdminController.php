@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 
 final class SaaSAdminController extends Controller
@@ -122,6 +123,82 @@ final class SaaSAdminController extends Controller
         return DB::table('subscription_plans')->orderBy('id')->get()->map(
             fn (object $plan): array => $this->planState($plan)
         )->all();
+    }
+
+    private function catalogItemState(object $item): array
+    {
+        return ['id' => (int) $item->id, 'slug' => $item->slug, 'name' => $item->name,
+            'description' => $item->description, 'station' => $item->station, 'active' => (bool) $item->active];
+    }
+
+    private function requireCatalogStorage(): void
+    {
+        abort_unless(Schema::hasTable('central_catalog_items'), 503,
+            'Le catalogue central n’est pas encore installé.');
+    }
+
+    public function catalog(Request $request): array
+    {
+        $this->administrator($request);
+        $this->requireCatalogStorage();
+        return DB::table('central_catalog_items')->orderBy('name')->get()->map(
+            fn (object $item): array => $this->catalogItemState($item)
+        )->all();
+    }
+
+    private function catalogItemInput(Request $request, ?int $id): array
+    {
+        $uniqueSlug = Rule::unique('central_catalog_items', 'slug');
+        if ($id !== null) $uniqueSlug->ignore($id);
+        $data = $request->validate([
+            'slug' => ['required', 'alpha_dash:ascii', 'max:80', $uniqueSlug],
+            'name' => ['required', 'string', 'max:100'],
+            'description' => ['nullable', 'string', 'max:2000'],
+            'station' => ['required', Rule::in(['kitchen', 'bar'])],
+            'active' => ['required', 'boolean'],
+        ]);
+        $data['description'] = $data['description'] ?? null;
+        return $data;
+    }
+
+    public function createCatalogItem(Request $request): \Illuminate\Http\JsonResponse
+    {
+        $this->administrator($request);
+        $this->requireCatalogStorage();
+        $data = $this->catalogItemInput($request, null);
+        $id = DB::transaction(function () use ($request, $data): int {
+            $admin = $this->administrator($request, true);
+            $id = (int) DB::table('central_catalog_items')->insertGetId($data + [
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
+            $state = $this->catalogItemState(DB::table('central_catalog_items')->where('id', $id)->firstOrFail());
+            $this->recordAdminEvent((int) $admin->id, null, 'catalog_item', $id,
+                'catalog_item_created', null, $state);
+            return $id;
+        });
+
+        return response()->json(['item' => $this->catalogItemState(
+            DB::table('central_catalog_items')->where('id', $id)->firstOrFail())], 201);
+    }
+
+    public function updateCatalogItem(Request $request, int $id): array
+    {
+        $this->administrator($request);
+        $this->requireCatalogStorage();
+        $data = $this->catalogItemInput($request, $id);
+        return DB::transaction(function () use ($request, $id, $data): array {
+            $admin = $this->administrator($request, true);
+            $item = DB::table('central_catalog_items')->where('id', $id)->lockForUpdate()->first();
+            abort_unless($item, 404);
+            $before = $this->catalogItemState($item);
+            DB::table('central_catalog_items')->where('id', $id)->update($data + ['updated_at' => now()]);
+            $after = $this->catalogItemState(DB::table('central_catalog_items')->where('id', $id)->firstOrFail());
+            if ($before !== $after) {
+                $this->recordAdminEvent((int) $admin->id, null, 'catalog_item', $id,
+                    'catalog_item_updated', $before, $after);
+            }
+            return $after;
+        });
     }
 
     public function groups(Request $request): array

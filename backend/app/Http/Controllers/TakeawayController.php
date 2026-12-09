@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Jobs\ProcessPrintQueue;
 use App\Support\CashLedger;
 use App\Support\FinancialAudit;
+use App\Support\BranchProductCustomization;
 use App\Support\PrintQueue;
 use App\Support\ProductOptionSelection;
 use App\Support\SaasEntitlements;
@@ -91,8 +92,8 @@ class TakeawayController extends Controller
 
         $products = in_array($user->role, ['owner', 'waiter', 'cashier'], true)
             ? DB::table('menu_products as p')->join('menu_categories as c', 'c.id', '=', 'p.category_id')
-                ->where('p.restaurant_id', $restaurantId)->where('p.available', true)
-                ->select('p.id', 'p.name', 'p.price_millimes', 'p.station', 'c.name as category_name')
+                ->where('p.restaurant_id', $restaurantId)
+                ->select('p.id', 'p.name', 'p.description', 'p.price_millimes', 'p.available', 'p.station', 'c.name as category_name')
                 ->orderBy('c.name')->orderBy('p.name')->get()->map(function (object $product) use ($restaurantId): object {
                     $product->options = DB::table('menu_product_options')->where('restaurant_id', $restaurantId)
                         ->where('product_id', $product->id)
@@ -109,6 +110,23 @@ class TakeawayController extends Controller
                     return $product;
                 })->all()
             : [];
+        if ($products !== []) {
+            $branchIds = DB::table('restaurant_branches')->where('restaurant_id', $restaurantId)
+                ->where('active', true)->pluck('id')->map(static fn ($id): int => (int) $id)->all();
+            $overrides = BranchProductCustomization::overridesByProduct($branchIds,
+                array_map(static fn (object $product): int => (int) $product->id, $products));
+            foreach ($products as $product) {
+                $product->branch_overrides = $overrides->get($product->id, collect())->map(static fn (object $override): array => [
+                    'branch_id' => (int) $override->branch_id,
+                    'name_override' => $override->name_override,
+                    'description_override' => $override->description_override,
+                    'price_override_millimes' => $override->price_override_millimes === null
+                        ? null : (int) $override->price_override_millimes,
+                    'available_override' => $override->available_override === null
+                        ? null : (bool) $override->available_override,
+                ])->values();
+            }
+        }
 
         return [
             'role' => $user->role,
@@ -188,7 +206,8 @@ class TakeawayController extends Controller
 
             $productIds = array_column($normalizedItems, 'product_id');
             $products = DB::table('menu_products')->where('restaurant_id', $restaurantId)
-                ->where('available', true)->whereIn('id', $productIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+                ->whereIn('id', $productIds)->orderBy('id')->lockForUpdate()->get();
+            $products = BranchProductCustomization::apply($products, $branchId, true)->keyBy('id');
             abort_unless($products->count() === count($productIds), 422,
                 'Un produit est indisponible ou n’appartient pas à ce restaurant.');
 
@@ -196,6 +215,7 @@ class TakeawayController extends Controller
             $total = 0;
             foreach ($normalizedItems as $item) {
                 $product = $products->get($item['product_id']);
+                abort_unless((bool) $product->available, 422, 'Un produit n’est pas disponible dans cette succursale.');
                 $options = collect();
                 $selectedOptions = ProductOptionSelection::availableForOrder($restaurantId,
                     (int) $product->id, $item['option_ids']);

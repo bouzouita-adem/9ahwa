@@ -23,6 +23,7 @@ Route::middleware(['auth:sanctum','throttle:120,1'])->group(function(){
         Route::get('/restaurants',[RF::class,'restaurants']);Route::post('/restaurants',[RF::class,'createRestaurant']);Route::patch('/restaurants/{id}',[RF::class,'updateRestaurant'])->whereNumber('id');
         Route::get('/saas/dashboard',[SaaSAdmin::class,'dashboard']);
         Route::get('/saas/plans',[SaaSAdmin::class,'plans']);Route::post('/saas/plans',[SaaSAdmin::class,'createPlan'])->middleware('throttle:30,1');Route::patch('/saas/plans/{id}',[SaaSAdmin::class,'updatePlan'])->whereNumber('id')->middleware('throttle:30,1');
+        Route::get('/saas/catalog',[SaaSAdmin::class,'catalog']);Route::post('/saas/catalog',[SaaSAdmin::class,'createCatalogItem'])->middleware('throttle:30,1');Route::patch('/saas/catalog/{id}',[SaaSAdmin::class,'updateCatalogItem'])->whereNumber('id')->middleware('throttle:30,1');
         Route::put('/saas/restaurants/{restaurantId}/subscription',[SaaSAdmin::class,'updateSubscription'])->whereNumber('restaurantId')->middleware('throttle:30,1');
         Route::get('/saas/restaurants/{restaurantId}/events',[SaaSAdmin::class,'events'])->whereNumber('restaurantId');
         Route::get('/saas/groups',[SaaSAdmin::class,'groups']);Route::post('/saas/groups',[SaaSAdmin::class,'createGroup'])->middleware('throttle:30,1');
@@ -73,6 +74,9 @@ Route::middleware(['auth:sanctum','throttle:120,1'])->group(function(){
         Route::post('/operations/tables/{id}/payments',[Ops::class,'pay'])->whereNumber('id');
         Route::get('/dashboard',[RF::class,'dashboard']);Route::patch('/settings',[RF::class,'settings']);
         Route::post('/categories',[RF::class,'createCategory']);Route::post('/products',[RF::class,'createProduct']);Route::patch('/products/{id}',[RF::class,'updateProduct'])->whereNumber('id');
+        Route::get('/catalog',[RF::class,'centralCatalog']);Route::post('/catalog/import',[RF::class,'importCatalogProduct'])->middleware('throttle:30,1');
+        Route::get('/branches/{branchId}/products',[RF::class,'branchProducts'])->whereNumber('branchId');
+        Route::put('/branches/{branchId}/products/{productId}/override',[RF::class,'saveBranchProductOverride'])->whereNumber('branchId')->whereNumber('productId');
         Route::post('/products/{productId}/options',[RF::class,'createProductOption'])->whereNumber('productId');Route::patch('/product-options/{optionId}',[RF::class,'updateProductOption'])->whereNumber('optionId');
         Route::post('/products/{productId}/option-groups',[RF::class,'createProductOptionGroup'])->whereNumber('productId');Route::patch('/option-groups/{groupId}',[RF::class,'updateProductOptionGroup'])->whereNumber('groupId');
         Route::post('/tables',[RF::class,'createTable']);Route::post('/tables/{id}/open',[RF::class,'openTable'])->whereNumber('id');Route::post('/tables/{id}/close',[RF::class,'closeTable'])->whereNumber('id');

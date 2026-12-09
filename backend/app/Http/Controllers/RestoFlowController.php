@@ -4,10 +4,12 @@ use App\Models\User;
 use App\Jobs\ProcessPrintQueue;
 use App\Support\PrintQueue;
 use App\Support\ProductOptionSelection;
+use App\Support\BranchProductCustomization;
 use App\Support\SaasEntitlements;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -146,8 +148,136 @@ class RestoFlowController extends Controller {
     public function settings(Request $r){$id=$this->tenant($r);$v=$r->validate(['name'=>'required|string|max:100','color'=>'required|regex:/^#[0-9a-fA-F]{6}$/','auto_accept'=>'required|boolean']);DB::table('restaurants')->where('id',$id)->update($v+['updated_at'=>now()]);return response()->noContent();}
     public function createCategory(Request $r){$id=$this->tenant($r);$v=$r->validate(['name'=>['required','string','max:100',Rule::unique('menu_categories')->where('restaurant_id',$id)]]);return response()->json(['id'=>DB::table('menu_categories')->insertGetId($v+['restaurant_id'=>$id])],201);}
     private function productData(Request $r,int $id):array{return $r->validate(['category_id'=>['required','integer',Rule::exists('menu_categories','id')->where('restaurant_id',$id)],'name'=>'required|string|max:100','description'=>'nullable|string|max:1000','price_millimes'=>'required|integer|min:0|max:10000000','available'=>'required|boolean','station'=>'sometimes|in:kitchen,bar']);}
+    private function requireCatalogStorage(): void
+    {
+        abort_unless(Schema::hasTable('central_catalog_items')
+            && Schema::hasColumn('menu_products', 'central_catalog_item_id'), 503,
+            'Le catalogue central n’est pas encore installé.');
+    }
+    private function requireBranchCustomizationStorage(): void
+    {
+        abort_unless(Schema::hasTable('branch_product_overrides'), 503,
+            'La personnalisation par succursale n’est pas encore installée.');
+    }
     public function createProduct(Request $r){$id=$this->tenant($r);$v=$this->productData($r,$id);$v['station']=$v['station']??'kitchen';return response()->json(['id'=>DB::table('menu_products')->insertGetId($v+['restaurant_id'=>$id,'created_at'=>now(),'updated_at'=>now()])],201);}
     public function updateProduct(Request $r,int $id){$tenant=$this->tenant($r);$q=DB::table('menu_products')->where('restaurant_id',$tenant)->where('id',$id);abort_unless($q->exists(),404);$v=$this->productData($r,$tenant);$q->update($v+['updated_at'=>now()]);return response()->noContent();}
+
+    public function centralCatalog(Request $r): array
+    {
+        $restaurantId = $this->tenant($r);
+        SaasEntitlements::requireFeature($restaurantId, 'central_catalog');
+        $this->requireCatalogStorage();
+        $importedIds = DB::table('menu_products')->where('restaurant_id', $restaurantId)
+            ->whereNotNull('central_catalog_item_id')->select('central_catalog_item_id');
+        return ['items' => DB::table('central_catalog_items')->where('active', true)
+                ->whereNotIn('id', $importedIds)->orderBy('name')->get(['id', 'slug', 'name', 'description', 'station']),
+            'categories' => DB::table('menu_categories')->where('restaurant_id', $restaurantId)
+                ->orderBy('name')->get(['id', 'name'])];
+    }
+
+    public function importCatalogProduct(Request $r): \Illuminate\Http\JsonResponse
+    {
+        $restaurantId = $this->tenant($r);
+        SaasEntitlements::requireFeature($restaurantId, 'central_catalog');
+        $this->requireCatalogStorage();
+        $data = $r->validate([
+            'central_catalog_item_id' => ['required', 'integer', Rule::exists('central_catalog_items', 'id')->where('active', true)],
+            'category_id' => ['required', 'integer', Rule::exists('menu_categories', 'id')->where('restaurant_id', $restaurantId)],
+            'name' => 'required|string|max:100', 'description' => 'nullable|string|max:1000',
+            'price_millimes' => 'required|integer|min:0|max:10000000', 'available' => 'required|boolean',
+        ]);
+
+        $id = DB::transaction(function () use ($restaurantId, $data): int {
+            $item = DB::table('central_catalog_items')->where('id', $data['central_catalog_item_id'])
+                ->lockForUpdate()->first();
+            abort_unless($item && $item->active, 404, 'Article central indisponible.');
+            $category = DB::table('menu_categories')->where('restaurant_id', $restaurantId)
+                ->where('id', $data['category_id'])->lockForUpdate()->first();
+            abort_unless($category, 404);
+            abort_if(DB::table('menu_products')->where('restaurant_id', $restaurantId)
+                ->where('central_catalog_item_id', $item->id)->exists(), 409,
+                'Cet article est déjà importé dans la carte du restaurant.');
+
+            return (int) DB::table('menu_products')->insertGetId([
+                'restaurant_id' => $restaurantId, 'central_catalog_item_id' => (int) $item->id,
+                'category_id' => (int) $category->id, 'name' => $data['name'],
+                'description' => $data['description'] ?? null, 'price_millimes' => (int) $data['price_millimes'],
+                'available' => (bool) $data['available'], 'station' => $item->station,
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
+        });
+
+        return response()->json(['id' => $id], 201);
+    }
+
+    public function branchProducts(Request $r, int $branchId): array
+    {
+        $restaurantId = $this->tenant($r);
+        SaasEntitlements::requireFeature($restaurantId, 'multi_branch');
+        $this->requireBranchCustomizationStorage();
+        $branch = DB::table('restaurant_branches')->where('restaurant_id', $restaurantId)
+            ->where('id', $branchId)->where('active', true)->first(['id', 'name']);
+        abort_unless($branch, 404);
+        $products = DB::table('menu_products as product')->join('menu_categories as category',
+            'category.id', '=', 'product.category_id')->where('product.restaurant_id', $restaurantId)
+            ->orderBy('category.name')->orderBy('product.name')->get([
+                'product.id', 'product.central_catalog_item_id', 'product.name', 'product.description',
+                'product.price_millimes', 'product.available', 'product.station', 'category.name as category_name',
+            ]);
+        $overrides = $products->isEmpty() ? collect() : DB::table('branch_product_overrides')
+            ->where('branch_id', $branchId)->whereIn('product_id', $products->pluck('id'))->get()->keyBy('product_id');
+        foreach ($products as $product) {
+            $override = $overrides->get($product->id);
+            $product->name_override = $override?->name_override;
+            $product->description_override = $override?->description_override;
+            $product->price_override_millimes = $override?->price_override_millimes === null
+                ? null : (int) $override->price_override_millimes;
+            $product->available_override = $override?->available_override === null
+                ? null : (bool) $override->available_override;
+        }
+        return ['branch' => $branch, 'products' => $products];
+    }
+
+    public function saveBranchProductOverride(Request $r, int $branchId, int $productId): \Illuminate\Http\Response
+    {
+        $restaurantId = $this->tenant($r);
+        SaasEntitlements::requireFeature($restaurantId, 'multi_branch');
+        $this->requireBranchCustomizationStorage();
+        $data = $r->validate([
+            'name_override' => ['present', 'nullable', 'string', 'max:100'],
+            'description_override' => ['present', 'nullable', 'string', 'max:1000'],
+            'price_override_millimes' => ['present', 'nullable', 'integer', 'min:0', 'max:10000000'],
+            'available_override' => ['present', 'nullable', 'boolean'],
+        ]);
+
+        DB::transaction(function () use ($restaurantId, $branchId, $productId, $data): void {
+            $branch = DB::table('restaurant_branches')->where('restaurant_id', $restaurantId)
+                ->where('id', $branchId)->where('active', true)->lockForUpdate()->first();
+            abort_unless($branch, 404);
+            $product = DB::table('menu_products')->where('restaurant_id', $restaurantId)
+                ->where('id', $productId)->lockForUpdate()->first();
+            abort_unless($product, 404);
+            $override = DB::table('branch_product_overrides')->where('branch_id', $branchId)
+                ->where('product_id', $productId)->lockForUpdate()->first();
+            $values = array_intersect_key($data, array_flip([
+                'name_override', 'description_override', 'price_override_millimes', 'available_override',
+            ]));
+            if (count(array_filter($values, static fn ($value): bool => $value !== null)) === 0) {
+                if ($override) DB::table('branch_product_overrides')->where('id', $override->id)->delete();
+                return;
+            }
+            if ($override) {
+                DB::table('branch_product_overrides')->where('id', $override->id)->update($values + ['updated_at' => now()]);
+            } else {
+                DB::table('branch_product_overrides')->insert($values + [
+                    'branch_id' => $branchId, 'product_id' => $productId,
+                    'created_at' => now(), 'updated_at' => now(),
+                ]);
+            }
+        });
+
+        return response()->noContent();
+    }
     public function createProductOption(Request $r, int $productId)
     {
         $restaurant = $this->tenant($r);
@@ -351,8 +481,16 @@ class RestoFlowController extends Controller {
     public function menu(string $token)
     {
         [$table, $restaurant] = $this->tableByToken($token);
-        $products = DB::table('menu_products')->where('restaurant_id', $restaurant->id)->where('available', true)
-            ->select('id', 'name', 'category_id', 'description', 'price_millimes')->get();
+        if ($table->branch_id !== null) {
+            SaasEntitlements::requireFeature((int) $restaurant->id, 'multi_branch');
+            abort_unless(DB::table('restaurant_branches')->where('restaurant_id', $restaurant->id)
+                ->where('id', $table->branch_id)->where('active', true)->exists(), 404);
+        }
+        $products = DB::table('menu_products')->where('restaurant_id', $restaurant->id)
+            ->select('id', 'name', 'category_id', 'description', 'price_millimes', 'available')->get();
+        $products = BranchProductCustomization::apply(
+            $products, $table->branch_id === null ? null : (int) $table->branch_id
+        )->filter(static fn (object $product): bool => (bool) $product->available)->values();
         $this->attachOptionGroups($products, (int) $restaurant->id, true);
         return ['restaurant' => ['name' => $restaurant->name, 'color' => $restaurant->color],
             'table' => ['name' => $table->name, 'open' => $this->isOpen($table)],
@@ -372,6 +510,7 @@ class RestoFlowController extends Controller {
         return DB::transaction(function () use ($v, $token) {
             [$table, $restaurant] = $this->tableByToken($token, true);
             if ($table->branch_id !== null) {
+                SaasEntitlements::requireFeature((int) $restaurant->id, 'multi_branch');
                 abort_unless(DB::table('restaurant_branches')->where('restaurant_id', $restaurant->id)
                     ->where('id', $table->branch_id)->where('active', true)->exists(), 409,
                     'La succursale de cette table est inactive.');
@@ -385,13 +524,16 @@ class RestoFlowController extends Controller {
                 abort_unless(hash_equals($old->tracking_hash, $hash), 409);
                 return ['id' => $old->id, 'total_millimes' => $old->total_millimes, 'status' => $old->status];
             }
-            $products = DB::table('menu_products')->where('restaurant_id', $restaurant->id)->where('available', true)
-                ->whereIn('id', array_column($v['items'], 'product_id'))->lockForUpdate()->get()->keyBy('id');
+            $products = DB::table('menu_products')->where('restaurant_id', $restaurant->id)
+                ->whereIn('id', array_column($v['items'], 'product_id'))->orderBy('id')->lockForUpdate()->get();
+            $products = BranchProductCustomization::apply(
+                $products, $table->branch_id === null ? null : (int) $table->branch_id, true
+            )->keyBy('id');
             $orderItems = [];
             $total = 0;
             foreach ($v['items'] as $item) {
                 $product = $products->get($item['product_id']);
-                abort_unless($product, 422, 'Produit indisponible.');
+                abort_unless($product && (bool) $product->available, 422, 'Produit indisponible.');
                 $optionIds = $item['option_ids'] ?? [];
                 $selected = ProductOptionSelection::availableForOrder((int) $restaurant->id,
                     (int) $product->id, $optionIds);

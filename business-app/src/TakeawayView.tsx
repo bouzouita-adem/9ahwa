@@ -4,7 +4,8 @@ import {api,errorText,money} from './api'
 
 type Option={id:number;group_id:number|null;group_name?:string|null;name:string;price_delta_millimes:number}
 type OptionGroup={id:number;name:string;selection_mode:'single'|'multiple';min_selections:number;max_selections:number|null;options:Option[]}
-type Product={id:number;name:string;category_name:string;price_millimes:number;station:'kitchen'|'bar';options:Option[];option_groups:OptionGroup[]}
+type BranchOverride={branch_id:number;name_override:string|null;description_override:string|null;price_override_millimes:number|null;available_override:boolean|number|null}
+type Product={id:number;name:string;description:string|null;category_name:string;price_millimes:number;available:boolean|number;station:'kitchen'|'bar';options:Option[];option_groups:OptionGroup[];branch_overrides:BranchOverride[]}
 type Item={id:number;name:string;quantity:number;unit_millimes:number;station:'kitchen'|'bar';prep_status:string;selected_options:Option[]}
 type Order={id:number;pickup_number:number;branch_id:number|null;payment_mode:string;status:string;total_millimes:number;created_at:string;items:Item[];payments:{paid_millimes:number;due_millimes:number}}
 type Drawer={id:number;name:string;is_default:boolean|number}
@@ -12,6 +13,12 @@ type Snapshot={role:string;payment_mode:'pay_before_preparation'|'pay_at_pickup'
 type Selection={quantity:string;optionIds:number[]}
 type Props={token:string;role:string}
 function groupCount(group:OptionGroup,ids:number[]):number{return group.options.filter(option=>ids.includes(option.id)).length}
+function forBranch(product:Product,branchId:string):Product{
+ const override=branchId?product.branch_overrides?.find(row=>row.branch_id===Number(branchId)):undefined
+ return {...product,name:override?.name_override??product.name,description:override?.description_override??product.description,
+  price_millimes:override?.price_override_millimes??product.price_millimes,
+  available:override?.available_override??product.available}
+}
 function selectionIssue(product:Product,ids:number[]):string{
  for(const group of product.option_groups??[]){const count=groupCount(group,ids)
   if(count<group.min_selections)return `Choisissez au moins ${group.min_selections} option(s) dans « ${group.name} ».`
@@ -73,7 +80,9 @@ export default function TakeawayView({token,role}:Props){
   event.preventDefault();if(!snapshot)return
   for(const [productId,value] of Object.entries(selection)){
    const product=snapshot.products.find(item=>item.id===Number(productId));if(!product)continue
-   const issue=selectionIssue(product,value.optionIds);if(issue){setError(`${product.name} : ${issue}`);return}
+   const effective=forBranch(product,branchId)
+   if(!effective.available){setError(`${effective.name} n’est pas disponible dans cette succursale.`);return}
+   const issue=selectionIssue(product,value.optionIds);if(issue){setError(`${effective.name} : ${issue}`);return}
   }
   const items=Object.entries(selection).map(([productId,value])=>({product_id:Number(productId),quantity:Number(value.quantity),option_ids:value.optionIds}))
   const payload={items,branch_id:branchId?Number(branchId):null};const fingerprint=JSON.stringify(payload)
@@ -104,6 +113,7 @@ export default function TakeawayView({token,role}:Props){
  }
 
  const shownOrders=(snapshot?.orders??[]).filter(order=>filter==='active'? !['handed_over','cancelled'].includes(order.status):['handed_over','cancelled'].includes(order.status))
+ const availableProducts=(snapshot?.products??[]).map(product=>forBranch(product,branchId)).filter(product=>Boolean(product.available))
  return <section className="stack">
   <header className="row"><div><div className="eyebrow">Vente sans table</div><h2>Commandes à emporter</h2><p>Numéro de retrait attribué automatiquement · prix calculés côté serveur.</p></div>
    <div className="row"><button className={filter==='active'?'':'secondary'} onClick={()=>setFilter('active')}>En cours</button><button className={filter==='history'?'':'secondary'} onClick={()=>setFilter('history')}>Terminées / annulées</button></div>
@@ -114,7 +124,7 @@ export default function TakeawayView({token,role}:Props){
    </form></section>}
   {canCreate&&snapshot&&<details className="panel" open={filter==='active'}><summary><strong>Créer une commande</strong></summary>
    <form className="stack" onSubmit={event=>void createOrder(event)}>
-    <div className="grid">{snapshot.products.map(product=>{const chosen=selection[product.id];return <article className="panel stack" key={product.id}>
+    <div className="grid">{availableProducts.map(product=>{const chosen=selection[product.id];return <article className="panel stack" key={product.id}>
      <label className="row"><span><strong>{product.name}</strong><small className="block">{product.category_name} · {product.station==='bar'?'Bar':'Cuisine'} · {money(product.price_millimes)}</small></span><input aria-label={`Ajouter ${product.name}`} type="checkbox" style={{width:'auto'}} checked={Boolean(chosen)} onChange={()=>toggleProduct(product.id)}/></label>
      {chosen&&<><label>Quantité<input type="number" min="1" max="99" value={chosen.quantity} onChange={event=>setSelection(current=>({...current,[product.id]:{...current[product.id],quantity:event.target.value}}))}/></label>
       {product.option_groups.map(group=>{const selected=chosen.optionIds;const count=groupCount(group,selected);return <fieldset className="stack" key={group.id}><legend>{group.name} · {group.selection_mode==='single'?'choix unique':'choix multiples'} · min. {group.min_selections}{group.max_selections!==null?` · max. ${group.max_selections}`:''}</legend>
@@ -126,7 +136,7 @@ export default function TakeawayView({token,role}:Props){
      </>}
     </article>})}</div>
     {snapshot.branches.length>0&&<label>Succursale de retrait<select value={branchId} onChange={e=>setBranchId(e.target.value)}><option value="">Restaurant (global)</option>{snapshot.branches.map(branch=><option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>}
-    {!snapshot.products.length&&<p>Aucun produit disponible pour la vente à emporter.</p>}
+    {!availableProducts.length&&<p>Aucun produit disponible pour la vente à emporter dans cette succursale.</p>}
     <button disabled={busy||!Object.keys(selection).length}>Créer la commande</button>
    </form>
   </details>}
