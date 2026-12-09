@@ -25,19 +25,35 @@ The Pack 06A migration was applied only to `restoflow_v3_integration_test`; it h
 
 ### Pack 06B — Takeaway
 
-**Status: planned.** Add a distinct pickup/takeaway order flow after Pack 06A is reviewed and complete.
+**Status: implemented in the current working tree; Business, Client, and Admin production builds pass.** The branch adds restaurant-scoped pickup orders, server-priced product/add-on snapshots, idempotent order and payment requests, configurable pay-before-preparation/pay-at-pickup modes, preparation routing, pickup handover gates, business-day reporting, and payment recording through the existing cash/payment ledger. The user reported a successful manual browser workflow using synthetic SQLite data for both payment modes. The full Laravel suite could not be rerun in the current execution environment: PATH PHP 8.4 lacks required PHPUnit extensions and Windows Application Control blocked the installed XAMPP PHP 8.5.5 executable. MariaDB migration/concurrency behavior and rollout migration status remain unverified.
+
+The current review also fixes payment retries after an order has been handed over: the payment idempotency key is now checked before current lifecycle restrictions. A regression test covers the retry after handover; it still requires execution in an allowed PHP test environment.
+
+The feature does not add delivery, click-and-collect, thermal printing, or offline synchronization. Orders with any recorded payment cannot be cancelled through the takeaway screen; use the existing authorized financial correction/refund procedure because this pack does not add a payment gateway refund flow.
 
 ### Pack 06C — Operations refinement
 
-**Status: planned.** Improve operational usability and workflow details based on Pack 06A/06B usage without changing financial records or permissions implicitly.
+**Status: next planned development milestone.** Implement required/optional product-option groups, minimum/maximum selections, single/multi-select behavior, owner configuration, server-side validation/pricing, order snapshots, staff visibility, and regression coverage. Preserve current optional add-ons and saved order snapshots.
 
 ## Pack 07 — Thermal printing
 
-**Status: planned.** Add supported receipt and kitchen/bar ticket printing. No thermal printer integration is part of Pack 06A.
+**Status: planned.** Add printer configuration per restaurant/branch, bar/kitchen routing, FIFO preparation tickets, modification/cancellation tickets, queues/retries/failure reporting, diagnostics, and simulated printer adapters. No thermal printer integration is part of Pack 06A or 06B.
 
 ## Pack 08 — Hybrid offline and cloud synchronization
 
-**Status: planned.** Design and implement offline operation with explicit synchronization and conflict handling. QR ordering over LAN alone is not offline synchronization.
+**Status: planned.** Implement local service during internet outages, durable local order processing, offline-safe permissions/session controls, synchronization, duplicate/conflict handling, encrypted backups/recovery, and license grace periods. QR ordering over LAN alone is not offline synchronization.
+
+## Pack 09 — SaaS administration
+
+**Status: planned.** Super Admin, onboarding, subscription plans/pricing and lifecycle, multi-branch/group reporting, central catalog customization, granular roles, and device authorization.
+
+## Pack 10 — Advanced restaurant features
+
+**Status: planned / inspect existing implementation first.** Floor plans/zones, table transfers/merges, protected QR sessions, promotions, reservations, loyalty, feedback, Arabic RTL/French/English, allergens, notifications/waiter calls, financial reporting refinements, incidents/audit, privacy/consent, support, and diagnostics.
+
+## Pack 11 — Quality, security, and release preparation
+
+**Status: planned.** Complete regression/browser/MariaDB compatibility and concurrency, authorization/tenant isolation, performance/reliability, reconciliation, backup/restore, printer simulation, offline recovery, installation/admin documentation, and release-candidate checks.
 
 ## Later phases
 

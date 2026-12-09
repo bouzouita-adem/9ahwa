@@ -1,0 +1,122 @@
+import {useCallback,useEffect,useRef,useState} from 'react'
+import type {FormEvent} from 'react'
+import {api,errorText,money} from './api'
+
+type Option={id:number;name:string;price_delta_millimes:number}
+type Product={id:number;name:string;category_name:string;price_millimes:number;station:'kitchen'|'bar';options:Option[]}
+type Item={id:number;name:string;quantity:number;unit_millimes:number;station:'kitchen'|'bar';prep_status:string;selected_options:Option[]}
+type Order={id:number;pickup_number:number;payment_mode:string;status:string;total_millimes:number;created_at:string;items:Item[];payments:{paid_millimes:number;due_millimes:number}}
+type Drawer={id:number;name:string;is_default:boolean|number}
+type Snapshot={role:string;payment_mode:'pay_before_preparation'|'pay_at_pickup';products:Product[];orders:Order[];cash_drawers:Drawer[]}
+type Selection={quantity:string;optionIds:number[]}
+type Props={token:string;role:string}
+const modeLabel={pay_before_preparation:'Paiement avant préparation',pay_at_pickup:'Paiement au retrait'}
+const stateLabel:Record<string,string>={created:'Créée',accepted:'Acceptée',preparing:'En préparation',ready:'Prête',handed_over:'Remise',cancelled:'Annulée'}
+
+export default function TakeawayView({token,role}:Props){
+ const [snapshot,setSnapshot]=useState<Snapshot|null>(null)
+ const [selection,setSelection]=useState<Record<number,Selection>>({})
+ const [paymentModes,setPaymentModes]=useState<Record<number,'cash'|'card_terminal'>>({})
+ const [paymentAmounts,setPaymentAmounts]=useState<Record<number,string>>({})
+ const [drawers,setDrawers]=useState<Record<number,number>>({})
+ const [filter,setFilter]=useState<'active'|'history'>('active')
+ const [error,setError]=useState('');const [notice,setNotice]=useState('');const [busy,setBusy]=useState(false)
+ const createRequest=useRef<{fingerprint:string;requestId:string}|null>(null)
+ const paymentRequests=useRef<Record<number,{fingerprint:string;requestId:string}>>({})
+ const isOwner=role==='owner';const canCreate=['owner','waiter','cashier'].includes(role)
+ const canManage=['owner','waiter'].includes(role);const canPay=['owner','cashier'].includes(role)
+ const canPrepare=['owner','kitchen','bar'].includes(role)
+
+ const refresh=useCallback(async()=>{
+  try{setSnapshot(await api<Snapshot>('/business/takeaway','GET',undefined,token))}
+  catch(e){setError(errorText(e))}
+ },[token])
+ useEffect(()=>{let live=true
+  const load=()=>api<Snapshot>('/business/takeaway','GET',undefined,token).then(data=>{if(live)setSnapshot(data)}).catch(e=>{if(live)setError(errorText(e))})
+  void load();const timer=setInterval(load,4000)
+  return()=>{live=false;clearInterval(timer)}
+ },[token])
+
+ async function perform(path:string,method:string,data?:unknown){
+  setBusy(true);setError('');setNotice('')
+  try{await api(path,method,data,token);await refresh();setNotice('Commande mise à jour.');return true}
+  catch(e){setError(errorText(e));return false}finally{setBusy(false)}
+ }
+ function toggleProduct(productId:number){
+  setSelection(current=>{const next={...current};if(next[productId])delete next[productId];else next[productId]={quantity:'1',optionIds:[]};return next})
+ }
+ function toggleOption(productId:number,optionId:number){
+  setSelection(current=>{const selected=current[productId];if(!selected)return current
+   const optionIds=selected.optionIds.includes(optionId)?selected.optionIds.filter(id=>id!==optionId):[...selected.optionIds,optionId]
+   return {...current,[productId]:{...selected,optionIds}}
+  })
+ }
+ async function createOrder(event:FormEvent<HTMLFormElement>){
+  event.preventDefault();if(!snapshot)return
+  const items=Object.entries(selection).map(([productId,value])=>({product_id:Number(productId),quantity:Number(value.quantity),option_ids:value.optionIds}))
+  const payload={items};const fingerprint=JSON.stringify(payload)
+  if(createRequest.current?.fingerprint!==fingerprint)createRequest.current={fingerprint,requestId:crypto.randomUUID()}
+  setBusy(true);setError('');setNotice('')
+  try{
+   const result=await api<{pickup_number:number}>('/business/takeaway/orders','POST',{...payload,request_id:createRequest.current.requestId},token)
+   createRequest.current=null;setSelection({});await refresh();setNotice(`Commande créée. Numéro de retrait : ${result.pickup_number}.`)
+  }catch(e){setError(errorText(e))}finally{setBusy(false)}
+ }
+ async function payOrder(event:FormEvent<HTMLFormElement>,order:Order){
+  event.preventDefault();const method=paymentModes[order.id]??'cash';const raw=paymentAmounts[order.id]??(order.payments.due_millimes/1000).toFixed(3)
+  const amount=Math.round(Number(raw)*1000)
+  if(!Number.isSafeInteger(amount)||amount<1||amount>order.payments.due_millimes){setError('Montant invalide.');return}
+  const payload={amount_millimes:amount,method,...(method==='cash'?{cash_drawer_id:drawers[order.id]??snapshot?.cash_drawers[0]?.id}: {})}
+  const fingerprint=JSON.stringify(payload)
+  if(paymentRequests.current[order.id]?.fingerprint!==fingerprint)paymentRequests.current[order.id]={fingerprint,requestId:crypto.randomUUID()}
+  setBusy(true);setError('');setNotice('')
+  try{
+   await api(`/business/takeaway/orders/${order.id}/payments`,'POST',{...payload,request_id:paymentRequests.current[order.id].requestId},token)
+   delete paymentRequests.current[order.id];setPaymentAmounts(current=>{const next={...current};delete next[order.id];return next})
+   await refresh();setNotice('Paiement enregistré dans la caisse.');
+  }catch(e){setError(errorText(e))}finally{setBusy(false)}
+ }
+
+ const shownOrders=(snapshot?.orders??[]).filter(order=>filter==='active'? !['handed_over','cancelled'].includes(order.status):['handed_over','cancelled'].includes(order.status))
+ return <section className="stack">
+  <header className="row"><div><div className="eyebrow">Vente sans table</div><h2>Commandes à emporter</h2><p>Numéro de retrait attribué automatiquement · prix calculés côté serveur.</p></div>
+   <div className="row"><button className={filter==='active'?'':'secondary'} onClick={()=>setFilter('active')}>En cours</button><button className={filter==='history'?'':'secondary'} onClick={()=>setFilter('history')}>Terminées / annulées</button></div>
+  </header>
+  {error&&<div className="error" role="alert">{error}</div>}{notice&&<div className="success" role="status">{notice}</div>}
+  {isOwner&&snapshot&&<section className="panel stack"><h3>Mode de paiement pour les nouvelles commandes</h3><p>Les commandes existantes conservent le mode choisi à leur création.</p><form className="row" onSubmit={event=>{event.preventDefault();const form=new FormData(event.currentTarget);void perform('/business/takeaway/payment-mode','PATCH',{payment_mode:form.get('payment_mode')})}}>
+    <select name="payment_mode" defaultValue={snapshot.payment_mode}><option value="pay_before_preparation">Paiement avant préparation</option><option value="pay_at_pickup">Paiement au retrait</option></select><button disabled={busy}>Enregistrer le mode</button>
+   </form></section>}
+  {canCreate&&snapshot&&<details className="panel" open={filter==='active'}><summary><strong>Créer une commande</strong></summary>
+   <form className="stack" onSubmit={event=>void createOrder(event)}>
+    <div className="grid">{snapshot.products.map(product=>{const chosen=selection[product.id];return <article className="panel stack" key={product.id}>
+     <label className="row"><span><strong>{product.name}</strong><small className="block">{product.category_name} · {product.station==='bar'?'Bar':'Cuisine'} · {money(product.price_millimes)}</small></span><input aria-label={`Ajouter ${product.name}`} type="checkbox" style={{width:'auto'}} checked={Boolean(chosen)} onChange={()=>toggleProduct(product.id)}/></label>
+     {chosen&&<><label>Quantité<input type="number" min="1" max="99" value={chosen.quantity} onChange={event=>setSelection(current=>({...current,[product.id]:{...current[product.id],quantity:event.target.value}}))}/></label>
+      {product.options.map(option=><label className="row" key={option.id}><span>{option.name} · +{money(option.price_delta_millimes)}</span><input style={{width:'auto'}} type="checkbox" checked={chosen.optionIds.includes(option.id)} onChange={()=>toggleOption(product.id,option.id)}/></label>)}
+     </>}
+    </article>})}</div>
+    {!snapshot.products.length&&<p>Aucun produit disponible pour la vente à emporter.</p>}
+    <button disabled={busy||!Object.keys(selection).length}>Créer la commande</button>
+   </form>
+  </details>}
+  <div className="grid">{shownOrders.map(order=><article className="panel stack" key={order.id}>
+   <div className="row"><div><div className="eyebrow">Retrait #{order.pickup_number}</div><h3>{stateLabel[order.status]??order.status}</h3></div><span className="pill">{modeLabel[order.payment_mode as keyof typeof modeLabel]}</span></div>
+   {order.items.map(item=><div className="row line" key={item.id}><div><strong>{item.quantity} × {item.name}</strong>{item.selected_options.length>0&&<p>Options : {item.selected_options.map(option=>option.name).join(', ')}</p>}<small>{item.station==='bar'?'Bar':'Cuisine'} · {item.prep_status==='ready'?'Prêt':item.prep_status==='preparing'?'En préparation':'À préparer'}</small></div><span>{money(item.unit_millimes*item.quantity)}</span>
+    {canPrepare&&['accepted','preparing'].includes(order.status)&&(role==='owner'||role===item.station)&&item.prep_status!=='ready'&&<button disabled={busy} onClick={()=>void perform(`/business/takeaway/items/${item.id}`,'POST',{status:item.prep_status==='preparing'?'ready':'preparing'})}>{item.prep_status==='preparing'?'Marquer prêt':'Démarrer préparation'}</button>}
+   </div>)}
+   <div className="row"><strong>Total : {money(order.total_millimes)}</strong><span>Payé : {money(order.payments.paid_millimes)} · Reste : {money(order.payments.due_millimes)}</span></div>
+   {canManage&&order.status==='created'&&<div className="row"><button disabled={busy} onClick={()=>void perform(`/business/takeaway/orders/${order.id}`,'PATCH',{status:'accepted'})}>Accepter</button><button className="danger" disabled={busy} onClick={()=>void perform(`/business/takeaway/orders/${order.id}`,'PATCH',{status:'cancelled'})}>Annuler</button></div>}
+   {canManage&&order.status==='accepted'&&<button className="danger" disabled={busy} onClick={()=>void perform(`/business/takeaway/orders/${order.id}`,'PATCH',{status:'cancelled'})}>Annuler (sans paiement uniquement)</button>}
+   {canPay&&order.payments.due_millimes>0&&['accepted','preparing','ready'].includes(order.status)&&<form className="stack" onSubmit={event=>void payOrder(event,order)}>
+    <h4>Enregistrer un paiement partiel ou complet</h4><label>Montant en DT<input aria-label={`Montant pour le retrait ${order.pickup_number}`} type="number" min="0.001" max={(order.payments.due_millimes/1000).toFixed(3)} step="0.001" value={paymentAmounts[order.id]??(order.payments.due_millimes/1000).toFixed(3)} onChange={event=>setPaymentAmounts(current=>({...current,[order.id]:event.target.value}))}/></label>
+    <label>Mode de paiement<select value={paymentModes[order.id]??'cash'} onChange={event=>setPaymentModes(current=>({...current,[order.id]:event.target.value as 'cash'|'card_terminal'}))}><option value="cash">Espèces</option><option value="card_terminal">TPE confirmé</option></select></label>
+    {(paymentModes[order.id]??'cash')==='cash'&&<label>Caisse<select value={drawers[order.id]??snapshot?.cash_drawers[0]?.id??''} onChange={event=>setDrawers(current=>({...current,[order.id]:Number(event.target.value)}))}>{snapshot?.cash_drawers.map(drawer=><option value={drawer.id} key={drawer.id}>{drawer.name}</option>)}</select></label>}
+    <button disabled={busy}>Enregistrer le paiement</button>
+   </form>}
+   {canManage&&order.status==='ready'&&<button disabled={busy||order.payments.due_millimes>0} onClick={()=>void perform(`/business/takeaway/orders/${order.id}`,'PATCH',{status:'handed_over'})}>Confirmer la remise au client</button>}
+   {order.payment_mode==='pay_before_preparation'&&order.payments.due_millimes>0&&['accepted','preparing'].includes(order.status)&&<p className="error">Le paiement intégral est requis avant le démarrage de la préparation.</p>}
+   {order.payment_mode==='pay_at_pickup'&&order.payments.due_millimes>0&&order.status==='ready'&&<p className="error">Encaissez le solde avant de remettre la commande.</p>}
+   {['preparing','ready'].includes(order.status)&&<small>L’annulation depuis cette vue est disponible uniquement avant le début de la préparation et avant tout paiement.</small>}
+  </article>)}</div>
+  {!shownOrders.length&&<div className="panel">{filter==='active'?'Aucune commande à emporter en cours.':'Aucune commande terminée ou annulée.'}</div>}
+ </section>
+}

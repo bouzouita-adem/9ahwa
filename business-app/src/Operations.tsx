@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import type {FormEvent} from 'react'
 import {api,errorText,money,statusLabel} from './api'
 import CashLedgerView from './CashLedgerView'
+import TakeawayView from './TakeawayView'
 
 type Item={id:number;name:string;quantity:number;station:'bar'|'kitchen';prep_status:string;selected_options:{name:string;price_delta_millimes:number}[]}
 type Order={id:number;table_name:string;status:string;total_millimes:number;items:Item[]}
@@ -168,5 +169,6 @@ export default function Operations({token,role,onLogout,mode='all'}:Props){
     </div>
    </form>}
   </section>}
+  {!isOwner&&<TakeawayView token={token} role={role}/>}
  </div>
 }

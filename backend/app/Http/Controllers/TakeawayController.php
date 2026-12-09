@@ -1,0 +1,406 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\User;
+use App\Support\CashLedger;
+use App\Support\FinancialAudit;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+
+class TakeawayController extends Controller
+{
+    private const PAYMENT_MODES = ['pay_before_preparation', 'pay_at_pickup'];
+    private const STAFF_ROLES = ['owner', 'waiter', 'cashier', 'kitchen', 'bar'];
+
+    private function currentUser(Request $request, array $roles = self::STAFF_ROLES, bool $lock = false): array
+    {
+        $authenticated = $request->user();
+        abort_unless($authenticated && $authenticated->restaurant_id && $authenticated->tokenCan('business'), 403);
+
+        $query = User::query()->where('restaurant_id', (int) $authenticated->restaurant_id);
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+        $user = $query->find($authenticated->id);
+        abort_unless($user && $user->is_active && in_array($user->role, $roles, true), 403);
+
+        return [(int) $user->restaurant_id, $user];
+    }
+
+    private function lockRestaurant(int $restaurantId): object
+    {
+        $restaurant = DB::table('restaurants')->where('id', $restaurantId)->lockForUpdate()->first();
+        abort_unless($restaurant && $restaurant->active, 403, 'Restaurant désactivé.');
+
+        return $restaurant;
+    }
+
+    private function orderItems(int $orderId): array
+    {
+        return DB::table('takeaway_order_items')->where('takeaway_order_id', $orderId)
+            ->orderBy('id')->get()->map(function (object $item): object {
+                $item->selected_options = $item->selected_options
+                    ? json_decode($item->selected_options, true, 512, JSON_THROW_ON_ERROR) : [];
+
+                return $item;
+            })->all();
+    }
+
+    private function paymentTotals(int $restaurantId, int $orderId, bool $lockPayments = false): array
+    {
+        $paymentsQuery = DB::table('table_payments')->where('restaurant_id', $restaurantId)
+            ->where('takeaway_order_id', $orderId)->orderBy('id');
+        $paid = $lockPayments
+            ? (int) $paymentsQuery->lockForUpdate()->get(['amount_millimes'])->sum('amount_millimes')
+            : (int) $paymentsQuery->sum('amount_millimes');
+        $total = (int) DB::table('takeaway_orders')->where('restaurant_id', $restaurantId)
+            ->where('id', $orderId)->value('total_millimes');
+
+        return ['paid_millimes' => $paid, 'due_millimes' => max(0, $total - $paid)];
+    }
+
+    public function index(Request $request): array
+    {
+        [$restaurantId, $user] = $this->currentUser($request);
+        $restaurant = DB::table('restaurants')->where('id', $restaurantId)->first();
+        abort_unless($restaurant && $restaurant->active, 403, 'Restaurant désactivé.');
+
+        $query = DB::table('takeaway_orders')->where('restaurant_id', $restaurantId);
+        if (in_array($user->role, ['kitchen', 'bar'], true)) {
+            $assignedOrderIds = DB::table('takeaway_order_items')->where('station', $user->role)
+                ->select('takeaway_order_id');
+            $query->whereIn('id', $assignedOrderIds)->whereIn('status', ['accepted', 'preparing', 'ready']);
+        }
+        $orders = $query->orderByDesc('id')->limit(100)->get([
+            'id', 'pickup_number', 'payment_mode', 'status', 'total_millimes', 'created_by',
+            'accepted_by', 'accepted_at', 'preparing_by', 'preparing_at', 'ready_by', 'ready_at',
+            'handed_over_by', 'handed_over_at', 'cancelled_by', 'cancelled_at', 'created_at',
+        ]);
+        foreach ($orders as $order) {
+            $order->items = $this->orderItems((int) $order->id);
+            $order->payments = $this->paymentTotals($restaurantId, (int) $order->id);
+        }
+
+        $products = in_array($user->role, ['owner', 'waiter', 'cashier'], true)
+            ? DB::table('menu_products as p')->join('menu_categories as c', 'c.id', '=', 'p.category_id')
+                ->where('p.restaurant_id', $restaurantId)->where('p.available', true)
+                ->select('p.id', 'p.name', 'p.price_millimes', 'p.station', 'c.name as category_name')
+                ->orderBy('c.name')->orderBy('p.name')->get()->map(function (object $product): object {
+                    $product->options = DB::table('menu_product_options')->where('product_id', $product->id)
+                        ->where('available', true)->orderBy('id')->get(['id', 'name', 'price_delta_millimes']);
+                    return $product;
+                })->all()
+            : [];
+
+        return [
+            'role' => $user->role,
+            'payment_mode' => $restaurant->takeaway_payment_mode,
+            'cash_drawers' => in_array($user->role, ['owner', 'cashier'], true)
+                ? DB::table('cash_drawers')->where('restaurant_id', $restaurantId)->where('active', true)
+                    ->select('id', 'name', 'is_default')->orderByDesc('is_default')->orderBy('id')->get()
+                : [],
+            'products' => $products,
+            'orders' => $orders,
+        ];
+    }
+
+    public function updatePaymentMode(Request $request): \Illuminate\Http\Response
+    {
+        [$restaurantId] = $this->currentUser($request, ['owner']);
+        $data = $request->validate(['payment_mode' => ['required', Rule::in(self::PAYMENT_MODES)]]);
+
+        DB::transaction(function () use ($restaurantId, $request, $data): void {
+            $this->lockRestaurant($restaurantId);
+            [$lockedRestaurantId, $actor] = $this->currentUser($request, ['owner'], true);
+            abort_unless($lockedRestaurantId === $restaurantId, 403);
+            DB::table('restaurants')->where('id', $restaurantId)
+                ->update(['takeaway_payment_mode' => $data['payment_mode'], 'updated_at' => now()]);
+        });
+
+        return response()->noContent();
+    }
+
+    public function create(Request $request): \Illuminate\Http\JsonResponse
+    {
+        [$restaurantId] = $this->currentUser($request, ['owner', 'waiter', 'cashier']);
+        $data = $request->validate([
+            'request_id' => 'required|uuid',
+            'items' => 'required|array|min:1|max:40',
+            'items.*.product_id' => 'required|integer|min:1|distinct',
+            'items.*.quantity' => 'required|integer|min:1|max:99',
+            'items.*.option_ids' => 'sometimes|array|max:20',
+            'items.*.option_ids.*' => 'integer|min:1|distinct',
+        ]);
+
+        $normalizedItems = array_map(function (array $item): array {
+            $options = array_values(array_unique(array_map('intval', $item['option_ids'] ?? [])));
+            sort($options);
+            return ['product_id' => (int) $item['product_id'], 'quantity' => (int) $item['quantity'], 'option_ids' => $options];
+        }, $data['items']);
+        usort($normalizedItems, fn (array $a, array $b): int => $a['product_id'] <=> $b['product_id']);
+        $payloadHash = hash('sha256', json_encode($normalizedItems, JSON_THROW_ON_ERROR));
+
+        $result = DB::transaction(function () use ($request, $restaurantId, $data, $normalizedItems, $payloadHash): array {
+            $restaurant = $this->lockRestaurant($restaurantId);
+            [, $actor] = $this->currentUser($request, ['owner', 'waiter', 'cashier'], true);
+
+            $existing = DB::table('takeaway_orders')->where('restaurant_id', $restaurantId)
+                ->where('request_id', $data['request_id'])->first();
+            if ($existing) {
+                abort_unless(hash_equals($existing->payload_hash, $payloadHash), 409,
+                    'Cette clé de commande a déjà été utilisée avec un autre panier.');
+                return ['order' => $existing, 'duplicate' => true];
+            }
+
+            $productIds = array_column($normalizedItems, 'product_id');
+            $products = DB::table('menu_products')->where('restaurant_id', $restaurantId)
+                ->where('available', true)->whereIn('id', $productIds)->get()->keyBy('id');
+            abort_unless($products->count() === count($productIds), 422,
+                'Un produit est indisponible ou n’appartient pas à ce restaurant.');
+
+            $pricedItems = [];
+            $total = 0;
+            foreach ($normalizedItems as $item) {
+                $product = $products->get($item['product_id']);
+                $options = collect();
+                if ($item['option_ids']) {
+                    $options = DB::table('menu_product_options')->where('restaurant_id', $restaurantId)
+                        ->where('product_id', $product->id)->where('available', true)
+                        ->whereIn('id', $item['option_ids'])->get(['id', 'name', 'price_delta_millimes'])->keyBy('id');
+                    abort_unless($options->count() === count($item['option_ids']), 422,
+                        'Une option est indisponible ou ne correspond pas au produit sélectionné.');
+                }
+                $optionSnapshots = [];
+                $unitPrice = (int) $product->price_millimes;
+                foreach ($item['option_ids'] as $optionId) {
+                    $option = $options->get($optionId);
+                    $priceDelta = (int) $option->price_delta_millimes;
+                    $unitPrice += $priceDelta;
+                    $optionSnapshots[] = ['id' => (int) $option->id, 'name' => $option->name,
+                        'price_delta_millimes' => $priceDelta];
+                }
+                $total += $unitPrice * $item['quantity'];
+                abort_if($total > 100000000, 422, 'Le total dépasse la limite autorisée.');
+                $pricedItems[] = ['product' => $product, 'quantity' => $item['quantity'],
+                    'unit_millimes' => $unitPrice, 'options' => $optionSnapshots];
+            }
+
+            $pickupNumber = (int) $restaurant->takeaway_next_pickup_number;
+            abort_if($pickupNumber < 1 || $pickupNumber === PHP_INT_MAX, 409, 'Numérotation de retrait indisponible.');
+            DB::table('restaurants')->where('id', $restaurantId)->update([
+                'takeaway_next_pickup_number' => $pickupNumber + 1, 'updated_at' => now(),
+            ]);
+            $orderId = DB::table('takeaway_orders')->insertGetId([
+                'restaurant_id' => $restaurantId,
+                'pickup_number' => $pickupNumber,
+                'request_id' => $data['request_id'],
+                'payload_hash' => $payloadHash,
+                'payment_mode' => $restaurant->takeaway_payment_mode,
+                'status' => 'created',
+                'total_millimes' => $total,
+                'created_by' => $actor->id,
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
+            foreach ($pricedItems as $line) {
+                DB::table('takeaway_order_items')->insert([
+                    'takeaway_order_id' => $orderId,
+                    'product_id' => $line['product']->id,
+                    'name' => $line['product']->name,
+                    'unit_millimes' => $line['unit_millimes'],
+                    'quantity' => $line['quantity'],
+                    'station' => $line['product']->station,
+                    'prep_status' => 'pending',
+                    'selected_options' => json_encode($line['options'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
+                    'created_at' => now(), 'updated_at' => now(),
+                ]);
+            }
+
+            return ['order' => DB::table('takeaway_orders')->where('id', $orderId)->first(), 'duplicate' => false];
+        });
+
+        $order = $result['order'];
+        return response()->json([
+            'id' => (int) $order->id,
+            'pickup_number' => (int) $order->pickup_number,
+            'status' => $order->status,
+            'total_millimes' => (int) $order->total_millimes,
+            'duplicate' => $result['duplicate'],
+        ], $result['duplicate'] ? 200 : 201);
+    }
+
+    public function updateStatus(Request $request, int $id): \Illuminate\Http\Response
+    {
+        [$restaurantId] = $this->currentUser($request);
+        $data = $request->validate(['status' => ['required', Rule::in(['accepted', 'handed_over', 'cancelled'])]]);
+
+        DB::transaction(function () use ($restaurantId, $request, $id, $data): void {
+            $this->lockRestaurant($restaurantId);
+            [, $actor] = $this->currentUser($request, self::STAFF_ROLES, true);
+            $order = DB::table('takeaway_orders')->where('restaurant_id', $restaurantId)
+                ->where('id', $id)->lockForUpdate()->first();
+            abort_unless($order, 404);
+            $next = ['created' => ['accepted', 'cancelled'], 'accepted' => ['cancelled'],
+                'preparing' => [], 'ready' => ['handed_over']];
+            abort_unless(in_array($data['status'], $next[$order->status] ?? [], true), 409,
+                'Transition de commande invalide.');
+
+            if (in_array($data['status'], ['accepted', 'handed_over', 'cancelled'], true)) {
+                abort_unless(in_array($actor->role, ['owner', 'waiter'], true), 403);
+            }
+
+            if ($data['status'] === 'handed_over') {
+                abort_unless($this->paymentTotals($restaurantId, $id, true)['due_millimes'] === 0, 409,
+                    'Le paiement intégral est requis avant la remise au client.');
+                DB::table('takeaway_orders')->where('id', $id)->update([
+                    'status' => 'handed_over', 'handed_over_by' => $actor->id,
+                    'handed_over_at' => now(), 'updated_at' => now(),
+                ]);
+                return;
+            }
+
+            if ($data['status'] === 'cancelled') {
+                abort_if(DB::table('table_payments')->where('restaurant_id', $restaurantId)
+                    ->where('takeaway_order_id', $id)->exists(), 409,
+                    'Une commande partiellement ou totalement payée ne peut pas être annulée ici. Utilisez la procédure financière autorisée.');
+                DB::table('takeaway_orders')->where('id', $id)->update([
+                    'status' => 'cancelled', 'cancelled_by' => $actor->id,
+                    'cancelled_at' => now(), 'updated_at' => now(),
+                ]);
+                return;
+            }
+
+            $updates = ['status' => $data['status'], 'updated_at' => now()];
+            if ($data['status'] === 'accepted') {
+                $updates += ['accepted_by' => $actor->id, 'accepted_at' => now()];
+            }
+            if ($data['status'] === 'preparing') {
+                $updates += ['preparing_by' => $actor->id, 'preparing_at' => now()];
+            }
+            DB::table('takeaway_orders')->where('id', $id)->update($updates);
+        });
+
+        return response()->noContent();
+    }
+
+    public function updateItem(Request $request, int $itemId): \Illuminate\Http\Response
+    {
+        [$restaurantId] = $this->currentUser($request, ['owner', 'kitchen', 'bar']);
+        $data = $request->validate(['status' => ['required', Rule::in(['preparing', 'ready'])]]);
+
+        DB::transaction(function () use ($restaurantId, $request, $itemId, $data): void {
+            $this->lockRestaurant($restaurantId);
+            [, $actor] = $this->currentUser($request, ['owner', 'kitchen', 'bar'], true);
+            $item = DB::table('takeaway_order_items as i')->join('takeaway_orders as o', 'o.id', '=', 'i.takeaway_order_id')
+                ->where('o.restaurant_id', $restaurantId)->where('i.id', $itemId)
+                ->select('i.*', 'o.id as order_id', 'o.status as order_status')->first();
+            abort_unless($item, 404);
+            abort_unless($actor->role === 'owner' || $actor->role === $item->station, 403);
+            $order = DB::table('takeaway_orders')->where('restaurant_id', $restaurantId)
+                ->where('id', $item->order_id)->lockForUpdate()->first();
+            abort_unless($order && in_array($order->status, ['accepted', 'preparing'], true), 409,
+                'La commande doit être acceptée avant préparation.');
+            abort_unless($data['status'] === 'preparing' || $item->prep_status === 'preparing', 409,
+                'L’article doit être en préparation avant d’être marqué prêt.');
+            if ($order->payment_mode === 'pay_before_preparation') {
+                abort_if($this->paymentTotals($restaurantId, (int) $order->id, true)['due_millimes'] > 0, 409,
+                    'Le paiement intégral est requis avant la préparation.');
+            }
+
+            if ($data['status'] === 'preparing') {
+                if ($order->status === 'accepted') {
+                    DB::table('takeaway_orders')->where('id', $order->id)->update([
+                        'status' => 'preparing', 'preparing_by' => $actor->id,
+                        'preparing_at' => now(), 'updated_at' => now(),
+                    ]);
+                }
+                DB::table('takeaway_order_items')->where('id', $itemId)->update([
+                    'prep_status' => 'preparing', 'preparing_by' => $actor->id,
+                    'preparing_at' => now(), 'updated_at' => now(),
+                ]);
+                return;
+            }
+
+            DB::table('takeaway_order_items')->where('id', $itemId)->update([
+                'prep_status' => 'ready', 'ready_by' => $actor->id, 'ready_at' => now(), 'updated_at' => now(),
+            ]);
+            $remaining = DB::table('takeaway_order_items')->where('takeaway_order_id', $order->id)
+                ->where('prep_status', '!=', 'ready')->lockForUpdate()->first(['id']);
+            if ($remaining === null) {
+                DB::table('takeaway_orders')->where('id', $order->id)->update([
+                    'status' => 'ready', 'ready_by' => $actor->id, 'ready_at' => now(), 'updated_at' => now(),
+                ]);
+            }
+        });
+
+        return response()->noContent();
+    }
+
+    public function pay(Request $request, int $id): array
+    {
+        [$restaurantId] = $this->currentUser($request, ['owner', 'cashier']);
+        $data = $request->validate([
+            'request_id' => 'required|uuid',
+            'amount_millimes' => 'required|integer|min:1|max:100000000',
+            'method' => ['required', Rule::in(['cash', 'card_terminal'])],
+            'cash_drawer_id' => 'nullable|integer|min:1',
+        ]);
+
+        return DB::transaction(function () use ($restaurantId, $request, $id, $data): array {
+            $this->lockRestaurant($restaurantId);
+            [, $actor] = $this->currentUser($request, ['owner', 'cashier'], true);
+            $order = DB::table('takeaway_orders')->where('restaurant_id', $restaurantId)
+                ->where('id', $id)->lockForUpdate()->first();
+            abort_unless($order, 404);
+
+            // A retry remains idempotent even if the order has since been handed over.
+            // Check the original request before current lifecycle rules or mutable drawer state.
+            $existing = DB::table('table_payments')->where('restaurant_id', $restaurantId)
+                ->where('request_id', $data['request_id'])->lockForUpdate()->first();
+            if ($existing) {
+                abort_unless((int) ($existing->takeaway_order_id ?? 0) === $id
+                    && $existing->table_id === null && $existing->visit_id === null
+                    && (int) $existing->amount_millimes === $data['amount_millimes']
+                    && $existing->method === $data['method']
+                    && ($data['method'] !== 'cash' || !isset($data['cash_drawer_id'])
+                        || (int) $existing->cash_drawer_id === (int) $data['cash_drawer_id'])
+                    && ($data['method'] !== 'card_terminal' || $existing->cash_drawer_id === null), 409);
+                return ['duplicate' => true] + $this->paymentTotals($restaurantId, $id);
+            }
+
+            abort_unless(in_array($order->status, ['accepted', 'preparing', 'ready'], true), 409,
+                'La commande doit être acceptée avant encaissement.');
+
+            $drawerId = null;
+            if ($data['method'] === 'cash') {
+                $drawer = CashLedger::ensureDefaultDrawer($restaurantId);
+                $drawerId = (int) ($data['cash_drawer_id'] ?? $drawer->id);
+                abort_unless(DB::table('cash_drawers')->where('restaurant_id', $restaurantId)
+                    ->where('id', $drawerId)->where('active', true)->lockForUpdate()->exists(), 422,
+                    'Caisse invalide ou inactive.');
+            } else {
+                abort_if(!empty($data['cash_drawer_id']), 422,
+                    'Un paiement TPE ne peut pas être affecté à une caisse espèces.');
+            }
+
+            $due = $this->paymentTotals($restaurantId, $id, true)['due_millimes'];
+            abort_unless($data['amount_millimes'] <= $due, 422, 'Montant supérieur au reste dû.');
+            $paymentId = DB::table('table_payments')->insertGetId([
+                'restaurant_id' => $restaurantId, 'table_id' => null, 'visit_id' => null,
+                'takeaway_order_id' => $id, 'request_id' => $data['request_id'],
+                'amount_millimes' => $data['amount_millimes'], 'method' => $data['method'],
+                'recorded_by' => $actor->id, 'cash_drawer_id' => $drawerId,
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
+            FinancialAudit::record($restaurantId, $actor, 'payment_recorded', 'table_payment', $paymentId,
+                requestId: $data['request_id'], amountMillimes: $data['amount_millimes'], details: [
+                    'method' => $data['method'], 'takeaway_order_id' => $id,
+                    'takeaway_pickup_number' => (int) $order->pickup_number,
+                    'cash_drawer_id' => $drawerId,
+                ]);
+
+            return ['duplicate' => false] + $this->paymentTotals($restaurantId, $id, true);
+        });
+    }
+}

@@ -6,6 +6,7 @@ use App\Http\Controllers\RestoFlowCashController as Cash;
 use App\Http\Controllers\RestoFlowClosingController as Closing;
 use App\Http\Controllers\FinancialAuditController as FinancialAuditLog;
 use App\Http\Controllers\ManagerOnboardingController as ManagerOnboarding;
+use App\Http\Controllers\TakeawayController as Takeaway;
 Route::get('/health',fn()=>['status'=>'ok','service'=>'restoflow-v3']);
 Route::post('/login/{space}',[RF::class,'login'])->whereIn('space',['business','admin'])->middleware('throttle:8,1');
 Route::post('/business/manager-invitations/accept',[ManagerOnboarding::class,'acceptInvitation'])->middleware('throttle:manager-invitation-accept');
@@ -18,6 +19,12 @@ Route::middleware(['auth:sanctum','throttle:120,1'])->group(function(){
     Route::get('/user',[RF::class,'user']);
     Route::prefix('admin')->group(function(){Route::get('/restaurants',[RF::class,'restaurants']);Route::post('/restaurants',[RF::class,'createRestaurant']);Route::patch('/restaurants/{id}',[RF::class,'updateRestaurant'])->whereNumber('id');});
     Route::prefix('business')->group(function(){
+        Route::get('/takeaway',[Takeaway::class,'index']);
+        Route::patch('/takeaway/payment-mode',[Takeaway::class,'updatePaymentMode'])->middleware('throttle:12,1');
+        Route::post('/takeaway/orders',[Takeaway::class,'create'])->middleware('throttle:12,1');
+        Route::patch('/takeaway/orders/{id}',[Takeaway::class,'updateStatus'])->whereNumber('id');
+        Route::post('/takeaway/items/{itemId}',[Takeaway::class,'updateItem'])->whereNumber('itemId');
+        Route::post('/takeaway/orders/{id}/payments',[Takeaway::class,'pay'])->whereNumber('id')->middleware('throttle:12,1');
         Route::get('/manager-invitations',[ManagerOnboarding::class,'invitations']);
         Route::post('/manager-invitations',[ManagerOnboarding::class,'createInvitation'])->middleware('throttle:manager-invites');
         Route::get('/pack05/readiness',[ManagerOnboarding::class,'readiness']);

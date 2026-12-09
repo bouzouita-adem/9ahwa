@@ -16,7 +16,10 @@ function description(event:Event):string{
  const d=event.details
  switch(event.event_type){
   case 'cash_movement':return `${movementLabels[String(d.kind)]??'Mouvement'}${d.category?` · ${String(d.category)}`:''}${event.subject_id?` · Réf. #${event.subject_id}`:''}`
-  case 'payment_recorded':return `${d.method==='cash'?'Espèces':'Terminal bancaire'}${event.subject_id?` · Réf. #${event.subject_id}`:''}`
+  case 'payment_recorded':{
+   const context=d.takeaway_pickup_number?`Retrait #${String(d.takeaway_pickup_number)}`:d.table_id?`Table #${String(d.table_id)}`:''
+   return [context,d.method==='cash'?'Espèces':'Terminal bancaire',event.subject_id?`Paiement #${event.subject_id}`:''].filter(Boolean).join(' · ')
+  }
   case 'business_day_closed':return `Journée ${String(d.business_date??'')} · ${d.has_discrepancy?'écart déclaré':'sans écart'}`
   case 'approval_pin_set':return `PIN d’approbation configuré${event.subject_name?` pour ${event.subject_name}`:''}`
   case 'employee_role_changed':return `${event.subject_name??`Employé #${String(d.employee_id??'')}`} · ${String(d.from_role??'nouveau')} → ${String(d.to_role??'')}`

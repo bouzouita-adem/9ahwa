@@ -63,6 +63,10 @@ final class BusinessDayReport
             ->get(['id', 'table_id', 'visit_id', 'status', 'total_millimes']);
         $sold = $orders->where('status', '!=', 'rejected');
         $pendingCount = $orders->whereNotIn('status', ['served', 'rejected'])->count();
+        $takeawayOrders = self::bounded(DB::table('takeaway_orders')->where('restaurant_id', $restaurant), $start, $end)
+            ->get(['id', 'status', 'total_millimes']);
+        $soldTakeaways = $takeawayOrders->where('status', '!=', 'cancelled');
+        $pendingTakeawayCount = $takeawayOrders->whereNotIn('status', ['handed_over', 'cancelled'])->count();
         $payments = self::bounded(DB::table('table_payments')->where('restaurant_id', $restaurant), $start, $end)
             ->get(['method', 'cash_drawer_id', 'amount_millimes']);
         $movements = self::bounded(DB::table('cash_movements')->where('restaurant_id', $restaurant), $start, $end)
@@ -115,11 +119,21 @@ final class BusinessDayReport
                 $due += $visitOrders - $visitPaid;
             }
         }
+        $unpaidTakeaways = 0;
+        foreach ($soldTakeaways as $takeaway) {
+            $paid = (int) DB::table('table_payments')->where('restaurant_id', $restaurant)
+                ->where('takeaway_order_id', $takeaway->id)->where('created_at', '<', $end)
+                ->sum('amount_millimes');
+            if ((int) $takeaway->total_millimes > $paid) {
+                $unpaidTakeaways++;
+                $due += (int) $takeaway->total_millimes - $paid;
+            }
+        }
         $cashTotal = (int) $payments->where('method', 'cash')->sum('amount_millimes');
         $cardTotal = (int) $payments->where('method', 'card_terminal')->sum('amount_millimes');
         $summary = [
-            'orders_count' => $sold->count(),
-            'sales_millimes' => (int) $sold->sum('total_millimes'),
+            'orders_count' => $sold->count() + $soldTakeaways->count(),
+            'sales_millimes' => (int) $sold->sum('total_millimes') + (int) $soldTakeaways->sum('total_millimes'),
             'cash_received_millimes' => $cashTotal,
             'card_terminal_millimes' => $cardTotal,
             'other_payments_millimes' => (int) $payments->sum('amount_millimes') - $cashTotal - $cardTotal,
@@ -127,13 +141,16 @@ final class BusinessDayReport
             'withdrawals_millimes' => (int) $movements->where('kind', 'withdrawal')->sum('amount_millimes'),
             'deposits_millimes' => (int) $movements->where('kind', 'deposit')->sum('amount_millimes'),
             'internal_transfers_millimes' => (int) $movements->where('kind', 'transfer')->sum('amount_millimes'),
-            'pending_orders_count' => $pendingCount,
+            'pending_orders_count' => $pendingCount + $pendingTakeawayCount,
             'unpaid_visits_count' => $unpaidVisits,
+            'unpaid_takeaway_orders_count' => $unpaidTakeaways,
             'unpaid_millimes' => $due,
         ];
         $blockers = [];
         if ($pendingCount) $blockers[] = "$pendingCount commande(s) non terminée(s)";
+        if ($pendingTakeawayCount) $blockers[] = "$pendingTakeawayCount commande(s) à emporter non terminée(s)";
         if ($unpaidVisits) $blockers[] = "$unpaidVisits addition(s) non réglée(s)";
+        if ($unpaidTakeaways) $blockers[] = "$unpaidTakeaways commande(s) à emporter non réglée(s)";
         return [
             'business_date' => $date, 'timezone' => self::TIMEZONE,
             'cutoff_time' => $cutoff, 'window' => $window, 'summary' => $summary,
