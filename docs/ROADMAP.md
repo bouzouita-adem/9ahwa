@@ -63,6 +63,8 @@ Cloud synchronization, durable sync event protocol, installation identity, confl
 
 **Still planned / product policy needed:** table transfer and merge rules; discount and promotion stacking/refund rules; loyalty earning/redemption policy; customer consent and retention; allergen vocabulary and cross-contamination disclosure; notification delivery channels; translation of restaurant-entered content, dynamic server events, and server errors. Reservation durations are explicit per booking; there is no default duration, guest contact storage, or capacity claim. Existing protected QR sessions and waiter service requests already provide part of the foundation. Do not invent financial, food-safety, privacy, or loyalty policy while implementing remaining features.
 
+The QR Client mobile header now wraps its table and language controls at narrow widths, and long restaurant names can wrap within the brand area. Client build and ESLint passed for this CSS-only improvement; browser visual verification remains pending.
+
 ## Pack 11 — Quality, security, and release preparation
 
 **Status: planned.** Complete regression/browser/MariaDB compatibility and concurrency, authorization/tenant isolation, performance/reliability, reconciliation, backup/restore, printer simulation, offline recovery, installation/admin documentation, and release-candidate checks. Existing environment blockers must be resolved before making a release-candidate verification claim.

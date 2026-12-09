@@ -6,8 +6,8 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 
 - **Objective:** Continue the user-authorized autonomous roadmap toward a release candidate, preserving existing work and stopping at protected infrastructure or production boundaries.
 - **Branch:** `feature/pack-10-advanced-restaurant-features`
-- **Code base before Client QR 404 handling:** `cdd4975` (`Acknowledge existing waiter requests in QR menu`), preserving Pack 09 and prior Pack 10 commits.
-- **Working tree after the current slice:** Client QR menu/tracking 404 states and roadmap/checkpoint records are modified; the unrelated local `business-app/vite.demo.config.mts` must never be staged.
+- **Code base before QR mobile-header wrapping:** `a232af8` (`Handle unavailable QR menu and tracking states`), preserving Pack 09 and prior Pack 10 commits.
+- **Working tree after the current slice:** QR Client mobile CSS and roadmap/checkpoint records are modified; the unrelated local `business-app/vite.demo.config.mts` must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
 
 ## Pack 07 progress
@@ -84,8 +84,10 @@ Business, Client, and Admin production builds passed after the localization slic
 
 ## Next concrete actions
 
-1. Inspect the QR menu mobile layout and Arabic RTL readability without changing backend security or financial behavior.
-2. Continue with independent Pack 10 slices while documenting policy-dependent blockers; keep all new migrations unapplied and do not access protected databases.
+The QR Client mobile header wraps the table and language controls at narrow widths, and long restaurant names can wrap safely. Client production build, TypeScript, ESLint, and `git diff --check` passed for this CSS-only change. Browser visual verification remains unverified because the visible Edge session was occupied by user playback and was left untouched.
+
+1. Continue with an independent, policy-neutral Pack 10 slice while documenting product-policy blockers.
+2. Keep all new migrations unapplied and do not access protected databases.
 
 ## Resume rules
 
