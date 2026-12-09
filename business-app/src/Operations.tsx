@@ -22,7 +22,18 @@ export default function Operations({token,role,onLogout,mode='all'}:Props){
  const {locale,t}=useBusinessLocale()
  const roleLabel=(value:string)=>roleMessageKeys[value]?t(roleMessageKeys[value]):value
  const dateLabel=(value:string)=>new Date(value).toLocaleString(locale==='fr'?'fr-TN':locale==='ar'?'ar-TN':'en-GB')
+ const requestAge=(value:string)=>{
+  const timestamp=Date.parse(value)
+  if(!Number.isFinite(timestamp))return value
+  if(!clockNow)return dateLabel(value)
+  const delta=Math.floor((timestamp-clockNow)/1000)
+  const absolute=Math.abs(delta)
+  const unit=absolute<60?'second':absolute<3600?'minute':absolute<86400?'hour':'day'
+  const divisor=unit==='second'?1:unit==='minute'?60:unit==='hour'?3600:86400
+  return new Intl.RelativeTimeFormat(locale==='fr'?'fr-TN':locale==='ar'?'ar-TN':'en-GB',{numeric:'auto'}).format(Math.round(delta/divisor),unit)
+ }
  const [data,setData]=useState<Snapshot|null>(null)
+ const [clockNow,setClockNow]=useState(0)
  const [employees,setEmployees]=useState<Employee[]>([])
  const [invitations,setInvitations]=useState<ManagerInvitation[]>([])
  const [invitationLink,setInvitationLink]=useState('')
@@ -48,9 +59,9 @@ export default function Operations({token,role,onLogout,mode='all'}:Props){
  const refreshEmployees=useCallback(async()=>{
   if(!isOwner||mode!=='employees')return
   try{const [people,invites]=await Promise.all([api<Employee[]>('/business/employees','GET',undefined,token),api<ManagerInvitation[]>('/business/manager-invitations','GET',undefined,token)]);setEmployees(people);setInvitations(invites)}catch(e){setError(errorText(e))}
- },[isOwner,mode,token])
+ },[isOwner,mode,setError,token])
  useEffect(()=>{let live=true
-  const reload=()=>api<Snapshot>('/business/operations','GET',undefined,token).then(d=>{if(live)setData(d)}).catch(e=>{if(live)setError(errorText(e))})
+  const reload=()=>api<Snapshot>('/business/operations','GET',undefined,token).then(d=>{if(live){setData(d);setClockNow(Date.now())}}).catch(e=>{if(live)setError(errorText(e))})
   void reload();const timer=setInterval(reload,4000)
   return()=>{live=false;clearInterval(timer)}
  },[token])
@@ -119,7 +130,7 @@ export default function Operations({token,role,onLogout,mode='all'}:Props){
   {notice&&<div className="success">{notice}</div>}
   {!data?<div className="panel">{t('ops_loading')}</div>:<>
    {canService&&<section className="panel"><div className="row"><h2>{t('ops_requests')}</h2><span className="pill">{data.requests.length} {t('ops_waiting')}</span></div>
-    <div className="grid">{data.requests.map(r=><div className="panel" key={r.id}><div className="eyebrow">{r.table_name}</div><h3>{roleLabel(r.type)}</h3><p>{dateLabel(r.created_at)}</p><button disabled={busy} onClick={()=>void perform(`/business/operations/requests/${r.id}/resolve`,'POST')}>{t('ops_mark_resolved')}</button></div>)}</div>
+    <div className="grid">{data.requests.map(r=><div className="panel" key={r.id}><div className="eyebrow">{r.table_name}</div><h3>{roleLabel(r.type)}</h3><p><time dateTime={r.created_at} title={dateLabel(r.created_at)}>{requestAge(r.created_at)}</time></p><button disabled={busy} onClick={()=>void perform(`/business/operations/requests/${r.id}/resolve`,'POST')}>{t('ops_mark_resolved')}</button></div>)}</div>
     {!data.requests.length&&<p>{t('ops_no_requests')}</p>}
    </section>}
    {(canWaiter||canPrepare)&&<section className="panel"><div className="row"><h2>{t('ops_service_kitchen')}</h2><small>{t('ops_refresh_4s')}</small></div>

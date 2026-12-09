@@ -2,8 +2,8 @@
 
 **Last updated:** 2026-12-10
 **Current branch:** `feature/pack-10-advanced-restaurant-features`
-**Code baseline before the current audit-label localization slice:** `be2d102` (Localized offline connectivity status)
-**Working tree after the current slice:** Business Financial Audit view and roadmap/checkpoint documentation are modified. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must stay uncommitted.
+**Code baseline before the current waiter-request age slice:** `6e2b8a5` (Localized financial audit event details)
+**Working tree after the current slice:** Business Operations view and roadmap/checkpoint documentation are modified. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must stay uncommitted.
 
 ## Delivered foundation
 
@@ -44,4 +44,4 @@
 
 ## Current task and next step
 
-Business App localization covers shell/navigation, order states, floor, reservations, feedback, cash and audit, closing report/CSV, employee/team management, waiter/kitchen service, takeaway, branch catalog, simulated printer routing/queue, product options, embedded menu/table/settings forms, manager invitation acceptance, and now connectivity status. Admin localization covers login, restaurant administration, subscription settings, group reports, and central catalog. Business, Client, and Admin use French, English, and Arabic with RTL and locale-only persistence where applicable. Build and full lint checks pass for all frontend apps. Laravel tests, MariaDB, and browser verification were not run for this frontend-only change. Keep Pack 10 migrations unapplied and do not access protected databases. Exclude the local Vite demo config from any commit. Next inspect the existing waiter-call/customer-request flow for a policy-neutral usability or reliability improvement; do not introduce an external notification channel or invent privacy/retention policy.
+Business App localization covers shell/navigation, order states, floor, reservations, feedback, cash and audit, closing report/CSV, employee/team management, waiter/kitchen service, takeaway, branch catalog, simulated printer routing/queue, product options, embedded menu/table/settings forms, manager invitation acceptance, connectivity status and financial-audit event descriptions. Admin localization covers login, restaurant administration, subscription settings, group reports, and central catalog. Business, Client, and Admin use French, English, and Arabic with RTL and locale-only persistence where applicable. The Business production build and full ESLint pass for the waiter-request age display. Client and Admin source was unchanged and their builds/lint passed in the prior checkpoint. No backend or database code changed; Laravel tests were not run. Browser verification was not run. Keep Pack 10 migrations unapplied and do not access protected databases. Exclude the local Vite demo config from any commit. Next review financial CSV exports for spreadsheet formula injection while preserving exact financial values and existing report semantics.

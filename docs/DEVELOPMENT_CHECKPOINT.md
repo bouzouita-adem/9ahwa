@@ -6,8 +6,8 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 
 - **Objective:** Continue the user-authorized autonomous roadmap toward a release candidate, preserving existing work and stopping at protected infrastructure or production boundaries.
 - **Branch:** `feature/pack-10-advanced-restaurant-features`
-- **Code base before the current audit-label localization slice:** `be2d102` (`Localize offline connectivity status`), preserving Pack 09 and prior Pack 10 commits.
-- **Working tree after the current slice:** Business financial-audit labels/role rendering and roadmap/checkpoint records are modified; the unrelated local `business-app/vite.demo.config.mts` must never be staged.
+- **Code base before the current waiter-request age slice:** `6e2b8a5` (`Localize financial audit event details`), preserving Pack 09 and prior Pack 10 commits.
+- **Working tree after the current slice:** Business Operations relative-age display and roadmap/checkpoint records are modified; the unrelated local `business-app/vite.demo.config.mts` must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
 
 ## Pack 07 progress
@@ -72,13 +72,15 @@ The feedback rating is stored against the order ID only to enforce one response 
 
 The Financial Audit view localizes known event labels and employee-role codes across French, English, and Arabic. Unknown event names remain displayed as provided by the server; event storage and authorization are unchanged.
 
+The waiter/cashier/owner service-request cards display a locale-aware relative age and retain the exact timestamp in a semantic `<time>` element. Age calculation uses the existing four-second API refresh snapshot; no server state or notification behavior changed.
+
 Business locale changes add `business-app/src/i18n.tsx` and `business-app/src/locale-context.ts`; a locale picker is available at login and authenticated shells. Locale preference is stored in localStorage only. Arabic changes the root document direction; it does not translate restaurant-authored content or the older operation, finance, and admin subviews.
 
-Business, Client, and Admin production builds passed after the localization slices. Full ESLint scripts for all three apps passed after the audit-label localization slice. `git diff --check` is run for the current checkpoint. No backend code changed in the latest slice; Laravel tests, MariaDB, and browser verification are not applicable or were not run. Earlier PHP runtime limitations remain documented above. No protected database or production-like restaurant records were accessed.
+Business, Client, and Admin production builds passed after the localization slices. The Business production build and full ESLint passed after the waiter-request age slice. Client and Admin builds/lint passed in the prior checkpoint and those apps were unchanged. `git diff --check` is run for the current checkpoint. No backend code changed in the latest slice; Laravel tests, MariaDB, and browser verification are not applicable or were not run. Earlier PHP runtime limitations remain documented above. No protected database or production-like restaurant records were accessed.
 
 ## Next concrete actions
 
-1. Inspect the existing waiter-call/customer-request flow for a policy-neutral usability or reliability improvement; do not add external notification delivery or define privacy/retention policy.
+1. Review financial CSV exports for spreadsheet formula injection while preserving exact financial values and report semantics.
 2. Continue with independent Pack 10 slices while documenting policy-dependent blockers; keep all new migrations unapplied and do not access protected databases.
 
 ## Resume rules
