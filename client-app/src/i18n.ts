@@ -14,10 +14,16 @@ const messages={
  },
 } satisfies Record<Locale,Record<string,string>>
 
+const feedbackMessages:Record<Locale,Record<string,string>>={
+ fr:{feedbackTitle:'Votre avis',feedbackPrompt:'Comment s’est passée votre visite ?',ratingLabel:'Note {rating} sur 5',feedbackSend:'Envoyer la note',feedbackThanks:'Merci pour votre avis.'},
+ en:{feedbackTitle:'Your feedback',feedbackPrompt:'How was your visit?',ratingLabel:'Rate {rating} out of 5',feedbackSend:'Send rating',feedbackThanks:'Thank you for your feedback.'},
+ ar:{feedbackTitle:'رأيك يهمنا',feedbackPrompt:'كيف كانت زيارتك؟',ratingLabel:'التقييم {rating} من 5',feedbackSend:'إرسال التقييم',feedbackThanks:'شكراً على رأيك.'},
+}
+
 export function translate(locale:Locale,key:string,values:Values={}):string{
  const localized=messages[locale] as Record<string,string>
  const fallback=messages.fr as Record<string,string>
- const template=localized[key]??fallback[key]??key
+ const template=localized[key]??feedbackMessages[locale][key]??fallback[key]??key
  return template.replace(/\{(\w+)\}/g,(_match:string,name:string)=>String(values[name]??''))
 }
 

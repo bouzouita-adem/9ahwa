@@ -64,11 +64,15 @@ Commit 9eb0a4d adds owner-managed manual table reservations. Each booking requir
 
 The QR customer interface now supports French, English, and Arabic UI copy, persists only the locale preference, sets document language and direction, formats Tunisian currency per locale, and applies RTL for Arabic. Restaurant-authored menu labels/options and server-originated validation errors remain untranslated. Business and Admin apps are not localized yet. Client production build and ESLint pass.
 
+Current uncommitted customer-feedback slice adds a 1–5 rating after a dine-in order is served, authorized by the existing tracking token and limited to one rating per order. It collects no customer identifiers or free text, and the owner dashboard returns aggregate counts and averages only. Migration 2026_12_10_040000_add_dine_in_order_feedback.php is forward-only and unapplied. Regression coverage is added but not executable in the current PHP environment.
+
+The feedback rating is stored against the order ID only to enforce one response per order; it is pseudonymous rather than fully anonymous. The Business App shows 30-day aggregate ratings and counts, not individual orders or respondents.
+
 Business, Client, and Admin production builds passed for the current source. Changed floor-plan PHP and test files pass syntax checks; the focused ESLint check for the new floor component and App passed. The complete Business App ESLint script reports pre-existing errors in other Pack 09 components. Laravel runtime tests are not run due the known PHP extension/Application Control blocker. MariaDB and browser verification are unverified. Added floor-plan regression tests are not executed.
 
 ## Next concrete actions
 
-1. Continue with low-risk customer feedback/support slices that avoid customer PII; exclude business-app/vite.demo.config.mts, generated files, local databases, and secrets.
+1. Continue with bounded Business App localization or support diagnostics; exclude business-app/vite.demo.config.mts, generated files, local databases, and secrets.
 2. Continue with independent Pack 10 slices while documenting policy-dependent blockers; keep all new migrations unapplied and do not access protected databases.
 
 ## Resume rules

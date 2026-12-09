@@ -210,4 +210,44 @@ class RestoFlowFoundationTest extends TestCase {
         $this->travelTo($start->copy()->addSeconds(1));
         $this->withToken($ownerToken)->postJson('/api/business/tables/'.$table->id.'/open')->assertStatus(409);
     }
+
+    public function test_anonymous_feedback_requires_served_order_and_is_idempotent(): void
+    {
+        $owner = User::where('email', 'moka@restoflow.test')->firstOrFail();
+        $restaurantId = (int) $owner->restaurant_id;
+        $table = DB::table('dining_tables')->where('restaurant_id', $restaurantId)->firstOrFail();
+        $product = DB::table('menu_products')->where('restaurant_id', $restaurantId)->firstOrFail();
+        $token = bin2hex(random_bytes(32));
+        DB::table('dining_tables')->where('id', $table->id)->update([
+            'visit_id' => (string) Str::uuid(), 'pin_hash' => Hash::make('123456'),
+            'visit_expires_at' => now()->addHour(),
+        ]);
+
+        $order = $this->postJson('/api/menu/'.$table->qr_token.'/orders', [
+            'pin' => '123456', 'request_id' => (string) Str::uuid(), 'tracking_token' => $token,
+            'items' => [['product_id' => $product->id, 'quantity' => 1, 'option_ids' => []]],
+        ])->assertCreated();
+        $feedback = ['token' => $token, 'rating' => 5];
+        $this->postJson('/api/tracking/feedback', $feedback)->assertStatus(409);
+
+        DB::table('restaurant_orders')->where('id', $order->json('id'))->update(['status' => 'served']);
+        $this->postJson('/api/tracking/feedback', $feedback)->assertCreated()
+            ->assertJsonPath('submitted', true)->assertJsonPath('rating', 5);
+        $this->postJson('/api/tracking/feedback', $feedback)->assertOk()
+            ->assertJsonPath('submitted', true)->assertJsonPath('rating', 5);
+        $this->postJson('/api/tracking/feedback', ['token' => $token, 'rating' => 4])->assertStatus(409);
+        $this->postJson('/api/tracking/feedback', ['token' => $token, 'rating' => 6])->assertUnprocessable();
+
+        $this->assertDatabaseCount('restaurant_order_feedback', 1);
+        $this->assertDatabaseHas('restaurant_order_feedback', [
+            'restaurant_id' => $restaurantId, 'order_id' => $order->json('id'), 'rating' => 5,
+        ]);
+        $ownerToken = $owner->createToken('feedback-summary-test', ['business'])->plainTextToken;
+        $this->withToken($ownerToken)->getJson('/api/business/feedback')->assertOk()
+            ->assertJsonPath('total', 1)->assertJsonPath('distribution.0.rating', 5)
+            ->assertJsonPath('distribution.0.count', 1);
+        $otherOwner = User::where('email', 'roma@restoflow.test')->firstOrFail();
+        $otherToken = $otherOwner->createToken('other-feedback-summary-test', ['business'])->plainTextToken;
+        $this->withToken($otherToken)->getJson('/api/business/feedback')->assertOk()->assertJsonPath('total', 0);
+    }
 }

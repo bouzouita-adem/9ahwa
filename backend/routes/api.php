@@ -11,12 +11,14 @@ use App\Http\Controllers\PrinterManagementController as Printing;
 use App\Http\Controllers\SaaSAdminController as SaaSAdmin;
 use App\Http\Controllers\FloorPlanController as FloorPlan;
 use App\Http\Controllers\TableReservationController as Reservations;
+use App\Http\Controllers\CustomerFeedbackController as Feedback;
 Route::get('/health',fn()=>['status'=>'ok','service'=>'restoflow-v3']);
 Route::post('/login/{space}',[RF::class,'login'])->whereIn('space',['business','admin'])->middleware('throttle:8,1');
 Route::post('/business/manager-invitations/accept',[ManagerOnboarding::class,'acceptInvitation'])->middleware('throttle:manager-invitation-accept');
 Route::get('/menu/{token}',[RF::class,'menu'])->middleware('throttle:120,1');
 Route::post('/menu/{token}/orders',[RF::class,'placeOrder'])->middleware('throttle:12,1');
 Route::post('/tracking',[RF::class,'tracking'])->middleware('throttle:60,1');
+Route::post('/tracking/feedback',[Feedback::class,'submit'])->middleware('throttle:12,1');
 Route::post('/menu/{token}/service',[Ops::class,'requestService'])->middleware('throttle:8,1');
 Route::middleware(['auth:sanctum','throttle:120,1'])->group(function(){
     Route::post('/logout',[RF::class,'logout']);
@@ -91,6 +93,7 @@ Route::middleware(['auth:sanctum','throttle:120,1'])->group(function(){
         Route::post('/reservations',[Reservations::class,'store'])->middleware('throttle:30,1');
         Route::post('/reservations/{reservationId}/cancel',[Reservations::class,'cancel'])
             ->whereNumber('reservationId')->middleware('throttle:30,1');
+        Route::get('/feedback',[Feedback::class,'summary']);
         Route::patch('/orders/{id}',[RF::class,'updateOrder'])->whereNumber('id');
     });
 });
