@@ -33,11 +33,13 @@ The feature does not add delivery, click-and-collect, thermal printing, or offli
 
 ### Pack 06C — Operations refinement
 
-**Status: in progress on `feature/pack-06c-product-options`; verification is incomplete.** The working tree adds an additive option-group schema, owner-side create/edit configuration, grouped QR and takeaway selection controls, shared server-side single/multi and min/max enforcement, order-time group labels/prices, and regression tests. Existing ungrouped add-ons remain optional. Frontend builds and PHP syntax checks pass; backend tests are pending because the available PHP runtime cannot execute PHPUnit here.
+**Status: implemented in local checkpoint `2e27b6f`; verification is incomplete.** The branch adds an additive option-group schema, owner-side create/edit configuration, grouped QR and takeaway selection controls, shared server-side single/multi and min/max enforcement, order-time group labels/prices, and regression tests. Existing ungrouped add-ons remain optional. Frontend builds and PHP syntax checks passed, but backend tests and MariaDB migration compatibility remain unverified in this environment. The migration has not been applied to the original database.
 
 ## Pack 07 — Thermal printing
 
-**Status: planned.** Add printer configuration per restaurant/branch, bar/kitchen routing, FIFO preparation tickets, modification/cancellation tickets, queues/retries/failure reporting, diagnostics, and simulated printer adapters. No thermal printer integration is part of Pack 06A or 06B.
+**Status: implementation complete on local branch `feature/pack-07-thermal-printing`; verification is partial.** The uncommitted implementation adds optional restaurant branches, branch-aware table and takeaway assignment, owner-only simulated printer setup and station/category/product routing, branch-first route precedence, FIFO jobs for accepted preparation tickets, cancellation and quantity-modification tickets, optional post-commit payment receipts, retry/failure reporting, test tickets, and an owner queue view. Existing financial writes and their audit events remain independent of optional receipt enqueue failures. Branch locking uses a consistent branch-before-table order, with a regression test for inactive-branch session opening. Business, Client, and Admin TypeScript production builds, PHP syntax checks, and diff checks pass. Laravel tests are added but could not run with the available local PHP; isolated MariaDB migration/queue-lock testing and Pack 07 browser E2E remain unverified. The migration is forward-only and has not been applied to any database.
+
+**Hardware boundary:** only the simulated adapter is enabled. A “printed” status means the immutable ticket was accepted by the simulator; no physical printer output is produced. Production hardware, device discovery, paper/encoding behavior, and exactly-once guarantees for a physical printer still require a concrete adapter and device testing. Production or multi-process queue operation also requires a healthy Laravel queue worker when the queue driver is asynchronous.
 
 ## Pack 08 — Hybrid offline and cloud synchronization
 

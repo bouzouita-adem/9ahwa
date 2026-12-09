@@ -11,6 +11,7 @@ RestoFlow is a multi-tenant restaurant and café system with Laravel/PHP backend
 - Add regression tests for backend behavior, tenant boundaries, authorization, idempotency, and financial calculations. Run the relevant Laravel suite and all affected frontend builds before checkpointing.
 - Report failed, skipped, blocked, or unverified checks separately. A build or SQLite pass does not prove MariaDB compatibility or browser E2E.
 - Update `docs/ROADMAP.md` and `docs/IMPLEMENTATION_STATUS.md` when milestone state changes.
+- At each checkpoint, update `docs/DEVELOPMENT_CHECKPOINT.md` with the active goal, branch/HEAD, changed scope, exact checks, blockers, protected boundaries, and the next concrete task. Resume by reading the checkpoint and checking Git state before doing more work.
 - Do not commit secrets, real `.env` files, database dumps, local demo databases, generated dependencies, or `business-app/vite.demo.config.mts`.
 - Local commits and branches are permitted for reviewed, tested development checkpoints. Never push, merge, deploy publicly, or claim production readiness without explicit approval.
 
@@ -24,4 +25,4 @@ RestoFlow is a multi-tenant restaurant and café system with Laravel/PHP backend
 
 ## Roadmap boundaries
 
-Pack 06A/06B work must not grow into Pack 06C, printing, or offline synchronization without a focused milestone. Later roadmap work may proceed autonomously when it is reversible and isolated, but stop at approval-only infrastructure or business-policy boundaries and document the blocker.
+Work on one coherent pack at a time. Reuse and preserve established functionality; do not start a later pack until the current one has a documented checkpoint. Later roadmap work may proceed autonomously when it is reversible and isolated, but stop at approval-only infrastructure or business-policy boundaries and document the blocker.

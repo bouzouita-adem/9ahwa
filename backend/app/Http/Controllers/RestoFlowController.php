@@ -1,6 +1,8 @@
 <?php
 namespace App\Http\Controllers;
 use App\Models\User;
+use App\Jobs\ProcessPrintQueue;
+use App\Support\PrintQueue;
 use App\Support\ProductOptionSelection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -47,7 +49,8 @@ class RestoFlowController extends Controller {
             ->where('o.restaurant_id', $id)->select('o.id', 'o.status', 'o.total_millimes', 'o.created_at', 't.name as table_name')
             ->orderByDesc('o.id')->limit(100)->get();
         $items = DB::table('restaurant_order_items')->whereIn('order_id', $orders->pluck('id'))
-            ->select('order_id', 'name', 'quantity', 'unit_millimes', 'selected_options')->get()->groupBy('order_id');
+            ->select('id', 'order_id', 'product_id', 'name', 'quantity', 'unit_millimes', 'station', 'selected_options')
+            ->get()->groupBy('order_id');
         foreach ($orders as $order) {
             $order->items = $items->get($order->id, collect())->map(function ($item) {
                 $item->selected_options = $item->selected_options ? json_decode($item->selected_options, true) : [];
@@ -125,10 +128,12 @@ class RestoFlowController extends Controller {
         $products = DB::table('menu_products')->where('restaurant_id', $id)->orderBy('name')->get();
         $this->attachOptionGroups($products, $id, false);
         return ['restaurant' => DB::table('restaurants')->where('id', $id)->first(),
+            'branches' => DB::table('restaurant_branches')->where('restaurant_id', $id)->where('active', true)
+                ->orderBy('name')->get(['id', 'name']),
             'categories' => DB::table('menu_categories')->where('restaurant_id', $id)->orderBy('name')->get(),
             'products' => $products,
             'tables' => DB::table('dining_tables')->where('restaurant_id', $id)
-                ->select('id', 'name', 'qr_token', 'visit_id', 'visit_expires_at')->orderBy('id')->get(),
+                ->select('id', 'name', 'branch_id', 'qr_token', 'visit_id', 'visit_expires_at')->orderBy('id')->get(),
             'orders' => $this->orderList($id)];
     }
     public function settings(Request $r){$id=$this->tenant($r);$v=$r->validate(['name'=>'required|string|max:100','color'=>'required|regex:/^#[0-9a-fA-F]{6}$/','auto_accept'=>'required|boolean']);DB::table('restaurants')->where('id',$id)->update($v+['updated_at'=>now()]);return response()->noContent();}
@@ -243,9 +248,87 @@ class RestoFlowController extends Controller {
         });
         return response()->noContent();
     }
-    public function createTable(Request $r){$id=$this->tenant($r);$v=$r->validate(['name'=>['required','string','max:60',Rule::unique('dining_tables')->where('restaurant_id',$id)]]);return response()->json(['id'=>DB::table('dining_tables')->insertGetId($v+['restaurant_id'=>$id,'qr_token'=>Str::random(48),'created_at'=>now(),'updated_at'=>now()])],201);}
+    public function createTable(Request $r)
+    {
+        $id = $this->tenant($r);
+        $v = $r->validate([
+            'name' => ['required', 'string', 'max:60', Rule::unique('dining_tables')->where('restaurant_id', $id)],
+            'branch_id' => ['nullable', 'integer', Rule::exists('restaurant_branches', 'id')
+                ->where('restaurant_id', $id)->where('active', true)],
+        ]);
+        $tableId = DB::transaction(function () use ($id, $v): int {
+            $branchId = isset($v['branch_id']) ? (int) $v['branch_id'] : null;
+            if ($branchId !== null) {
+                $branch = DB::table('restaurant_branches')->where('restaurant_id', $id)->where('id', $branchId)
+                    ->where('active', true)->lockForUpdate()->first();
+                abort_unless($branch, 422, 'La succursale sélectionnée est inactive.');
+            }
+            return (int) DB::table('dining_tables')->insertGetId([
+                'restaurant_id' => $id, 'branch_id' => $branchId,
+                'name' => $v['name'], 'qr_token' => Str::random(48), 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        });
+
+        return response()->json(['id' => $tableId], 201);
+    }
+
+    public function updateTableBranch(Request $r, int $id)
+    {
+        $restaurant = $this->tenant($r);
+        $data = $r->validate(['branch_id' => ['nullable', 'integer', Rule::exists('restaurant_branches', 'id')
+            ->where('restaurant_id', $restaurant)->where('active', true)]]);
+        DB::transaction(function () use ($restaurant, $id, $data): void {
+            $branchId = isset($data['branch_id']) ? (int) $data['branch_id'] : null;
+            if ($branchId !== null) {
+                $branch = DB::table('restaurant_branches')->where('restaurant_id', $restaurant)->where('id', $branchId)
+                    ->where('active', true)->lockForUpdate()->first();
+                abort_unless($branch, 422, 'La succursale sélectionnée est inactive.');
+            }
+            $table = DB::table('dining_tables')->where('restaurant_id', $restaurant)->where('id', $id)
+                ->lockForUpdate()->first();
+            abort_unless($table, 404);
+            abort_if($table->visit_id !== null, 409, 'Fermez la session avant de changer de succursale.');
+            DB::table('dining_tables')->where('id', $id)->update([
+                'branch_id' => $branchId, 'updated_at' => now(),
+            ]);
+        });
+
+        return response()->noContent();
+    }
     private function lockTable(int $tenant,int $id){$t=DB::table('dining_tables')->where('restaurant_id',$tenant)->where('id',$id)->lockForUpdate()->first();abort_unless($t,404);return $t;}
-    public function openTable(Request $r,int $id){$tenant=$this->tenant($r);return DB::transaction(function()use($tenant,$id){$t=$this->lockTable($tenant,$id);abort_if($t->visit_id,409,'Fermez d’abord la session existante.');$pin=(string)random_int(100000,999999);$until=now()->addHours(4);DB::table('dining_tables')->where('id',$id)->update(['visit_id'=>(string)Str::uuid(),'pin_hash'=>Hash::make($pin),'visit_expires_at'=>$until,'updated_at'=>now()]);return ['pin'=>$pin,'expires_at'=>$until];});}
+    public function openTable(Request $r, int $id)
+    {
+        $tenant = $this->tenant($r);
+
+        return DB::transaction(function () use ($tenant, $id): array {
+            // Keep the same branch-before-table lock order as table reassignment.
+            // Recheck the branch ID after locking the table to close the read/lock race.
+            $scope = DB::table('dining_tables')->where('restaurant_id', $tenant)->where('id', $id)
+                ->first(['id', 'branch_id']);
+            abort_unless($scope, 404);
+            $branchId = $scope->branch_id === null ? null : (int) $scope->branch_id;
+            if ($branchId !== null) {
+                $branch = DB::table('restaurant_branches')->where('restaurant_id', $tenant)
+                    ->where('id', $branchId)->where('active', true)->lockForUpdate()->first();
+                abort_unless($branch, 409, 'La succursale de cette table est inactive.');
+            }
+
+            $table = $this->lockTable($tenant, $id);
+            $currentBranchId = $table->branch_id === null ? null : (int) $table->branch_id;
+            abort_unless($currentBranchId === $branchId, 409,
+                'La succursale de cette table a changé; réessayez.');
+            abort_if($table->visit_id, 409, 'Fermez d’abord la session existante.');
+
+            $pin = (string) random_int(100000, 999999);
+            $until = now()->addHours(4);
+            DB::table('dining_tables')->where('restaurant_id', $tenant)->where('id', $id)->update([
+                'visit_id' => (string) Str::uuid(), 'pin_hash' => Hash::make($pin),
+                'visit_expires_at' => $until, 'updated_at' => now(),
+            ]);
+
+            return ['pin' => $pin, 'expires_at' => $until];
+        });
+    }
     public function closeTable(Request $r,int $id){$tenant=$this->tenant($r);DB::transaction(function()use($tenant,$id){$t=$this->lockTable($tenant,$id);abort_if(DB::table('restaurant_orders')->where('restaurant_id',$tenant)->where('table_id',$id)->where('visit_id',$t->visit_id)->whereNotIn('status',['served','rejected'])->exists(),409,'Commandes en cours.');
         if($t->visit_id){$due=(int)DB::table('restaurant_orders')->where('restaurant_id',$tenant)->where('table_id',$id)->where('visit_id',$t->visit_id)->where('status','!=','rejected')->sum('total_millimes')-(int)DB::table('table_payments')->where('restaurant_id',$tenant)->where('table_id',$id)->where('visit_id',$t->visit_id)->sum('amount_millimes');abort_if($due>0,409,'Addition non réglée.');}
         DB::table('service_requests')->where('restaurant_id',$tenant)->where('table_id',$id)->where('visit_id',$t->visit_id)->where('status','open')->update(['status'=>'resolved','updated_at'=>now()]);
@@ -275,6 +358,11 @@ class RestoFlowController extends Controller {
         ]);
         return DB::transaction(function () use ($v, $token) {
             [$table, $restaurant] = $this->tableByToken($token, true);
+            if ($table->branch_id !== null) {
+                abort_unless(DB::table('restaurant_branches')->where('restaurant_id', $restaurant->id)
+                    ->where('id', $table->branch_id)->where('active', true)->exists(), 409,
+                    'La succursale de cette table est inactive.');
+            }
             abort_unless($this->isOpen($table) && $table->pin_hash
                 && Hash::check($v['pin'], $table->pin_hash), 422, 'Session fermée ou PIN incorrect.');
             $hash = hash('sha256', $v['tracking_token']);
@@ -308,14 +396,44 @@ class RestoFlowController extends Controller {
             }
             $status = $restaurant->auto_accept ? 'accepted' : 'pending';
             $id = DB::table('restaurant_orders')->insertGetId([
-                'restaurant_id' => $restaurant->id, 'table_id' => $table->id, 'visit_id' => $table->visit_id,
+                'restaurant_id' => $restaurant->id, 'branch_id' => $table->branch_id,
+                'table_id' => $table->id, 'visit_id' => $table->visit_id,
                 'request_id' => $v['request_id'], 'tracking_hash' => $hash, 'status' => $status,
                 'total_millimes' => $total, 'created_at' => now(), 'updated_at' => now(),
             ]);
             foreach ($orderItems as $orderItem) DB::table('restaurant_order_items')->insert($orderItem + ['order_id' => $id]);
+            if ($status === 'accepted'
+                && PrintQueue::enqueueDineIn((int) $restaurant->id, (int) $id, 'preparation') > 0) {
+                DB::afterCommit(fn () => ProcessPrintQueue::dispatch());
+            }
             return response()->json(['id' => $id, 'status' => $status, 'total_millimes' => $total], 201);
         });
     }
     public function tracking(Request $r){$v=$r->validate(['token'=>'required|string|regex:/^[0-9a-f]{64}$/']);$o=DB::table('restaurant_orders as o')->join('restaurants as r','r.id','=','o.restaurant_id')->where('o.tracking_hash',hash('sha256',$v['token']))->where('r.active',true)->select('o.id','o.status','o.total_millimes')->first();abort_unless($o,404);return $o;}
-    public function updateOrder(Request $r,int $id){$tenant=$this->tenant($r);$v=$r->validate(['status'=>'required|in:accepted,rejected,preparing,ready,served']);DB::transaction(function()use($tenant,$id,$v){$q=DB::table('restaurant_orders')->where('restaurant_id',$tenant)->where('id',$id);$o=$q->lockForUpdate()->first();abort_unless($o,404);$next=['pending'=>['accepted','rejected'],'accepted'=>['preparing','rejected'],'preparing'=>['ready'],'ready'=>['served']];abort_unless(in_array($v['status'],$next[$o->status]??[],true),409,'Transition invalide.');$q->update(['status'=>$v['status'],'updated_at'=>now()]);});return response()->noContent();}
+    public function updateOrder(Request $r, int $id)
+    {
+        $tenant = $this->tenant($r);
+        $data = $r->validate(['status' => 'required|in:accepted,rejected,preparing,ready,served']);
+        DB::transaction(function () use ($r, $tenant, $id, $data): void {
+            $actor = User::query()->where('restaurant_id', $tenant)->where('role', 'owner')
+                ->lockForUpdate()->find($r->user()->id);
+            abort_unless($actor && $actor->is_active && $actor->tokenCan('business'), 403);
+            $query = DB::table('restaurant_orders')->where('restaurant_id', $tenant)->where('id', $id);
+            $order = $query->lockForUpdate()->first();
+            abort_unless($order, 404);
+            $next = ['pending' => ['accepted', 'rejected'], 'accepted' => ['preparing', 'rejected'],
+                'preparing' => ['ready'], 'ready' => ['served']];
+            abort_unless(in_array($data['status'], $next[$order->status] ?? [], true), 409, 'Transition invalide.');
+            $query->update(['status' => $data['status'], 'updated_at' => now()]);
+
+            if (in_array($data['status'], ['accepted', 'rejected'], true)) {
+                $ticketType = $data['status'] === 'accepted' ? 'preparation' : 'cancellation';
+                if (PrintQueue::enqueueDineIn($tenant, $id, $ticketType, (int) $actor->id) > 0) {
+                    DB::afterCommit(fn () => ProcessPrintQueue::dispatch());
+                }
+            }
+        });
+
+        return response()->noContent();
+    }
 }

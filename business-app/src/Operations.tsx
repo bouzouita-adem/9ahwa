@@ -27,6 +27,7 @@ export default function Operations({token,role,onLogout,mode='all'}:Props){
  const [amounts,setAmounts]=useState<Record<number,string>>({})
  const [methods,setMethods]=useState<Record<number,string>>({})
  const [drawers,setDrawers]=useState<Record<number,number>>({})
+ const [orderQuantities,setOrderQuantities]=useState<Record<number,Record<number,string>>>({})
  const pendingPayments=useRef<Record<number,{fingerprint:string;requestId:string}>>({})
  const isOwner=role==='owner'
  const canCash=(isOwner||role==='cashier')&&(mode==='all'||mode==='cashier')
@@ -52,6 +53,10 @@ export default function Operations({token,role,onLogout,mode='all'}:Props){
   setBusy(true);setError('');setNotice('')
   try{await api(path,method,body,token);await refresh();setNotice('Opération enregistrée.');return true}
   catch(e){setError(errorText(e));return false}finally{setBusy(false)}
+ }
+ async function saveOrderItems(order:Order){
+  const items=order.items.map(item=>({item_id:item.id,quantity:Number(orderQuantities[order.id]?.[item.id]??item.quantity)}))
+  if(await perform(`/business/operations/orders/${order.id}/items`,'PATCH',{items}))setOrderQuantities(current=>{const next={...current};delete next[order.id];return next})
  }
  async function pay(e:FormEvent<HTMLFormElement>,bill:Bill){
   e.preventDefault()
@@ -115,9 +120,11 @@ export default function Operations({token,role,onLogout,mode='all'}:Props){
     <div className="grid">{data.orders.filter(o=>!['served','rejected'].includes(o.status)).map(o=><article className="panel stack" key={o.id}>
      <div className="row"><h3>{o.table_name} · #{o.id}</h3><span className="pill">{statusLabel[o.status]??o.status}</span></div>
      {o.items.map(i=><div className="row line" key={i.id}><div><strong>{i.quantity} × {i.name}</strong>{i.selected_options?.length>0&&<p>Options : {i.selected_options.map(option=>`${option.group_name?`${option.group_name}: `:''}${option.name}`).join(', ')}</p>}<p>{label[i.station]} · {i.prep_status==='ready'?'Prêt':'À préparer'}</p></div>
+      {canWaiter&&['accepted','preparing'].includes(o.status)&&<input aria-label={`Quantité ${i.name}`} type="number" min="0" max="99" disabled={i.prep_status==='ready'} value={orderQuantities[o.id]?.[i.id]??String(i.quantity)} onChange={e=>setOrderQuantities(current=>({...current,[o.id]:{...current[o.id],[i.id]:e.target.value}}))}/>}
       {canPrepare&&(isOwner||role===i.station)&&i.prep_status!=='ready'&&['accepted','preparing'].includes(o.status)&&<button disabled={busy} onClick={()=>void perform(`/business/operations/items/${i.id}/ready`,'POST')}>Prêt</button>}
      </div>)}
      <strong>{money(o.total_millimes)}</strong>
+     {canWaiter&&['accepted','preparing'].includes(o.status)&&<button disabled={busy} onClick={()=>void saveOrderItems(o)}>Enregistrer les quantités</button>}
      {canWaiter&&<div className="row">{(o.status==='pending'?['accepted','rejected']:o.status==='accepted'?['rejected']:o.status==='ready'?['served']:[]).map(s=><button key={s} disabled={busy} className={s==='rejected'?'danger':''} onClick={()=>void perform(`/business/operations/orders/${o.id}`,'PATCH',{status:s})}>{statusLabel[s]}</button>)}</div>}
     </article>)}</div>
     {!data.orders.some(o=>!['served','rejected'].includes(o.status))&&<p>Rien à préparer pour le moment.</p>}

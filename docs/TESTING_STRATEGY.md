@@ -7,6 +7,7 @@
 3. **Frontend production builds:** build Business, Client, and Admin apps independently.
 4. **Browser workflows:** exercise customer, owner, waiter, cashier, kitchen, and bar actions with synthetic accounts. Report manual and automated E2E separately.
 5. **Static checks:** PHP syntax, TypeScript builds, `git diff --check`, and review staged files for credentials, backups, local databases, and generated dependencies.
+6. **Printing verification:** run the Pack 07 suite against in-memory SQLite, then test the additive migration, branch-first route priority, queue claiming/retries, and unique operation keys on an approved disposable MariaDB schema. A simulated `printed` status does not prove physical printer support.
 
 ## Windows PowerShell — isolated Laravel suite
 

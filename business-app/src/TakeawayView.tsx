@@ -6,9 +6,9 @@ type Option={id:number;group_id:number|null;group_name?:string|null;name:string;
 type OptionGroup={id:number;name:string;selection_mode:'single'|'multiple';min_selections:number;max_selections:number|null;options:Option[]}
 type Product={id:number;name:string;category_name:string;price_millimes:number;station:'kitchen'|'bar';options:Option[];option_groups:OptionGroup[]}
 type Item={id:number;name:string;quantity:number;unit_millimes:number;station:'kitchen'|'bar';prep_status:string;selected_options:Option[]}
-type Order={id:number;pickup_number:number;payment_mode:string;status:string;total_millimes:number;created_at:string;items:Item[];payments:{paid_millimes:number;due_millimes:number}}
+type Order={id:number;pickup_number:number;branch_id:number|null;payment_mode:string;status:string;total_millimes:number;created_at:string;items:Item[];payments:{paid_millimes:number;due_millimes:number}}
 type Drawer={id:number;name:string;is_default:boolean|number}
-type Snapshot={role:string;payment_mode:'pay_before_preparation'|'pay_at_pickup';products:Product[];orders:Order[];cash_drawers:Drawer[]}
+type Snapshot={role:string;payment_mode:'pay_before_preparation'|'pay_at_pickup';branches:{id:number;name:string}[];products:Product[];orders:Order[];cash_drawers:Drawer[]}
 type Selection={quantity:string;optionIds:number[]}
 type Props={token:string;role:string}
 function groupCount(group:OptionGroup,ids:number[]):number{return group.options.filter(option=>ids.includes(option.id)).length}
@@ -26,6 +26,8 @@ const stateLabel:Record<string,string>={created:'Créée',accepted:'Acceptée',p
 export default function TakeawayView({token,role}:Props){
  const [snapshot,setSnapshot]=useState<Snapshot|null>(null)
  const [selection,setSelection]=useState<Record<number,Selection>>({})
+ const [itemQuantities,setItemQuantities]=useState<Record<number,Record<number,string>>>({})
+ const [branchId,setBranchId]=useState('')
  const [paymentModes,setPaymentModes]=useState<Record<number,'cash'|'card_terminal'>>({})
  const [paymentAmounts,setPaymentAmounts]=useState<Record<number,string>>({})
  const [drawers,setDrawers]=useState<Record<number,number>>({})
@@ -74,7 +76,7 @@ export default function TakeawayView({token,role}:Props){
    const issue=selectionIssue(product,value.optionIds);if(issue){setError(`${product.name} : ${issue}`);return}
   }
   const items=Object.entries(selection).map(([productId,value])=>({product_id:Number(productId),quantity:Number(value.quantity),option_ids:value.optionIds}))
-  const payload={items};const fingerprint=JSON.stringify(payload)
+  const payload={items,branch_id:branchId?Number(branchId):null};const fingerprint=JSON.stringify(payload)
   if(createRequest.current?.fingerprint!==fingerprint)createRequest.current={fingerprint,requestId:crypto.randomUUID()}
   setBusy(true);setError('');setNotice('')
   try{
@@ -95,6 +97,10 @@ export default function TakeawayView({token,role}:Props){
    delete paymentRequests.current[order.id];setPaymentAmounts(current=>{const next={...current};delete next[order.id];return next})
    await refresh();setNotice('Paiement enregistré dans la caisse.');
   }catch(e){setError(errorText(e))}finally{setBusy(false)}
+ }
+ async function saveItems(order:Order){
+  const items=order.items.map(item=>({item_id:item.id,quantity:Number(itemQuantities[order.id]?.[item.id]??item.quantity)}))
+  if(await perform(`/business/takeaway/orders/${order.id}/items`,'PATCH',{items}))setItemQuantities(current=>{const next={...current};delete next[order.id];return next})
  }
 
  const shownOrders=(snapshot?.orders??[]).filter(order=>filter==='active'? !['handed_over','cancelled'].includes(order.status):['handed_over','cancelled'].includes(order.status))
@@ -119,16 +125,19 @@ export default function TakeawayView({token,role}:Props){
       {selectionIssue(product,chosen.optionIds)&&<p className="error" role="status">{selectionIssue(product,chosen.optionIds)}</p>}
      </>}
     </article>})}</div>
+    {snapshot.branches.length>0&&<label>Succursale de retrait<select value={branchId} onChange={e=>setBranchId(e.target.value)}><option value="">Restaurant (global)</option>{snapshot.branches.map(branch=><option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>}
     {!snapshot.products.length&&<p>Aucun produit disponible pour la vente à emporter.</p>}
     <button disabled={busy||!Object.keys(selection).length}>Créer la commande</button>
    </form>
   </details>}
   <div className="grid">{shownOrders.map(order=><article className="panel stack" key={order.id}>
-   <div className="row"><div><div className="eyebrow">Retrait #{order.pickup_number}</div><h3>{stateLabel[order.status]??order.status}</h3></div><span className="pill">{modeLabel[order.payment_mode as keyof typeof modeLabel]}</span></div>
+   <div className="row"><div><div className="eyebrow">Retrait #{order.pickup_number}</div><h3>{stateLabel[order.status]??order.status}</h3>{order.branch_id&&<small>{snapshot?.branches.find(branch=>branch.id===order.branch_id)?.name??'Succursale'}</small>}</div><span className="pill">{modeLabel[order.payment_mode as keyof typeof modeLabel]}</span></div>
    {order.items.map(item=><div className="row line" key={item.id}><div><strong>{item.quantity} × {item.name}</strong>{item.selected_options.length>0&&<p>Options : {item.selected_options.map(option=>`${option.group_name?`${option.group_name}: `:''}${option.name}`).join(', ')}</p>}<small>{item.station==='bar'?'Bar':'Cuisine'} · {item.prep_status==='ready'?'Prêt':item.prep_status==='preparing'?'En préparation':'À préparer'}</small></div><span>{money(item.unit_millimes*item.quantity)}</span>
+    {canManage&&['accepted','preparing'].includes(order.status)&&order.payments.paid_millimes===0&&<input aria-label={`Quantité ${item.name}`} type="number" min="0" max="99" disabled={item.prep_status==='ready'} value={itemQuantities[order.id]?.[item.id]??String(item.quantity)} onChange={e=>setItemQuantities(current=>({...current,[order.id]:{...current[order.id],[item.id]:e.target.value}}))}/>}
     {canPrepare&&['accepted','preparing'].includes(order.status)&&(role==='owner'||role===item.station)&&item.prep_status!=='ready'&&<button disabled={busy} onClick={()=>void perform(`/business/takeaway/items/${item.id}`,'POST',{status:item.prep_status==='preparing'?'ready':'preparing'})}>{item.prep_status==='preparing'?'Marquer prêt':'Démarrer préparation'}</button>}
    </div>)}
    <div className="row"><strong>Total : {money(order.total_millimes)}</strong><span>Payé : {money(order.payments.paid_millimes)} · Reste : {money(order.payments.due_millimes)}</span></div>
+   {canManage&&['accepted','preparing'].includes(order.status)&&order.payments.paid_millimes===0&&<button disabled={busy} onClick={()=>void saveItems(order)}>Enregistrer les quantités</button>}
    {canManage&&order.status==='created'&&<div className="row"><button disabled={busy} onClick={()=>void perform(`/business/takeaway/orders/${order.id}`,'PATCH',{status:'accepted'})}>Accepter</button><button className="danger" disabled={busy} onClick={()=>void perform(`/business/takeaway/orders/${order.id}`,'PATCH',{status:'cancelled'})}>Annuler</button></div>}
    {canManage&&order.status==='accepted'&&<button className="danger" disabled={busy} onClick={()=>void perform(`/business/takeaway/orders/${order.id}`,'PATCH',{status:'cancelled'})}>Annuler (sans paiement uniquement)</button>}
    {canPay&&order.payments.due_millimes>0&&['accepted','preparing','ready'].includes(order.status)&&<form className="stack" onSubmit={event=>void payOrder(event,order)}>

@@ -9,6 +9,10 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use App\Support\CashLedger;
 use App\Support\FinancialAudit;
+use App\Jobs\ProcessPrintQueue;
+use App\Support\PrintQueue;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /** Pack 02: private restaurant operations. No payment gateway/fiscal receipt. */
 class RestoFlowOperationsController extends Controller
@@ -255,9 +259,12 @@ class RestoFlowOperationsController extends Controller
 
     public function transition(Request $request, int $id)
     {
-        [$restaurant] = $this->identity($request, ['owner', 'waiter']);
+        [$restaurant, $authenticated] = $this->identity($request, ['owner', 'waiter']);
         $data = $request->validate(['status' => ['required', Rule::in(['accepted', 'rejected', 'served'])]]);
-        DB::transaction(function () use ($restaurant, $id, $data) {
+        DB::transaction(function () use ($restaurant, $authenticated, $id, $data) {
+            $actor = User::query()->where('restaurant_id', $restaurant)->lockForUpdate()->find($authenticated->id);
+            abort_unless($actor && $actor->is_active && in_array($actor->role, ['owner', 'waiter'], true)
+                && $actor->tokenCan('business'), 403);
             $query = DB::table('restaurant_orders')->where('restaurant_id', $restaurant)->where('id', $id);
             $order = $query->lockForUpdate()->first();
             abort_unless($order, 404);
@@ -265,6 +272,74 @@ class RestoFlowOperationsController extends Controller
             abort_unless(in_array($data['status'], $allowed[$order->status] ?? [], true), 409,
                 'Transition non autorisée.');
             $query->update(['status' => $data['status'], 'updated_at' => now()]);
+            if (in_array($data['status'], ['accepted', 'rejected'], true)
+                && PrintQueue::enqueueDineIn($restaurant, $id,
+                    $data['status'] === 'accepted' ? 'preparation' : 'cancellation', (int) $actor->id) > 0) {
+                DB::afterCommit(fn () => ProcessPrintQueue::dispatch());
+            }
+        });
+        return response()->noContent();
+    }
+
+    public function modifyOrderItems(Request $request, int $id): \Illuminate\Http\Response
+    {
+        [$restaurantId, $authenticated] = $this->identity($request, ['owner', 'waiter']);
+        $data = $request->validate([
+            'items' => 'required|array|min:1|max:40',
+            'items.*.item_id' => 'required|integer|min:1|distinct',
+            'items.*.quantity' => 'required|integer|min:0|max:99',
+        ]);
+        DB::transaction(function () use ($restaurantId, $authenticated, $id, $data): void {
+            $restaurant = DB::table('restaurants')->where('id', $restaurantId)->lockForUpdate()->first();
+            abort_unless($restaurant && $restaurant->active, 403);
+            $actor = User::query()->where('restaurant_id', $restaurantId)->lockForUpdate()->find($authenticated->id);
+            abort_unless($actor && $actor->is_active && in_array($actor->role, ['owner', 'waiter'], true), 403);
+            $orderSnapshot = DB::table('restaurant_orders')->where('restaurant_id', $restaurantId)->where('id', $id)->first();
+            abort_unless($orderSnapshot, 404);
+            // Synchronize with POS settlement, which locks the table before recalculating its bill.
+            $table = DB::table('dining_tables')->where('restaurant_id', $restaurantId)
+                ->where('id', $orderSnapshot->table_id)->where('visit_id', $orderSnapshot->visit_id)
+                ->lockForUpdate()->first();
+            abort_unless($table, 409, 'La session de table est terminée.');
+            $order = DB::table('restaurant_orders')->where('restaurant_id', $restaurantId)->where('id', $id)
+                ->lockForUpdate()->first();
+            abort_unless($order, 404);
+            abort_unless(in_array($order->status, ['accepted', 'preparing'], true), 409,
+                'Les lignes ne peuvent plus être modifiées à cette étape.');
+            abort_if(DB::table('table_payments')->where('restaurant_id', $restaurantId)
+                ->where('table_id', $order->table_id)->where('visit_id', $order->visit_id)->exists(), 409,
+                'Une commande déjà encaissée ne peut pas être modifiée.');
+
+            $rows = DB::table('restaurant_order_items as item')
+                ->join('menu_products as product', 'product.id', '=', 'item.product_id')
+                ->where('item.order_id', $id)->orderBy('item.id')->lockForUpdate()
+                ->get(['item.id', 'item.product_id', 'item.name', 'item.quantity', 'item.station',
+                    'item.unit_millimes', 'item.selected_options', 'item.prep_status', 'product.category_id']);
+            $changesById = collect($data['items'])->keyBy(static fn (array $item): int => (int) $item['item_id']);
+            abort_unless($rows->count() === $changesById->count()
+                && $rows->every(static fn (object $row): bool => $changesById->has((int) $row->id)), 404);
+            $changed = [];
+            foreach ($rows as $row) {
+                $quantity = (int) $changesById->get((int) $row->id)['quantity'];
+                if ($quantity === (int) $row->quantity) continue;
+                abort_unless($row->prep_status !== 'ready', 409, 'Un article déjà préparé ne peut pas être modifié.');
+                $options = $row->selected_options ? json_decode($row->selected_options, true, 512, JSON_THROW_ON_ERROR) : [];
+                $changed[] = ['product_id' => (int) $row->product_id, 'category_id' => (int) $row->category_id,
+                    'name' => $row->name, 'previous_quantity' => (int) $row->quantity, 'quantity' => $quantity,
+                    'station' => $row->station, 'options' => $options];
+                if ($quantity === 0) DB::table('restaurant_order_items')->where('id', $row->id)->delete();
+                else DB::table('restaurant_order_items')->where('id', $row->id)->update(['quantity' => $quantity]);
+            }
+            // A repeated successful request sees the already-applied quantities and creates no second ticket.
+            if ($changed === []) return;
+            $remaining = DB::table('restaurant_order_items')->where('order_id', $id)->get(['unit_millimes', 'quantity']);
+            abort_unless($remaining->isNotEmpty(), 422, 'Une commande doit conserver au moins un article.');
+            $total = (int) $remaining->sum(static fn (object $item): int => (int) $item->unit_millimes * (int) $item->quantity);
+            DB::table('restaurant_orders')->where('restaurant_id', $restaurantId)->where('id', $id)
+                ->update(['total_millimes' => $total, 'updated_at' => now()]);
+            if (PrintQueue::enqueueDineInModification($restaurantId, $id, (int) $actor->id, $changed) > 0) {
+                DB::afterCommit(fn () => ProcessPrintQueue::dispatch());
+            }
         });
         return response()->noContent();
     }
@@ -390,6 +465,16 @@ class RestoFlowOperationsController extends Controller
                     'method' => $data['method'], 'table_id' => $tableId,
                     'visit_id' => $table->visit_id, 'cash_drawer_id' => $drawerId,
                 ]);
+            DB::afterCommit(function () use ($restaurant, $paymentId, $table, $actor, $data): void {
+                try {
+                    $queued = DB::transaction(fn (): int => PrintQueue::enqueuePaymentReceipt(
+                        $restaurant, $paymentId, $table->branch_id === null ? null : (int) $table->branch_id,
+                        (int) $actor->id, 'Table '.$table->name, (int) $data['amount_millimes'], $data['method']));
+                    if ($queued > 0) ProcessPrintQueue::dispatch();
+                } catch (Throwable) {
+                    Log::warning('Pack 07 optional receipt enqueue failed', ['restaurant_id' => $restaurant]);
+                }
+            });
             return ['id' => $paymentId, 'duplicate' => false] + $this->bill($restaurant, $table);
         });
     }

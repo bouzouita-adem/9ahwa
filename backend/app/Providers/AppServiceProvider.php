@@ -3,11 +3,13 @@
 namespace App\Providers;
 
 use App\Support\ExactOriginCorsService;
+use App\Contracts\PrinterAdapter;
 use Fruitcake\Cors\CorsService;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
+use App\Support\SimulatedPrinterAdapter;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -17,6 +19,7 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->bind(CorsService::class, ExactOriginCorsService::class);
+        $this->app->bind(PrinterAdapter::class, SimulatedPrinterAdapter::class);
     }
 
     /**
