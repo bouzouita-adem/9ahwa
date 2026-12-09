@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Jobs\ProcessPrintQueue;
 use App\Models\User;
 use App\Support\PrintQueue;
+use App\Support\SaasEntitlements;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -27,6 +28,7 @@ final class PrinterManagementController extends Controller
     public function index(Request $request): array
     {
         [$restaurantId] = $this->restaurant($request);
+        SaasEntitlements::requireFeature($restaurantId, 'thermal_printing');
         $jobs = DB::table('print_jobs as job')->leftJoin('restaurant_printers as printer', 'printer.id', '=', 'job.printer_id')
             ->leftJoin('users as actor', function ($join): void {
                 $join->on('actor.id', '=', 'job.actor_id')->on('actor.restaurant_id', '=', 'job.restaurant_id');
@@ -96,6 +98,7 @@ final class PrinterManagementController extends Controller
     public function createBranch(Request $request): \Illuminate\Http\JsonResponse
     {
         [$restaurantId] = $this->restaurant($request);
+        SaasEntitlements::requireFeature($restaurantId, 'multi_branch');
         $data = $request->validate(['name' => ['required', 'string', 'max:100',
             Rule::unique('restaurant_branches', 'name')->where('restaurant_id', $restaurantId)]]);
         $id = DB::table('restaurant_branches')->insertGetId($data + [
@@ -108,6 +111,7 @@ final class PrinterManagementController extends Controller
     {
         [$restaurantId] = $this->restaurant($request);
         $data = $request->validate(['active' => 'required|boolean']);
+        if ($data['active']) SaasEntitlements::requireFeature($restaurantId, 'multi_branch');
         DB::transaction(function () use ($restaurantId, $id, $data): void {
             $branch = DB::table('restaurant_branches')->where('restaurant_id', $restaurantId)
                 ->where('id', $id)->lockForUpdate()->first();
@@ -130,11 +134,13 @@ final class PrinterManagementController extends Controller
     public function createPrinter(Request $request): \Illuminate\Http\JsonResponse
     {
         [$restaurantId] = $this->restaurant($request);
+        SaasEntitlements::requireFeature($restaurantId, 'thermal_printing');
         $data = $request->validate([
             'name' => 'required|string|max:100', 'station' => ['required', Rule::in(['kitchen', 'bar', 'receipt'])],
             'branch_id' => ['nullable', 'integer', Rule::exists('restaurant_branches', 'id')
                 ->where('restaurant_id', $restaurantId)->where('active', true)],
         ]);
+        if (isset($data['branch_id'])) SaasEntitlements::requireFeature($restaurantId, 'multi_branch');
         $id = DB::table('restaurant_printers')->insertGetId([
             'restaurant_id' => $restaurantId, 'branch_id' => isset($data['branch_id']) ? (int) $data['branch_id'] : null,
             'name' => $data['name'], 'station' => $data['station'], 'adapter' => 'simulated', 'active' => true,
@@ -146,8 +152,11 @@ final class PrinterManagementController extends Controller
     public function updatePrinter(Request $request, int $id): \Illuminate\Http\Response
     {
         [$restaurantId] = $this->restaurant($request);
+        SaasEntitlements::requireFeature($restaurantId, 'thermal_printing');
         $data = $request->validate(['active' => 'required|boolean']);
-        abort_unless(DB::table('restaurant_printers')->where('restaurant_id', $restaurantId)->where('id', $id)->exists(), 404);
+        $printer = DB::table('restaurant_printers')->where('restaurant_id', $restaurantId)->where('id', $id)->first();
+        abort_unless($printer, 404);
+        if ($printer->branch_id !== null) SaasEntitlements::requireFeature($restaurantId, 'multi_branch');
         DB::table('restaurant_printers')->where('restaurant_id', $restaurantId)->where('id', $id)
             ->update($data + ['updated_at' => now()]);
         return response()->noContent();
@@ -156,6 +165,7 @@ final class PrinterManagementController extends Controller
     public function saveRoute(Request $request): \Illuminate\Http\JsonResponse
     {
         [$restaurantId] = $this->restaurant($request);
+        SaasEntitlements::requireFeature($restaurantId, 'thermal_printing');
         $data = $request->validate([
             'branch_id' => ['nullable', 'integer', Rule::exists('restaurant_branches', 'id')
                 ->where('restaurant_id', $restaurantId)->where('active', true)],
@@ -163,6 +173,7 @@ final class PrinterManagementController extends Controller
             'selector_id' => 'nullable|integer|min:1', 'station' => ['required', Rule::in(['kitchen', 'bar', 'receipt'])],
             'printer_id' => 'required|integer|min:1',
         ]);
+        if (isset($data['branch_id'])) SaasEntitlements::requireFeature($restaurantId, 'multi_branch');
         $selectorId = isset($data['selector_id']) ? (int) $data['selector_id'] : null;
         if ($data['selector_type'] === 'station') {
             abort_unless($selectorId === null, 422, 'Un routage de poste ne nécessite pas d’identifiant.');
@@ -212,6 +223,7 @@ final class PrinterManagementController extends Controller
     public function deleteRoute(Request $request, int $id): \Illuminate\Http\Response
     {
         [$restaurantId] = $this->restaurant($request);
+        SaasEntitlements::requireFeature($restaurantId, 'thermal_printing');
         $deleted = DB::table('printer_routes')->where('restaurant_id', $restaurantId)->where('id', $id)->delete();
         abort_unless($deleted === 1, 404);
         return response()->noContent();
@@ -220,10 +232,12 @@ final class PrinterManagementController extends Controller
     public function testPrint(Request $request, int $id): array
     {
         [$restaurantId, $owner] = $this->restaurant($request);
+        SaasEntitlements::requireFeature($restaurantId, 'thermal_printing');
         $printer = DB::table('restaurant_printers')->where('restaurant_id', $restaurantId)
             ->where('id', $id)->where('active', true)->first();
         abort_unless($printer, 404);
         if ($printer->branch_id !== null) {
+            SaasEntitlements::requireFeature($restaurantId, 'multi_branch');
             abort_unless(DB::table('restaurant_branches')->where('restaurant_id', $restaurantId)
                 ->where('id', $printer->branch_id)->where('active', true)->exists(), 409, 'La succursale est inactive.');
         }
@@ -238,6 +252,7 @@ final class PrinterManagementController extends Controller
     public function retry(Request $request, int $id): \Illuminate\Http\Response
     {
         [$restaurantId] = $this->restaurant($request);
+        SaasEntitlements::requireFeature($restaurantId, 'thermal_printing');
         $data = $request->validate(['printer_id' => 'nullable|integer|min:1']);
         DB::transaction(function () use ($restaurantId, $id, $data): void {
             $job = DB::table('print_jobs')->where('restaurant_id', $restaurantId)->where('id', $id)
@@ -247,6 +262,7 @@ final class PrinterManagementController extends Controller
             $printerId = isset($data['printer_id']) ? (int) $data['printer_id'] : ($job->printer_id === null ? null : (int) $job->printer_id);
             abort_unless($printerId !== null, 422, 'Sélectionnez une imprimante active.');
             if ($job->branch_id !== null) {
+                SaasEntitlements::requireFeature($restaurantId, 'multi_branch');
                 abort_unless(DB::table('restaurant_branches')->where('restaurant_id', $restaurantId)
                     ->where('id', $job->branch_id)->where('active', true)->exists(), 409, 'La succursale est inactive.');
             }

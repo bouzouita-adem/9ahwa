@@ -1,9 +1,9 @@
 # RestoFlow V3 — Implementation Status
 
 **Last updated:** 2026-12-09
-**Current branch:** `feature/pack-08-hybrid-sync`
-**Last committed baseline:** `295c682737183b702d20be311f76cdd0823d2621` (Pack 07 simulated printing checkpoint)
-**Working tree:** Pack 08 local-connectivity status foundation is in progress and uncommitted. The temporary `business-app/vite.demo.config.mts` is local-only and must remain uncommitted.
+**Current branch:** `feature/pack-09-saas-admin`
+**Last committed baseline:** `a9485ab3390f7cf9f1de08f8d3aec6ffe7507682` (Pack 08 connectivity foundation)
+**Working tree:** Pack 09 manual subscription administration, optional entitlement checks, group management/reporting, and targeted tests are in progress and uncommitted. The temporary `business-app/vite.demo.config.mts` is local-only and must remain uncommitted.
 
 ## Delivered foundation
 
@@ -14,8 +14,14 @@
 - **Pack 06C:** required/optional groups, min/max and single/multiple selection are implemented in the committed checkpoint. The shared backend validator, owner group-management API/UI, QR/takeaway selectors, grouped snapshots, and regression tests are present. Builds and PHP syntax checks passed; Laravel runtime tests and MariaDB migration validation are still pending.
 - **Pack 07:** branch-aware simulated printer configuration/routing, immutable prep/change/cancellation/payment-receipt jobs, failure handling, and owner UI are committed as `295c682`. Business, Client, and Admin production builds, TypeScript checks, PHP syntax checks, and `git diff --check` passed. Laravel feature tests remain unrun because the available PHP runtimes are blocked/missing required extensions. The migration has not been run; MariaDB behavior and browser demonstration remain unverified. No physical printer output is enabled.
 - **Pack 08:** Business and QR apps now show device network and local API health, do not cache API responses, and explain that requests are not queued offline. Existing LAN host/proxy configuration can keep local operations reachable during WAN outages if the local server/database/LAN are available. This is a safety foundation only: cloud sync, durable event replication, encrypted backup/recovery, device identity, conflict handling, and license grace periods are not implemented.
+- **Pack 09 (in progress):** Manual plans/subscriptions, SaaS audit events, optional feature gates, expiry command, restaurant groups, and group-level recorded-payment aggregates are implemented in the current working tree. The additive migration is not applied. No billing processor, final pricing/entitlements, central product catalog, branch customization UI, granular roles, or device authorization is implemented. Lifecycle assumptions and limitations are in `ROADMAP.md`.
 
 ## Checks in this workspace
+
+- Pack 09 Business, Client, and Admin production builds and TypeScript checks: **passed** on 2026-12-09. Admin ESLint: **passed** after correcting the new group screen.
+- Pack 09 PHP syntax checks for the controller, entitlement service, migration, routes, and tests using `C:\php84\php.exe -n -l`: **passed**. `git diff --check`: **passed** after Pack 09 changes.
+- Pack 09 Laravel tests: **not run**. The available PHP 8.4 CLI lacks required PHPUnit extensions (including `mbstring`), and XAMPP PHP 8.5.5 is blocked by Windows Application Control. Added regression cases are unverified until a supported PHP test runtime is available. No MariaDB access or migration was attempted.
+- Pack 09 browser UI and MariaDB behavior: **unverified**. No local services or databases were started or modified.
 
 - Business App production build and TypeScript check after Pack 08 connectivity indicator changes: **passed** on 2026-12-09; `qr.html` is present in the output.
 - Client App production build and TypeScript check after Pack 08 connectivity indicator changes: **passed** on 2026-12-09.
@@ -31,4 +37,4 @@
 
 ## Current task and next step
 
-Pack 07 is committed locally. Pack 08's connectivity-safe UI foundation is uncommitted on `feature/pack-08-hybrid-sync`; run all three frontend builds, static checks, and review before a local checkpoint commit. Cloud/event synchronization is gated on defining authority, tenant/install mapping, cryptographic key management, and conflict policy; continue with independent Pack 09 SaaS admin work without touching external infrastructure. Pack 06B/06C and Pack 07 MariaDB verification remain release blockers.
+Pack 09 subscription/group-management slice is ready for a local checkpoint after reviewing and staging only its 14 source/test/documentation files; exclude the local Vite demo config. Keep its migration unapplied. Next, continue Pack 09 with a bounded, reversible central product catalog/branch customization slice; preserve existing restaurant menus and require explicit opt-in assignment. Continue to mark Packs 06B/06C/07 MariaDB/runtime blockers separately.

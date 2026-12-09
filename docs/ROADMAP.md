@@ -49,7 +49,13 @@ Cloud synchronization, durable sync event protocol, installation identity, confl
 
 ## Pack 09 — SaaS administration
 
-**Status: planned.** Super Admin, onboarding, subscription plans/pricing and lifecycle, multi-branch/group reporting, central catalog customization, granular roles, and device authorization.
+**Status: in progress on local branch `feature/pack-09-saas-admin`; migration not applied.** The current source slice adds manual plan catalog and restaurant subscription administration, a bounded subscription expiry command, audit events, optional entitlement checks for multi-branch and thermal printing, restaurant grouping, and aggregate recorded-payment reports. Existing restaurants without a subscription retain current optional-feature access. No billing provider or automatic charge exists. Basic/Pro/Premium seed rows deliberately have no prices or feature entitlements; a Super Admin must configure those values.
+
+**Lifecycle assumptions in this slice:** trials require a configured future end date; active contracts require a configured start and future end date, and optional features remain unavailable until the start; cancelled contracts retain optional-feature access until period end; past-due, suspended, and expired contracts lose optional-feature access immediately. These are manual operational rules, not a payment or regulatory policy. Existing restaurant order and financial workflows are not gated by subscription status.
+
+**Group reports:** report counts and sums of recorded payments by restaurant and payment method for a maximum 366-day period. They do not represent cash-drawer balances, expenses, refunds, or profit. Access is Super Admin only; the API returns aggregate payment data, not payment-row or customer details.
+
+**Still planned:** central product catalog and branch customization; meaningful plan/feature policy and prices; branch administration UI integration; granular role definitions; device authorization; subscription billing/provider integration; durable license/device lifecycle; and migration/test verification on an isolated populated MariaDB schema. The forward-only Pack 09 migration has not been applied to any shared or production database. SQLite runtime tests remain unavailable in the current execution environment.
 
 ## Pack 10 — Advanced restaurant features
 

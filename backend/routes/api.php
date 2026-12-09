@@ -8,6 +8,7 @@ use App\Http\Controllers\FinancialAuditController as FinancialAuditLog;
 use App\Http\Controllers\ManagerOnboardingController as ManagerOnboarding;
 use App\Http\Controllers\TakeawayController as Takeaway;
 use App\Http\Controllers\PrinterManagementController as Printing;
+use App\Http\Controllers\SaaSAdminController as SaaSAdmin;
 Route::get('/health',fn()=>['status'=>'ok','service'=>'restoflow-v3']);
 Route::post('/login/{space}',[RF::class,'login'])->whereIn('space',['business','admin'])->middleware('throttle:8,1');
 Route::post('/business/manager-invitations/accept',[ManagerOnboarding::class,'acceptInvitation'])->middleware('throttle:manager-invitation-accept');
@@ -18,7 +19,16 @@ Route::post('/menu/{token}/service',[Ops::class,'requestService'])->middleware('
 Route::middleware(['auth:sanctum','throttle:120,1'])->group(function(){
     Route::post('/logout',[RF::class,'logout']);
     Route::get('/user',[RF::class,'user']);
-    Route::prefix('admin')->group(function(){Route::get('/restaurants',[RF::class,'restaurants']);Route::post('/restaurants',[RF::class,'createRestaurant']);Route::patch('/restaurants/{id}',[RF::class,'updateRestaurant'])->whereNumber('id');});
+    Route::prefix('admin')->group(function(){
+        Route::get('/restaurants',[RF::class,'restaurants']);Route::post('/restaurants',[RF::class,'createRestaurant']);Route::patch('/restaurants/{id}',[RF::class,'updateRestaurant'])->whereNumber('id');
+        Route::get('/saas/dashboard',[SaaSAdmin::class,'dashboard']);
+        Route::get('/saas/plans',[SaaSAdmin::class,'plans']);Route::post('/saas/plans',[SaaSAdmin::class,'createPlan'])->middleware('throttle:30,1');Route::patch('/saas/plans/{id}',[SaaSAdmin::class,'updatePlan'])->whereNumber('id')->middleware('throttle:30,1');
+        Route::put('/saas/restaurants/{restaurantId}/subscription',[SaaSAdmin::class,'updateSubscription'])->whereNumber('restaurantId')->middleware('throttle:30,1');
+        Route::get('/saas/restaurants/{restaurantId}/events',[SaaSAdmin::class,'events'])->whereNumber('restaurantId');
+        Route::get('/saas/groups',[SaaSAdmin::class,'groups']);Route::post('/saas/groups',[SaaSAdmin::class,'createGroup'])->middleware('throttle:30,1');
+        Route::put('/saas/groups/{groupId}/members',[SaaSAdmin::class,'updateGroupMembers'])->whereNumber('groupId')->middleware('throttle:30,1');
+        Route::get('/saas/groups/{groupId}/report',[SaaSAdmin::class,'groupReport'])->whereNumber('groupId');
+    });
     Route::prefix('business')->group(function(){
         Route::get('/printing',[Printing::class,'index']);
         Route::post('/printing/branches',[Printing::class,'createBranch'])->middleware('throttle:12,1');

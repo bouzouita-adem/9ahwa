@@ -8,6 +8,7 @@ use App\Support\CashLedger;
 use App\Support\FinancialAudit;
 use App\Support\PrintQueue;
 use App\Support\ProductOptionSelection;
+use App\Support\SaasEntitlements;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -179,6 +180,7 @@ class TakeawayController extends Controller
             }
 
             if ($branchId !== null) {
+                SaasEntitlements::requireFeature($restaurantId, 'multi_branch');
                 $branch = DB::table('restaurant_branches')->where('restaurant_id', $restaurantId)
                     ->where('id', $branchId)->where('active', true)->lockForUpdate()->first();
                 abort_unless($branch, 422, 'La succursale sélectionnée est inactive.');

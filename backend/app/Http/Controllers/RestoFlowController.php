@@ -4,6 +4,7 @@ use App\Models\User;
 use App\Jobs\ProcessPrintQueue;
 use App\Support\PrintQueue;
 use App\Support\ProductOptionSelection;
+use App\Support\SaasEntitlements;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -12,7 +13,13 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 class RestoFlowController extends Controller {
     private function tenant(Request $r): int { $u=$r->user(); abort_unless($u->role==='owner' && $u->restaurant_id && $u->tokenCan('business'),403); abort_unless(DB::table('restaurants')->where('id',$u->restaurant_id)->where('active',true)->exists(),403,'Restaurant désactivé'); return (int)$u->restaurant_id; }
-    private function admin(Request $r): void {abort_unless($r->user()->role==='super_admin' && $r->user()->tokenCan('admin'),403);}
+    private function admin(Request $r): void
+    {
+        $authenticated = $r->user();
+        abort_unless($authenticated && $authenticated->tokenCan('admin'), 403);
+        $admin = User::query()->find($authenticated->id);
+        abort_unless($admin && $admin->is_active && $admin->role === 'super_admin', 403);
+    }
     public function login(Request $request, string $space)
     {
         $data = $request->validate(['email' => 'required|email|max:255', 'password' => 'required|string|max:255']);
@@ -257,8 +264,11 @@ class RestoFlowController extends Controller {
                 ->where('restaurant_id', $id)->where('active', true)],
         ]);
         $tableId = DB::transaction(function () use ($id, $v): int {
+            $restaurant = DB::table('restaurants')->where('id', $id)->lockForUpdate()->first();
+            abort_unless($restaurant && $restaurant->active, 403, 'Restaurant désactivé.');
             $branchId = isset($v['branch_id']) ? (int) $v['branch_id'] : null;
             if ($branchId !== null) {
+                SaasEntitlements::requireFeature($id, 'multi_branch');
                 $branch = DB::table('restaurant_branches')->where('restaurant_id', $id)->where('id', $branchId)
                     ->where('active', true)->lockForUpdate()->first();
                 abort_unless($branch, 422, 'La succursale sélectionnée est inactive.');
@@ -278,8 +288,11 @@ class RestoFlowController extends Controller {
         $data = $r->validate(['branch_id' => ['nullable', 'integer', Rule::exists('restaurant_branches', 'id')
             ->where('restaurant_id', $restaurant)->where('active', true)]]);
         DB::transaction(function () use ($restaurant, $id, $data): void {
+            $lockedRestaurant = DB::table('restaurants')->where('id', $restaurant)->lockForUpdate()->first();
+            abort_unless($lockedRestaurant && $lockedRestaurant->active, 403, 'Restaurant désactivé.');
             $branchId = isset($data['branch_id']) ? (int) $data['branch_id'] : null;
             if ($branchId !== null) {
+                SaasEntitlements::requireFeature($restaurant, 'multi_branch');
                 $branch = DB::table('restaurant_branches')->where('restaurant_id', $restaurant)->where('id', $branchId)
                     ->where('active', true)->lockForUpdate()->first();
                 abort_unless($branch, 422, 'La succursale sélectionnée est inactive.');
