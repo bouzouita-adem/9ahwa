@@ -6,8 +6,8 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 
 - **Objective:** Continue the user-authorized autonomous roadmap toward a release candidate, preserving existing work and stopping at protected infrastructure or production boundaries.
 - **Branch:** `feature/pack-10-advanced-restaurant-features`
-- **Committed base:** `b570f38` (`Add central catalog and branch product customization`), preserving the Pack 09 commits.
-- **Working tree:** Pack 10 floor-zone/table-layout API, migration, Business App editor, and regression tests are in progress. `business-app/vite.demo.config.mts` is an unrelated local demo config and must never be staged.
+- **Committed base:** `aae2559` (`Add order-linked customer feedback ratings`), preserving Pack 09 and prior Pack 10 commits.
+- **Working tree:** Business App locale context and translations are implemented and verified for this checkpoint. `business-app/vite.demo.config.mts` is an unrelated local demo config and must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
 
 ## Pack 07 progress
@@ -62,17 +62,19 @@ Commit `d54e227` adds restaurant/branch-scoped floor zones and table placement c
 
 Commit 9eb0a4d adds owner-managed manual table reservations. Each booking requires an explicit time window and party size, is keyed by an idempotency UUID, records creator/canceller IDs, contains no customer PII, and conflicts with overlapping bookings or active sessions. Opening a table checks the next four-hour session against bookings. Migration 2026_12_10_030000_add_manual_table_reservations.php is additive and forward-only; it has not been applied. Focused tests cover same-tenant retries, overlaps, cancellations, role/tenant rejection, and open-session blocking; runtime execution remains blocked.
 
-The QR customer interface now supports French, English, and Arabic UI copy, persists only the locale preference, sets document language and direction, formats Tunisian currency per locale, and applies RTL for Arabic. Restaurant-authored menu labels/options and server-originated validation errors remain untranslated. Business and Admin apps are not localized yet. Client production build and ESLint pass.
+The QR customer interface supports French, English, and Arabic UI copy, persists only the locale preference, sets document language and direction, formats Tunisian currency per locale, and applies RTL for Arabic. The current Business App slice adds the same locale selection/persistence and RTL behavior to the shell, navigation, order status labels, floor layout, reservations, and customer feedback views. Older operational/finance subviews and Admin remain untranslated. Restaurant-authored menu labels/options and server-originated validation errors are not translated.
 
-Current uncommitted customer-feedback slice adds a 1–5 rating after a dine-in order is served, authorized by the existing tracking token and limited to one rating per order. It collects no customer identifiers or free text, and the owner dashboard returns aggregate counts and averages only. Migration 2026_12_10_040000_add_dine_in_order_feedback.php is forward-only and unapplied. Regression coverage is added but not executable in the current PHP environment.
+Commit `aae2559` adds a 1–5 rating after a dine-in order is served, authorized by the existing tracking token and limited to one rating per order. It collects no customer identifiers or free text, and the owner dashboard returns aggregate counts and averages only. Migration 2026_12_10_040000_add_dine_in_order_feedback.php is forward-only and unapplied. Regression coverage is added but not executable in the current PHP environment.
 
 The feedback rating is stored against the order ID only to enforce one response per order; it is pseudonymous rather than fully anonymous. The Business App shows 30-day aggregate ratings and counts, not individual orders or respondents.
 
-Business, Client, and Admin production builds passed for the current source. Changed floor-plan PHP and test files pass syntax checks; the focused ESLint check for the new floor component and App passed. The complete Business App ESLint script reports pre-existing errors in other Pack 09 components. Laravel runtime tests are not run due the known PHP extension/Application Control blocker. MariaDB and browser verification are unverified. Added floor-plan regression tests are not executed.
+Business locale changes add `business-app/src/i18n.tsx` and `business-app/src/locale-context.ts`; a locale picker is available at login and authenticated shells. Locale preference is stored in localStorage only. Arabic changes the root document direction; it does not translate restaurant-authored content or the older operation, finance, and admin subviews.
+
+Business production build, TypeScript check, and focused ESLint for the localization-touched files passed. Client and Admin builds passed on the immediately preceding Pack 10 source; rerun them as final cross-app verification for this checkpoint. The complete Business App ESLint script has pre-existing errors in unrelated older components. Laravel runtime tests are not run due the known PHP extension/Application Control blocker. MariaDB and browser verification are unverified. Added Pack 10 regression tests are not executed.
 
 ## Next concrete actions
 
-1. Continue with bounded Business App localization or support diagnostics; exclude business-app/vite.demo.config.mts, generated files, local databases, and secrets.
+1. The Business App localization slice is build/lint verified and ready for a local checkpoint commit; stage only its reviewed source and docs, excluding business-app/vite.demo.config.mts.
 2. Continue with independent Pack 10 slices while documenting policy-dependent blockers; keep all new migrations unapplied and do not access protected databases.
 
 ## Resume rules
