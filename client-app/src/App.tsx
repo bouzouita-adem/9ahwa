@@ -1,54 +1,79 @@
-import {useEffect,useState,useRef} from 'react'
+import {useEffect,useRef,useState} from 'react'
 import type {CSSProperties} from 'react'
-import {api,money,errorText,statusLabel} from './api'
+import {api,errorText} from './api'
+import {initialLocale,translate} from './i18n'
+import type {Locale} from './i18n'
+
 type ProductOption={id:number;name:string;price_delta_millimes:number;group_id:number|null}
 type OptionGroup={id:number;name:string;selection_mode:'single'|'multiple';min_selections:number;max_selections:number|null;options:ProductOption[]}
 type Product={id:number;category_id:number;name:string;description:string|null;price_millimes:number;options:ProductOption[];option_groups:OptionGroup[]}
 type Menu={restaurant:{name:string;color:string};table:{name:string;open:boolean};categories:{id:number;name:string}[];products:Product[]}
 type Order={id:number;status:string;total_millimes:number}
+
 function selectedCount(group:OptionGroup,ids:number[]):number{return group.options.filter(option=>ids.includes(option.id)).length}
-function optionIssue(product:Product,ids:number[]):string{
+function optionIssue(product:Product,ids:number[],locale:Locale):string{
  for(const group of product.option_groups??[]){const count=selectedCount(group,ids)
-  if(count<group.min_selections)return `Choisissez au moins ${group.min_selections} option(s) dans « ${group.name} ».`
-  if(group.max_selections!==null&&count>group.max_selections)return `Choisissez au plus ${group.max_selections} option(s) dans « ${group.name} ».`
-  if(group.selection_mode==='single'&&count>1)return `Choisissez une seule option dans « ${group.name} ».`
+  if(count<group.min_selections)return translate(locale,'chooseMin',{count:group.min_selections,group:group.name})
+  if(group.max_selections!==null&&count>group.max_selections)return translate(locale,'chooseMax',{count:group.max_selections,group:group.name})
+  if(group.selection_mode==='single'&&count>1)return translate(locale,'chooseSingle',{group:group.name})
  }
  return ''
 }
+
 export default function App(){
- const [qr,setQr]=useState(new URLSearchParams(location.search).get('t')??'');const [menu,setMenu]=useState<Menu|null>(null);const [cat,setCat]=useState(0);const [cart,setCart]=useState<Record<number,number>>({});const [chosen,setChosen]=useState<Record<number,number[]>>({});const [pin,setPin]=useState('');const [order,setOrder]=useState<Order|null>(null);const [tracking,setTracking]=useState('');const [err,setErr]=useState('');const [serviceInfo,setServiceInfo]=useState('');const [busy,setBusy]=useState(false);const attempt=useRef<{id:string;token:string}|null>(null)
- const load=()=>api<Menu>('/menu/'+encodeURIComponent(qr)).then(setMenu).catch(e=>setErr(errorText(e)))
- useEffect(()=>{if(!qr)return;let alive=true;api<Menu>('/menu/'+encodeURIComponent(qr)).then(d=>{if(alive)setMenu(d)}).catch(e=>{if(alive)setErr(errorText(e))});return()=>{alive=false}},[qr]);
- useEffect(()=>{if(!tracking)return;const id=setInterval(()=>api<Order>('/tracking','POST',{token:tracking}).then(setOrder).catch(e=>setErr(errorText(e))),5000);return()=>clearInterval(id)},[tracking]);
- const total=menu?.products.reduce((sum,p)=>sum+((p.price_millimes+p.options.filter(o=>(chosen[p.id]??[]).includes(o.id)).reduce((value,o)=>value+o.price_delta_millimes,0))*(cart[p.id]??0)),0)??0;const count=Object.values(cart).reduce((a,b)=>a+b,0)
- const selectionProblem=menu?.products.find(product=>(cart[product.id]??0)>0&&optionIssue(product,chosen[product.id]??[]))
- const add=(id:number,delta:number)=>{attempt.current=null;const next=Math.max(0,Math.min(20,(cart[id]??0)+delta));setCart(c=>({...c,[id]:next}));if(next===0)setChosen(c=>({...c,[id]:[]}))}
- const toggleOption=(product:Product,optionId:number,group?:OptionGroup)=>{attempt.current=null
-  const selected=chosen[product.id]??[]
-  if(group?.selection_mode==='single'){
-   const ids=selected.filter(id=>!group.options.some(option=>option.id===id))
-   if(!selected.includes(optionId))ids.push(optionId)
-   setChosen(current=>({...current,[product.id]:ids}));return
-  }
-  if(group?.max_selections!==null&&group?.max_selections!==undefined&&!selected.includes(optionId)
-    &&selectedCount(group,selected)>=group.max_selections){setErr(`Choisissez au plus ${group.max_selections} option(s) dans « ${group.name} ».`);return}
+ const [locale,setLocale]=useState<Locale>(initialLocale);const [qr,setQr]=useState(new URLSearchParams(location.search).get('t')??'')
+ const [menu,setMenu]=useState<Menu|null>(null);const [cat,setCat]=useState(0);const [cart,setCart]=useState<Record<number,number>>({})
+ const [chosen,setChosen]=useState<Record<number,number[]>>({});const [pin,setPin]=useState('');const [order,setOrder]=useState<Order|null>(null)
+ const [tracking,setTracking]=useState('');const [err,setErr]=useState('');const [serviceInfo,setServiceInfo]=useState('')
+ const [busy,setBusy]=useState(false);const attempt=useRef<{id:string;token:string}|null>(null)
+ const direction=locale==='ar'?'rtl':'ltr'
+ const t=(key:string,values:Record<string,string|number>={})=>translate(locale,key,values)
+ const money=(amount:number)=>`${new Intl.NumberFormat(locale==='ar'?'ar-TN':locale==='en'?'en-TN':'fr-TN',{minimumFractionDigits:3,maximumFractionDigits:3}).format(amount/1000)} ${locale==='ar'?'د.ت':'DT'}`
+ const languagePicker=<label className="language-picker" dir={direction}>{t('language')}<select aria-label={t('language')} value={locale} onChange={event=>setLocale(event.target.value as Locale)}><option value="fr">{t('french')}</option><option value="en">{t('english')}</option><option value="ar">{t('arabic')}</option></select></label>
+
+ useEffect(()=>{document.documentElement.lang=locale;document.documentElement.dir=direction;try{localStorage.setItem('restoflow-client-locale',locale)}catch{/* Locale is still available for this page. */}},[locale,direction])
+ useEffect(()=>{if(!qr)return;let alive=true;api<Menu>('/menu/'+encodeURIComponent(qr)).then(data=>{if(alive)setMenu(data)}).catch(error=>{if(alive)setErr(errorText(error))});return()=>{alive=false}},[qr])
+ useEffect(()=>{if(!tracking)return;const id=setInterval(()=>api<Order>('/tracking','POST',{token:tracking}).then(setOrder).catch(error=>setErr(errorText(error))),5000);return()=>clearInterval(id)},[tracking])
+
+ const total=menu?.products.reduce((sum,product)=>sum+((product.price_millimes+product.options.filter(option=>(chosen[product.id]??[]).includes(option.id)).reduce((value,option)=>value+option.price_delta_millimes,0))*(cart[product.id]??0)),0)??0
+ const count=Object.values(cart).reduce((sum,quantity)=>sum+quantity,0)
+ const selectionProblem=menu?.products.find(product=>(cart[product.id]??0)>0&&optionIssue(product,chosen[product.id]??[],locale))
+
+ const load=()=>api<Menu>('/menu/'+encodeURIComponent(qr)).then(setMenu).catch(error=>setErr(errorText(error)))
+ const add=(id:number,delta:number)=>{attempt.current=null;const next=Math.max(0,Math.min(20,(cart[id]??0)+delta));setCart(current=>({...current,[id]:next}));if(next===0)setChosen(current=>({...current,[id]:[]}))}
+ const toggleOption=(product:Product,optionId:number,group?:OptionGroup)=>{attempt.current=null;const selected=chosen[product.id]??[]
+  if(group?.selection_mode==='single'){const ids=selected.filter(id=>!group.options.some(option=>option.id===id));if(!selected.includes(optionId))ids.push(optionId);setChosen(current=>({...current,[product.id]:ids}));return}
+  if(group?.max_selections!==null&&group?.max_selections!==undefined&&!selected.includes(optionId)&&selectedCount(group,selected)>=group.max_selections){setErr(translate(locale,'chooseMax',{count:group.max_selections,group:group.name}));return}
   setChosen(current=>({...current,[product.id]:selected.includes(optionId)?selected.filter(id=>id!==optionId):[...selected,optionId]}))
  }
  const clearGroup=(product:Product,group:OptionGroup)=>{attempt.current=null;setChosen(current=>({...current,[product.id]:(current[product.id]??[]).filter(id=>!group.options.some(option=>option.id===id))}))}
- async function send(){if(selectionProblem){setErr(optionIssue(selectionProblem,chosen[selectionProblem.id]??[]));return}setBusy(true);setErr('');try{if(!attempt.current){attempt.current={id:crypto.randomUUID(),token:Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('')}}const a=attempt.current;const result=await api<Order>('/menu/'+encodeURIComponent(qr)+'/orders','POST',{pin,request_id:a.id,tracking_token:a.token,items:Object.entries(cart).filter(([,q])=>q>0).map(([id,q])=>({product_id:Number(id),quantity:q,option_ids:chosen[Number(id)]??[]}))});setTracking(a.token);setOrder(result);setCart({});setChosen({});attempt.current=null}catch(e){setErr(errorText(e))}finally{setBusy(false)}}
- async function requestService(type:'call_server'|'request_bill'){
-  setBusy(true);setErr('');setServiceInfo('')
-  try{await api('/menu/'+encodeURIComponent(qr)+'/service','POST',{pin,type});setServiceInfo(type==='call_server'?'Serveur prévenu.':'Demande d’addition envoyée.')}
-  catch(e){setErr(errorText(e))}finally{setBusy(false)}
- }
- if(!qr)return <main className="shell menu"><div className="panel login"><div className="eyebrow">RestoFlow · Client</div><h1>À table !</h1><p>Scannez le QR Code de votre table pour ouvrir votre menu.</p><form className="stack" onSubmit={e=>{e.preventDefault();const t=String(new FormData(e.currentTarget).get('qr')).trim();setQr(t);history.replaceState(null,'','?t='+encodeURIComponent(t))}}><label>Code de table (test)</label><input name="qr" required/><button>Ouvrir le menu</button></form></div></main>
- if(!menu)return <main className="shell menu"><h1>Menu</h1>{err?<div className="error">{err}</div>:<p>Chargement…</p>}<a className="action secondary" href="/">Retour</a></main>
- return <main className="shell menu" style={{'--accent':menu.restaurant.color} as CSSProperties}><header className="top"><div className="brand">{menu.restaurant.name}</div><span className="pill">{menu.table.name}</span></header><div className="hero"><div className="eyebrow">Notre carte</div><h1>Un moment à savourer.</h1><p>Commandez simplement depuis votre table.</p></div>{err&&<div className="error" role="alert">{err}</div>}{!menu.table.open&&<div className="panel row"><p>Demandez au personnel d’ouvrir votre table.</p><button className="secondary" onClick={load}>Actualiser</button></div>}<div className="tabs"><button className={cat===0?'active':''} onClick={()=>setCat(0)}>Tous</button>{menu.categories.map(c=><button key={c.id} className={cat===c.id?'active':''} onClick={()=>setCat(c.id)}>{c.name}</button>)}</div><div className="grid">{menu.products.filter(p=>!cat||p.category_id===cat).map(p=><article className="panel stack" key={p.id}><div className="eyebrow">À découvrir</div><h2>{p.name}</h2><p>{p.description||'Préparé à la commande'}</p>{(cart[p.id]??0)>0&&p.options.length>0&&<div className="stack">
-  {(p.option_groups??[]).map(group=>{const selected=chosen[p.id]??[];const countInGroup=selectedCount(group,selected);return <fieldset className="stack" key={group.id}><legend>{group.name} · {group.selection_mode==='single'?'choix unique':'choix multiples'} · min. {group.min_selections}{group.max_selections!==null?` · max. ${group.max_selections}`:''}</legend>
-   {group.selection_mode==='single'&&group.min_selections===0&&<label className="row"><span>Aucun</span><input style={{width:'auto'}} type="radio" name={`product-${p.id}-group-${group.id}`} checked={countInGroup===0} onChange={()=>clearGroup(p,group)}/></label>}
-   {group.options.map(option=><label className="row" key={option.id}><span>{option.name} · +{money(option.price_delta_millimes)}</span><input style={{width:'auto'}} type={group.selection_mode==='single'?'radio':'checkbox'} name={`product-${p.id}-group-${group.id}`} checked={selected.includes(option.id)} disabled={group.selection_mode==='multiple'&&group.max_selections!==null&&countInGroup>=group.max_selections&&!selected.includes(option.id)} onChange={()=>toggleOption(p,option.id,group)}/></label>)}
-  </fieldset>})}
-  {p.options.filter(option=>option.group_id===null).length>0&&<fieldset className="stack"><legend>Suppléments libres (facultatifs)</legend>{p.options.filter(option=>option.group_id===null).map(option=><label className="row" key={option.id}><span>{option.name} · +{money(option.price_delta_millimes)}</span><input style={{width:'auto'}} type="checkbox" checked={(chosen[p.id]??[]).includes(option.id)} onChange={()=>toggleOption(p,option.id)}/></label>)}</fieldset>}
-  {optionIssue(p,chosen[p.id]??[])&&<p className="error" role="status">{optionIssue(p,chosen[p.id]??[])}</p>}
- </div>}<div className="row"><span className="price">{money(p.price_millimes)}</span><div className="row"><button className="secondary" disabled={busy||!cart[p.id]} onClick={()=>add(p.id,-1)}>−</button><strong>{cart[p.id]??0}</strong><button disabled={busy} onClick={()=>add(p.id,1)}>+</button></div></div></article>)}</div>{serviceInfo&&<div className="success">{serviceInfo}</div>}{menu.table.open&&<section className="panel stack"><h3>Besoin d’aide ?</h3><label>Code PIN de votre table</label><input inputMode="numeric" autoComplete="off" placeholder="PIN 6 chiffres" maxLength={6} value={pin} onChange={e=>setPin(e.target.value.replace(/\D/g,''))}/><div className="row"><button className="secondary" disabled={busy||pin.length!==6} onClick={()=>void requestService('call_server')}>Appeler le serveur</button><button className="secondary" disabled={busy||pin.length!==6} onClick={()=>void requestService('request_bill')}>Demander l’addition</button></div></section>}{order&&<div className="panel"><div className="eyebrow">Suivi de commande</div><h2>Commande #{order.id}</h2><div className="row"><span className="pill">{statusLabel[order.status]??order.status}</span><strong>{money(order.total_millimes)}</strong></div><p>Actualisation toutes les 5 secondes. Gardez cette page ouverte.</p></div>}<section className="panel cart stack"><div className="row"><h3>Mon panier · {count}</h3><strong className="price">{money(total)}</strong></div>{count>0&&<><label htmlFor="pin">PIN temporaire fourni par le personnel</label><input id="pin" type="text" inputMode="numeric" autoComplete="off" maxLength={6} value={pin} onChange={e=>setPin(e.target.value.replace(/\D/g,''))}/>{selectionProblem&&<p className="error" role="status">{optionIssue(selectionProblem,chosen[selectionProblem.id]??[])}</p>}<button disabled={busy||pin.length!==6||!menu.table.open||Boolean(selectionProblem)} onClick={send}>{busy?'Envoi…':'Confirmer la commande'}</button></>}</section></main>
+ async function send(){if(!menu)return;if(selectionProblem){setErr(optionIssue(selectionProblem,chosen[selectionProblem.id]??[],locale));return}setBusy(true);setErr('');try{if(!attempt.current)attempt.current={id:crypto.randomUUID(),token:Array.from(crypto.getRandomValues(new Uint8Array(32)),value=>value.toString(16).padStart(2,'0')).join('')};const current=attempt.current;const result=await api<Order>('/menu/'+encodeURIComponent(qr)+'/orders','POST',{pin,request_id:current.id,tracking_token:current.token,items:Object.entries(cart).filter(([,quantity])=>quantity>0).map(([id,quantity])=>({product_id:Number(id),quantity,option_ids:chosen[Number(id)]??[]}))});setTracking(current.token);setOrder(result);setCart({});setChosen({});attempt.current=null}catch(error){setErr(errorText(error))}finally{setBusy(false)}}
+ async function requestService(type:'call_server'|'request_bill'){setBusy(true);setErr('');setServiceInfo('');try{await api('/menu/'+encodeURIComponent(qr)+'/service','POST',{pin,type});setServiceInfo(type==='call_server'?t('waiterNotified'):t('billRequested'))}catch(error){setErr(errorText(error))}finally{setBusy(false)}}
+
+ if(!qr)return <main className="shell menu" lang={locale} dir={direction}><div className="row" style={{justifyContent:'flex-end'}}>{languagePicker}</div><section className="panel login"><div className="eyebrow">{t('client')}</div><h1>{t('welcome')}</h1><p>{t('scan')}</p><form className="stack" onSubmit={event=>{event.preventDefault();const code=String(new FormData(event.currentTarget).get('qr')).trim();setQr(code);history.replaceState(null,'','?t='+encodeURIComponent(code))}}><label>{t('qrCode')}</label><input name="qr" required/><button>{t('openMenu')}</button></form></section></main>
+ if(!menu)return <main className="shell menu" lang={locale} dir={direction}><header className="top"><h1>{t('menu')}</h1>{languagePicker}</header>{err?<div className="error" role="alert">{err}</div>:<p>{t('loading')}</p>}<a className="action secondary" href="/">{t('back')}</a></main>
+
+ return <main className="shell menu" lang={locale} dir={direction} style={{'--accent':menu.restaurant.color} as CSSProperties}>
+  <header className="top"><div className="brand">{menu.restaurant.name}</div><span className="pill">{menu.table.name}</span>{languagePicker}</header>
+  <div className="hero"><div className="eyebrow">{t('ourMenu')}</div><h1>{t('heroTitle')}</h1><p>{t('orderIntro')}</p><small>{t('contentLanguageNotice')}</small></div>
+  {err&&<div className="error" role="alert">{err}</div>}
+  {!menu.table.open&&<div className="panel row"><p>{t('askStaffOpen')}</p><button className="secondary" onClick={()=>void load()}>{t('refresh')}</button></div>}
+  <div className="tabs"><button className={cat===0?'active':''} onClick={()=>setCat(0)}>{t('all')}</button>{menu.categories.map(category=><button key={category.id} className={cat===category.id?'active':''} onClick={()=>setCat(category.id)}>{category.name}</button>)}</div>
+  <div className="grid">{menu.products.filter(product=>!cat||product.category_id===cat).map(product=><article className="panel stack" key={product.id}>
+   <div className="eyebrow">{t('discover')}</div><h2>{product.name}</h2><p>{product.description||t('prepared')}</p>
+   {(cart[product.id]??0)>0&&product.options.length>0&&<div className="stack">
+    {(product.option_groups??[]).map(group=>{const selected=chosen[product.id]??[];const groupCount=selectedCount(group,selected);return <fieldset className="stack" key={group.id}><legend>{group.name} · {t(group.selection_mode==='single'?'singleChoice':'multipleChoices')} · {t('minimum')} {group.min_selections}{group.max_selections!==null?` · ${t('maximum')} ${group.max_selections}`:''}</legend>
+     {group.selection_mode==='single'&&group.min_selections===0&&<label className="row"><span>{t('none')}</span><input style={{width:'auto'}} type="radio" name={`product-${product.id}-group-${group.id}`} checked={groupCount===0} onChange={()=>clearGroup(product,group)}/></label>}
+     {group.options.map(option=><label className="row" key={option.id}><span>{option.name} · +{money(option.price_delta_millimes)}</span><input style={{width:'auto'}} type={group.selection_mode==='single'?'radio':'checkbox'} name={`product-${product.id}-group-${group.id}`} checked={selected.includes(option.id)} disabled={group.selection_mode==='multiple'&&group.max_selections!==null&&groupCount>=group.max_selections&&!selected.includes(option.id)} onChange={()=>toggleOption(product,option.id,group)}/></label>)}
+    </fieldset>})}
+    {product.options.filter(option=>option.group_id===null).length>0&&<fieldset className="stack"><legend>{t('freeExtras')}</legend>{product.options.filter(option=>option.group_id===null).map(option=><label className="row" key={option.id}><span>{option.name} · +{money(option.price_delta_millimes)}</span><input style={{width:'auto'}} type="checkbox" checked={(chosen[product.id]??[]).includes(option.id)} onChange={()=>toggleOption(product,option.id)}/></label>)}</fieldset>}
+    {optionIssue(product,chosen[product.id]??[],locale)&&<p className="error" role="status">{optionIssue(product,chosen[product.id]??[],locale)}</p>}
+   </div>}
+   <div className="row"><span className="price">{money(product.price_millimes)}</span><div className="row"><button className="secondary" disabled={busy||!cart[product.id]} aria-label={t('removeOne',{product:product.name})} onClick={()=>add(product.id,-1)}>−</button><strong>{cart[product.id]??0}</strong><button disabled={busy} aria-label={t('addOne',{product:product.name})} onClick={()=>add(product.id,1)}>+</button></div></div>
+  </article>)}</div>
+  {serviceInfo&&<div className="success" role="status">{serviceInfo}</div>}
+  {menu.table.open&&<section className="panel stack"><h3>{t('help')}</h3><label>{t('pin')}</label><input inputMode="numeric" autoComplete="off" placeholder={t('pinSix')} maxLength={6} value={pin} onChange={event=>setPin(event.target.value.replace(/\D/g,''))}/><div className="row"><button className="secondary" disabled={busy||pin.length!==6} onClick={()=>void requestService('call_server')}>{t('callWaiter')}</button><button className="secondary" disabled={busy||pin.length!==6} onClick={()=>void requestService('request_bill')}>{t('requestBill')}</button></div></section>}
+  {order&&<div className="panel"><div className="eyebrow">{t('tracking')}</div><h2>{t('orderNumber',{id:order.id})}</h2><div className="row"><span className="pill">{t(order.status)??order.status}</span><strong>{money(order.total_millimes)}</strong></div><p>{t('trackingRefresh')}</p></div>}
+  <section className="panel cart stack"><div className="row"><h3>{t('cart',{count})}</h3><strong className="price">{money(total)}</strong></div>{count>0&&<><label htmlFor="pin">{t('temporaryPin')}</label><input id="pin" type="text" inputMode="numeric" autoComplete="off" maxLength={6} value={pin} onChange={event=>setPin(event.target.value.replace(/\D/g,''))}/>{selectionProblem&&<p className="error" role="status">{optionIssue(selectionProblem,chosen[selectionProblem.id]??[],locale)}</p>}<button disabled={busy||pin.length!==6||!menu.table.open||Boolean(selectionProblem)} onClick={()=>void send()}>{busy?t('sending'):t('confirmOrder')}</button></>}</section>
+ </main>
 }
