@@ -481,8 +481,24 @@ class RestoFlowController extends Controller {
                 'La succursale de cette table a changé; réessayez.');
             abort_if($table->visit_id, 409, 'Fermez d’abord la session existante.');
 
+            $sessionStart = now();
+            $sessionEnd = $sessionStart->copy()->addHours(4);
+            $reservationStart = $sessionStart->copy()->utc();
+            $reservationEnd = $sessionEnd->copy()->utc();
+            if (Schema::hasTable('table_reservations')
+                && Schema::hasColumn('table_reservations', 'starts_at')
+                && Schema::hasColumn('table_reservations', 'ends_at')
+                && Schema::hasColumn('table_reservations', 'status')) {
+                $reserved = DB::table('table_reservations')->where('restaurant_id', $tenant)
+                    ->where('table_id', $id)->where('status', 'booked')
+                    ->where('starts_at', '<', $reservationEnd->format('Y-m-d H:i:s'))
+                    ->where('ends_at', '>', $reservationStart->format('Y-m-d H:i:s'))
+                    ->lockForUpdate()->exists();
+                abort_if($reserved, 409, 'Cette table est réservée pendant les quatre prochaines heures.');
+            }
+
             $pin = (string) random_int(100000, 999999);
-            $until = now()->addHours(4);
+            $until = $sessionEnd;
             DB::table('dining_tables')->where('restaurant_id', $tenant)->where('id', $id)->update([
                 'visit_id' => (string) Str::uuid(), 'pin_hash' => Hash::make($pin),
                 'visit_expires_at' => $until, 'updated_at' => now(),

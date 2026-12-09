@@ -146,4 +146,68 @@ class RestoFlowFoundationTest extends TestCase {
             'branch_id' => null, 'zone_id' => null, 'layout_x' => null, 'layout_y' => null,
         ]);
     }
+
+    public function test_reservations_are_tenant_scoped_idempotent_and_conflict_checked(): void
+    {
+        $owner = User::where('email', 'moka@restoflow.test')->firstOrFail();
+        $token = $owner->createToken('reservation-test', ['business'])->plainTextToken;
+        $tables = DB::table('dining_tables')->where('restaurant_id', $owner->restaurant_id)->orderBy('id')->get();
+        $start = now()->addDay()->setTime(18, 0);
+        $end = $start->copy()->addHours(2);
+        $payload = [
+            'table_id' => $tables[0]->id, 'starts_at' => $start->toIso8601String(),
+            'ends_at' => $end->toIso8601String(), 'party_size' => 4, 'request_id' => (string) Str::uuid(),
+        ];
+
+        $first = $this->withToken($token)->postJson('/api/business/reservations', $payload)->assertCreated();
+        $reservationId = (int) $first->json('id');
+        $this->withToken($token)->postJson('/api/business/reservations', $payload)
+            ->assertOk()->assertJsonPath('id', $reservationId);
+
+        $overlap = $payload;
+        $overlap['request_id'] = (string) Str::uuid();
+        $overlap['starts_at'] = $start->copy()->addMinutes(30)->toIso8601String();
+        $this->withToken($token)->postJson('/api/business/reservations', $overlap)->assertStatus(409);
+        $this->withToken($token)->postJson('/api/business/reservations', [
+            ...$payload, 'table_id' => DB::table('dining_tables')->where('restaurant_id', '!=', $owner->restaurant_id)->value('id'),
+            'request_id' => (string) Str::uuid(),
+        ])->assertUnprocessable();
+
+        $this->withToken($token)->postJson('/api/business/reservations/'.$reservationId.'/cancel')->assertNoContent();
+        $replacement = $payload;
+        $replacement['request_id'] = (string) Str::uuid();
+        $this->withToken($token)->postJson('/api/business/reservations', $replacement)->assertCreated();
+        $this->assertDatabaseCount('table_reservations', 2);
+        $this->assertDatabaseHas('table_reservations', [
+            'id' => $reservationId, 'status' => 'cancelled', 'cancelled_by' => $owner->id,
+        ]);
+    }
+
+    public function test_active_reservations_block_overlapping_table_sessions_and_staff_cannot_manage_them(): void
+    {
+        $owner = User::where('email', 'moka@restoflow.test')->firstOrFail();
+        $restaurantId = (int) $owner->restaurant_id;
+        $table = DB::table('dining_tables')->where('restaurant_id', $restaurantId)->orderBy('id')->first();
+        $start = now()->addMinutes(10);
+        $payload = [
+            'table_id' => $table->id, 'starts_at' => $start->toIso8601String(),
+            'ends_at' => $start->copy()->addHour()->toIso8601String(),
+            'party_size' => 2, 'request_id' => (string) Str::uuid(),
+        ];
+        $ownerToken = $owner->createToken('reservation-open-table-test', ['business'])->plainTextToken;
+        $this->withToken($ownerToken)->postJson('/api/business/reservations', $payload)->assertCreated();
+
+        $waiter = new User();
+        $waiter->name = 'Reservation Waiter';
+        $waiter->email = 'reservation-waiter@example.test';
+        $waiter->password = Str::random(40);
+        $waiter->restaurant_id = $restaurantId;
+        $waiter->role = 'waiter';
+        $waiter->save();
+        $waiterToken = $waiter->createToken('reservation-role-test', ['business'])->plainTextToken;
+        $this->withToken($waiterToken)->postJson('/api/business/reservations', $payload)->assertForbidden();
+
+        $this->travelTo($start->copy()->addSeconds(1));
+        $this->withToken($ownerToken)->postJson('/api/business/tables/'.$table->id.'/open')->assertStatus(409);
+    }
 }

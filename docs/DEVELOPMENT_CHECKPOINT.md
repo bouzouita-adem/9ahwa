@@ -58,13 +58,15 @@ Pack 09 source is locally committed through `b570f38`. Still open: final pricing
 
 ## Pack 10 progress
 
-The active slice adds restaurant/branch-scoped floor zones and table placement coordinates, with collision checks, owner authorization, active-session guards, safe unassignment on zone deletion, and a Business App floor grid. Dashboard fields are schema-guarded so the existing table/QR workflow remains usable before this migration is installed. Migration `2026_12_10_020000_add_restaurant_floor_zones.php` is additive and forward-only; it has not been applied.
+Commit `d54e227` adds restaurant/branch-scoped floor zones and table placement coordinates, with collision checks, owner authorization, active-session guards, safe unassignment on zone deletion, and a Business App floor grid. Dashboard fields are schema-guarded so the existing table/QR workflow remains usable before the migration is installed. Migration `2026_12_10_020000_add_restaurant_floor_zones.php` is additive and forward-only; it has not been applied.
+
+The current uncommitted slice adds owner-managed manual table reservations. Each booking requires an explicit time window and party size, is keyed by an idempotency UUID, records creator/canceller IDs, contains no customer PII, and conflicts with overlapping bookings or active sessions. Opening a table checks the next four-hour session against bookings. Migration `2026_12_10_030000_add_manual_table_reservations.php` is additive and forward-only; it has not been applied. Focused tests cover same-tenant retries, overlaps, cancellations, role/tenant rejection, and open-session blocking; runtime execution remains blocked.
 
 Business, Client, and Admin production builds passed for the current source. Changed floor-plan PHP and test files pass syntax checks; the focused ESLint check for the new floor component and App passed. The complete Business App ESLint script reports pre-existing errors in other Pack 09 components. Laravel runtime tests are not run due the known PHP extension/Application Control blocker. MariaDB and browser verification are unverified. Added floor-plan regression tests are not executed.
 
 ## Next concrete actions
 
-1. Finish the floor-plan API/UI review and available lint checks; exclude `business-app/vite.demo.config.mts`, generated files, local databases, and secrets.
+1. Finish the reservation API/UI review and available lint checks; exclude `business-app/vite.demo.config.mts`, generated files, local databases, and secrets.
 2. Continue with independent Pack 10 slices while documenting policy-dependent blockers; keep all new migrations unapplied and do not access protected databases.
 
 ## Resume rules
