@@ -2,8 +2,8 @@
 
 **Last updated:** 2026-12-09
 **Current branch:** `feature/pack-10-advanced-restaurant-features`
-**Last committed baseline:** `469e35d` (Pack 10 Business App localization checkpoint)
-**Working tree:** Admin App localization is implemented and verified, pending its local checkpoint commit. The unrelated `business-app/vite.demo.config.mts` is local-only and must remain uncommitted.
+**Last committed baseline:** `f916a13` (Pack 10 Admin App localization)
+**Working tree:** Business and Admin locale slices are committed; only the unrelated local `business-app/vite.demo.config.mts` remains untracked and must stay uncommitted.
 
 ## Delivered foundation
 

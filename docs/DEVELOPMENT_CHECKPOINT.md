@@ -6,8 +6,8 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 
 - **Objective:** Continue the user-authorized autonomous roadmap toward a release candidate, preserving existing work and stopping at protected infrastructure or production boundaries.
 - **Branch:** `feature/pack-10-advanced-restaurant-features`
-- **Committed base:** `469e35d` (`Record Pack 10 localization checkpoint`), preserving Pack 09 and prior Pack 10 commits.
-- **Working tree:** Admin App French/English/Arabic localization changes and matching status docs are in progress. The unrelated local `business-app/vite.demo.config.mts` must never be staged.
+- **Committed base:** `f916a13` (`Add Admin App localization for Pack 10`), preserving Pack 09 and prior Pack 10 commits.
+- **Working tree:** Only the unrelated local `business-app/vite.demo.config.mts` is untracked; it must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
 
 ## Pack 07 progress
@@ -74,7 +74,7 @@ Business, Client, and Admin production builds passed after the Business localiza
 
 ## Next concrete actions
 
-1. Review and locally commit the Admin locale slice after its all-app build and focused lint checks; then localize remaining Business operation and finance views.
+1. Localize the remaining Business operation and finance views; preserve authorization, API requests, and financial behavior.
 2. Continue with independent Pack 10 slices while documenting policy-dependent blockers; keep all new migrations unapplied and do not access protected databases.
 
 ## Resume rules
