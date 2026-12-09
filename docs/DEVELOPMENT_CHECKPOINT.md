@@ -6,8 +6,8 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 
 - **Objective:** Continue the user-authorized autonomous roadmap toward a release candidate, preserving existing work and stopping at protected infrastructure or production boundaries.
 - **Branch:** `feature/pack-10-advanced-restaurant-features`
-- **Code base before the current waiter-request age slice:** `6e2b8a5` (`Localize financial audit event details`), preserving Pack 09 and prior Pack 10 commits.
-- **Working tree after the current slice:** Business Operations relative-age display and roadmap/checkpoint records are modified; the unrelated local `business-app/vite.demo.config.mts` must never be staged.
+- **Code base before duplicate-request acknowledgement:** `aabe8d6` (`Show age of active service requests`), preserving Pack 09 and prior Pack 10 commits.
+- **Working tree after the current slice:** Client service-request acknowledgement and API error typing plus roadmap/checkpoint records are modified; the unrelated local `business-app/vite.demo.config.mts` must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
 
 ## Pack 07 progress
@@ -74,13 +74,15 @@ The Financial Audit view localizes known event labels and employee-role codes ac
 
 The waiter/cashier/owner service-request cards display a locale-aware relative age and retain the exact timestamp in a semantic `<time>` element. Age calculation uses the existing four-second API refresh snapshot; no server state or notification behavior changed.
 
+The Client App now interprets the existing service endpoint's HTTP 409 as an already-open request and shows a French, English, or Arabic acknowledgement. No duplicate is created and the backend contract is unchanged. Financial closing CSV review found that all text cells are quoted and formula-like text is prefixed safely; no change was needed.
+
 Business locale changes add `business-app/src/i18n.tsx` and `business-app/src/locale-context.ts`; a locale picker is available at login and authenticated shells. Locale preference is stored in localStorage only. Arabic changes the root document direction; it does not translate restaurant-authored content or the older operation, finance, and admin subviews.
 
-Business, Client, and Admin production builds passed after the localization slices. The Business production build and full ESLint passed after the waiter-request age slice. Client and Admin builds/lint passed in the prior checkpoint and those apps were unchanged. `git diff --check` is run for the current checkpoint. No backend code changed in the latest slice; Laravel tests, MariaDB, and browser verification are not applicable or were not run. Earlier PHP runtime limitations remain documented above. No protected database or production-like restaurant records were accessed.
+Business, Client, and Admin production builds passed after the localization slices. Client build and full ESLint passed after the duplicate-request acknowledgement change; Business and Admin builds passed in this run. The Business relative-age slice also passed Business build and full ESLint. No backend code changed; browser verification and a Client App UI test suite are unavailable in this workspace. `git diff --check` is run for the current checkpoint; Laravel tests, MariaDB, and browser verification are not applicable or were not run. Earlier PHP runtime limitations remain documented above. No protected database or production-like restaurant records were accessed.
 
 ## Next concrete actions
 
-1. Review financial CSV exports for spreadsheet formula injection while preserving exact financial values and report semantics.
+1. Inspect remaining user-facing error states for a policy-neutral localization/retry improvement without changing API security or financial behavior.
 2. Continue with independent Pack 10 slices while documenting policy-dependent blockers; keep all new migrations unapplied and do not access protected databases.
 
 ## Resume rules
