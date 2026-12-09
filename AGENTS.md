@@ -20,6 +20,7 @@ RestoFlow is a multi-tenant restaurant and café system with Laravel/PHP backend
 - Never access, modify, reset, restore, or migrate the original `restoflow_v3` database, Moka Café, or Roma Pizza without separate explicit authorization for that specific action.
 - Use synthetic SQLite fixtures for ordinary development. For MariaDB work, use only a verified disposable schema and the approved scoped account; stop if the target, grants, or connection identity is uncertain.
 - Never run destructive database commands (`migrate:fresh`, `db:wipe`, resets, destructive rollbacks) against user data. Do not edit real `.env` files or expose credentials, tokens, PINs, password hashes, or customer data.
+- Do not persist authenticated API responses, session credentials, payment data, or unsubmitted business writes in browser offline storage. Offline behavior must fail closed unless a reviewed, encrypted, idempotent protocol exists.
 - Restaurant Pack 05 activation is separate from deployment. Never activate a real restaurant without explicit authorization.
 - Do not introduce delivery, click-and-collect, tips, ingredient-level inventory, or live payment processing unless the user separately authorizes the scope.
 

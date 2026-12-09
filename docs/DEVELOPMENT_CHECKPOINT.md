@@ -5,12 +5,14 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 ## Active checkpoint
 
 - **Objective:** Continue the user-authorized autonomous roadmap toward a release candidate, preserving existing work and stopping at protected infrastructure or production boundaries.
-- **Branch:** `feature/pack-07-thermal-printing`
-- **Committed base:** `2e27b6fb982060175c1019daa4b5dff34f4097f2` (Pack 06C).
-- **Working tree:** Pack 07 implementation and documentation are uncommitted. `business-app/vite.demo.config.mts` is an unrelated local demo config and must never be staged.
+- **Branch:** `feature/pack-08-hybrid-sync`
+- **Committed base:** `295c682737183b702d20be311f76cdd0823d2621` (Pack 07 simulated printing checkpoint).
+- **Working tree:** Pack 08 connectivity status UI and docs are uncommitted. `business-app/vite.demo.config.mts` is an unrelated local demo config and must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
 
 ## Pack 07 progress
+
+Pack 07 source and tests were committed locally as `295c682737183b702d20be311f76cdd0823d2621`.
 
 Implemented in the current tree: restaurant branches; branch assignment for tables and takeaway; owner-only simulated printer, routing, job, retry and diagnostic APIs; branch-first route selection; preparation, modification, cancellation, and optional payment receipt jobs; queue processing with bounded retries and fixed error codes; Business App printer settings and queue view. Receipt enqueue is post-commit and optional, so it cannot roll back a completed payment. A consistent branch-before-table lock order and inactive-branch table-opening regression case are included.
 
@@ -34,13 +36,17 @@ The migration is additive and forward-only: `2026_12_09_020000_add_printing_bran
 - The broader MariaDB financial regression suite has prior environment/assertion limitations described in `ROADMAP.md`.
 - Never infer MariaDB compatibility from SQLite or a production build.
 
+## Pack 08 progress
+
+Business and Client app roots now show device connectivity and same-origin local API health. Requests use `no-store`; the apps do not cache credentials, API payloads, payments, or orders and do not queue writes offline. The UI warns when the API is unreachable and tells users to check the outcome of in-flight work. Existing LAN host/proxy configuration supports a local service during WAN outages when the local server and LAN are still operating.
+
+No cloud synchronization protocol, central endpoint, installation identity, encrypted local backup/recovery, or license grace system exists in the repository. Conflict/authority and key-management rules must be specified before bidirectional sync. Continue other independent work while leaving those parts explicitly incomplete.
+
 ## Next concrete actions
 
-1. Review the complete Pack 07 diff and new files, excluding the local demo Vite configuration; rerun PHP syntax and `git diff --check` after final edits.
-2. Record exact current build results and verify no secret, local database, backup, credential, or generated dependency is included.
-3. Create a local Pack 07 checkpoint commit only for the reviewed source/tests/docs; no push or merge.
-4. Start Pack 08 on a new local feature branch from that checkpoint. Begin with an inventory of existing API/local-storage/idempotency facilities and implement a small offline-safe synchronization foundation without accessing protected databases or external services.
-5. Keep offline access and sync status explicit in the UI/API; preserve immutable financial events and reject ambiguous financial conflicts for authorized review rather than silently merging them.
+1. Finish Pack 08 checks for the new connectivity components and all three frontend builds; commit only the reviewed Pack 08 files/docs, excluding the local demo Vite configuration.
+2. Continue with Pack 09 SaaS administration on its own local branch, implementing only manual subscription/license records and management UI (no live billing or external provider); defer plan limits/prices unless already configured in code.
+3. Then implement confirmed Pack 10 modules not already present and Pack 11 release verification, preserving the MariaDB and runtime blockers.
 
 ## Resume rules
 
