@@ -34,7 +34,7 @@ function AppContent(){
  useEffect(()=>{if(inviteToken)window.history.replaceState(null,'',window.location.pathname+window.location.search)},[inviteToken])
  async function refresh(t=token){if(role!=='owner')return;try{setData(await api<Data>('/business/dashboard','GET',undefined,t))}catch(e){setErr(errorText(e))}}
  useEffect(()=>{if(!token||role!=='owner')return;let live=true;const run=()=>api<Data>('/business/dashboard','GET',undefined,token).then(d=>{if(live)setData(d)}).catch(e=>{if(live)setErr(errorText(e))});void run();const id=setInterval(run,4000);return()=>{live=false;clearInterval(id)}},[token,role]);
- async function act(path:string,method:string,payload?:unknown){setBusy(true);setErr('');setInfo('');try{await api(path,method,payload,token);await refresh();setInfo('Enregistré.');return true}catch(e){setErr(errorText(e));return false}finally{setBusy(false)}}
+ async function act(path:string,method:string,payload?:unknown){setBusy(true);setErr('');setInfo('');try{await api(path,method,payload,token);await refresh();setInfo(t('saved'));return true}catch(e){setErr(errorText(e));return false}finally{setBusy(false)}}
  async function login(e:FormEvent<HTMLFormElement>){e.preventDefault();const f=new FormData(e.currentTarget);setBusy(true);setErr('');try{const d=await api<{token:string;user:{role:string}}>('/login/business','POST',{email:f.get('email'),password:f.get('password')});setRole(d.user.role);setToken(d.token)}catch(e){setErr(errorText(e))}finally{setBusy(false)}}
  async function logout(){try{await api('/logout','POST',undefined,token)}catch{/* local token is discarded */}setToken('');setRole('owner');setData(null);setPins({});setErr('');setInfo('');setEdit(null)}
  async function open(id:number){setBusy(true);setErr('');try{const d=await api<{pin:string}>('/business/tables/'+id+'/open','POST',undefined,token);setPins(p=>({...p,[id]:d.pin}));await refresh()}catch(e){setErr(errorText(e))}finally{setBusy(false)}}
@@ -58,9 +58,62 @@ function AppContent(){
   {tab==='Avis clients'&&<CustomerFeedbackView token={token}/>}
  {tab==='Catalogue & succursales'&&<BranchProductCatalog token={token} branches={data.branches}/>}
  {tab==='Impression'&&<PrinterSettings token={token}/>}
-  {tab==='Menu'&&<div className="split"><div><section className="panel"><h2>Catégories</h2><form className="row" onSubmit={simple('/business/categories')}><input name="name" placeholder="Nouvelle catégorie" required maxLength={100}/><button disabled={busy}>Ajouter</button></form><p>{data.categories.map(c=>c.name).join(' · ')}</p></section><section className="panel"><div className="row"><h2>{edit?'Modifier le produit':'Nouveau produit'}</h2>{edit&&<button className="secondary" onClick={()=>setEdit(null)}>Annuler</button>}</div><form key={edit?.id??'new'} className="stack" onSubmit={saveProduct}><label>Nom</label><input name="name" required defaultValue={edit?.name}/><label>Catégorie</label><select name="category_id" required defaultValue={edit?.category_id??''}><option value="" disabled>Choisir</option>{data.categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select><label>Prix en DT</label><input name="price" type="number" min="0" max="10000" step="0.001" required defaultValue={edit?edit.price_millimes/1000:''}/><label>Poste de préparation</label><select name="station" defaultValue={edit?.station??'kitchen'}><option value="kitchen">Cuisine</option><option value="bar">Bar</option></select><label>Description</label><textarea name="description" defaultValue={edit?.description??''}/><label className="row">Disponible<input style={{width:'auto'}} type="checkbox" name="available" defaultChecked={edit?Boolean(edit.available):true}/></label><button disabled={busy||!data.categories.length}>Enregistrer</button></form></section></div><section className="panel"><h2>Produits et options</h2>{data.products.map(p=><article className="panel stack" key={p.id}><div className="row"><div><strong>{p.name}</strong><p>{money(p.price_millimes)} · {p.available?'Disponible':'Masqué'} · {p.station==='bar'?'Bar':'Cuisine'}</p></div><button className="secondary" onClick={()=>setEdit(p)}>Modifier</button></div><ProductOptions productId={p.id} options={p.options??[]} groups={p.option_groups??[]} token={token} onChange={()=>void refresh()}/></article>)}</section></div>}
- {tab==='Tables & QR'&&<><FloorLayout enabled={data.floor_plan_enabled} tables={data.tables} zones={data.zones} branches={data.branches} onAction={act}/><section className="panel"><h2>Créer une table</h2><form className="row" onSubmit={e=>{e.preventDefault();const form=e.currentTarget;const f=new FormData(form);void act('/business/tables','POST',{name:f.get('name'),branch_id:f.get('branch_id')?Number(f.get('branch_id')):null}).then(ok=>{if(ok)form.reset()})}}><input required name="name" placeholder="Table 4" maxLength={60}/><select name="branch_id"><option value="">Restaurant (global)</option>{data.branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select><button disabled={busy}>Ajouter</button></form></section><div className="grid">{data.tables.map(t=>{const link=menuUrl(clientAppUrl,t.qr_token).href;return <article key={t.id} className="panel stack"><div className="row"><h3>{t.name}</h3><span className="pill">{t.visit_id?'Session active / à fermer':'Fermée'}</span></div><label>Succursale<select value={t.branch_id??''} disabled={busy||Boolean(t.visit_id)} onChange={e=>void act(`/business/tables/${t.id}/branch`,'PATCH',{branch_id:e.target.value?Number(e.target.value):null})}><option value="">Restaurant (global)</option>{data.branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>{pins[t.id]&&t.visit_id&&<div className="success">PIN à transmettre : <strong>{pins[t.id]}</strong></div>}<div className="row"><a className="action secondary" href={link} target="_blank" rel="noreferrer">Ouvrir menu</a><a className="action secondary" href={'/qr.html?t='+encodeURIComponent(t.qr_token)} target="_blank" rel="noreferrer">QR Code</a></div>{t.visit_id?<button disabled={busy} onClick={async()=>{if(await act('/business/tables/'+t.id+'/close','POST'))setPins(p=>({...p,[t.id]:''}))}}>Fermer la session</button>:<button disabled={busy} onClick={()=>open(t.id)}>Ouvrir la session (4 h)</button>}<small>Le PIN est affiché une fois.</small></article>})}</div></>}
- {tab==='Paramètres'&&<section className="panel"><h2>Personnalisation et commandes</h2><form className="stack" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);void act('/business/settings','PATCH',{name:f.get('name'),color:f.get('color'),auto_accept:f.get('auto')==='on'})}}><label>Nom du restaurant</label><input name="name" required defaultValue={data.restaurant.name}/><label>Couleur principale</label><input type="color" name="color" defaultValue={data.restaurant.color}/><label className="row">Acceptation automatique des commandes<input style={{width:'auto'}} type="checkbox" name="auto" defaultChecked={Boolean(data.restaurant.auto_accept)}/></label><button disabled={busy}>Enregistrer</button></form></section>}</>}</main>
+ {tab==='Menu'&&<div className="split">
+  <div>
+   <section className="panel">
+    <h2>{t('categories')}</h2>
+    <form className="row" onSubmit={simple('/business/categories')}>
+     <input name="name" placeholder={t('newCategory')} required maxLength={100}/>
+     <button disabled={busy}>{t('add')}</button>
+    </form>
+    <p>{data.categories.map(c=>c.name).join(' · ')}</p>
+   </section>
+   <section className="panel">
+    <div className="row"><h2>{edit?t('editProduct'):t('newProduct')}</h2>{edit&&<button className="secondary" onClick={()=>setEdit(null)}>{t('cancelEdit')}</button>}</div>
+    <form key={edit?.id??'new'} className="stack" onSubmit={saveProduct}>
+     <label>{t('name')}</label><input name="name" required defaultValue={edit?.name}/>
+     <label>{t('category')}</label><select name="category_id" required defaultValue={edit?.category_id??''}><option value="" disabled>{t('choose')}</option>{data.categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>
+     <label>{t('priceDt')}</label><input name="price" type="number" min="0" max="10000" step="0.001" required defaultValue={edit?edit.price_millimes/1000:''}/>
+     <label>{t('prepStation')}</label><select name="station" defaultValue={edit?.station??'kitchen'}><option value="kitchen">{t('kitchen')}</option><option value="bar">{t('bar')}</option></select>
+     <label>{t('description')}</label><textarea name="description" defaultValue={edit?.description??''}/>
+     <label className="row">{t('available')}<input style={{width:'auto'}} type="checkbox" name="available" defaultChecked={edit?Boolean(edit.available):true}/></label>
+     <button disabled={busy||!data.categories.length}>{t('save')}</button>
+    </form>
+   </section>
+  </div>
+  <section className="panel">
+   <h2>{t('productsOptions')}</h2>
+   {data.products.map(p=><article className="panel stack" key={p.id}>
+    <div className="row"><div><strong>{p.name}</strong><p>{money(p.price_millimes)} · {p.available?t('available'):t('hidden')} · {t(p.station==='bar'?'bar':'kitchen')}</p></div><button className="secondary" onClick={()=>setEdit(p)}>{t('editProduct')}</button></div>
+    <ProductOptions productId={p.id} options={p.options??[]} groups={p.option_groups??[]} token={token} onChange={()=>void refresh()}/>
+   </article>)}
+  </section>
+ </div>}
+ {tab==='Tables & QR'&&<>
+  <FloorLayout enabled={data.floor_plan_enabled} tables={data.tables} zones={data.zones} branches={data.branches} onAction={act}/>
+  <section className="panel">
+   <h2>{t('createTable')}</h2>
+   <form className="row" onSubmit={e=>{e.preventDefault();const form=e.currentTarget;const f=new FormData(form);void act('/business/tables','POST',{name:f.get('name'),branch_id:f.get('branch_id')?Number(f.get('branch_id')):null}).then(ok=>{if(ok)form.reset()})}}>
+    <input required name="name" placeholder={t('tablePlaceholder')} maxLength={60}/>
+    <select name="branch_id"><option value="">{t('tableGlobal')}</option>{data.branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select>
+    <button disabled={busy}>{t('add')}</button>
+   </form>
+  </section>
+  <div className="grid">{data.tables.map(table=>{const link=menuUrl(clientAppUrl,table.qr_token).href;return <article key={table.id} className="panel stack">
+   <div className="row"><h3>{table.name}</h3><span className="pill">{table.visit_id?t('sessionOpen'):t('sessionClosed')}</span></div>
+   <label>{t('branch')}<select value={table.branch_id??''} disabled={busy||Boolean(table.visit_id)} onChange={e=>void act(`/business/tables/${table.id}/branch`,'PATCH',{branch_id:e.target.value?Number(e.target.value):null})}><option value="">{t('tableGlobal')}</option>{data.branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>
+   {pins[table.id]&&table.visit_id&&<div className="success">{t('pinShare')} <strong>{pins[table.id]}</strong></div>}
+   <div className="row"><a className="action secondary" href={link} target="_blank" rel="noreferrer">{t('openMenu')}</a><a className="action secondary" href={'/qr.html?t='+encodeURIComponent(table.qr_token)} target="_blank" rel="noreferrer">{t('qrCode')}</a></div>
+   {table.visit_id?<button disabled={busy} onClick={async()=>{if(await act('/business/tables/'+table.id+'/close','POST'))setPins(p=>({...p,[table.id]:''}))}}>{t('closeTableSession')}</button>:<button disabled={busy} onClick={()=>open(table.id)}>{t('openTableSession')}</button>}
+   <small>{t('pinShownOnce')}</small>
+  </article>})}</div>
+ </>}
+ {tab==='Paramètres'&&<section className="panel"><h2>{t('customization')}</h2><form className="stack" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);void act('/business/settings','PATCH',{name:f.get('name'),color:f.get('color'),auto_accept:f.get('auto')==='on'})}}>
+  <label>{t('restaurantName')}</label><input name="name" required defaultValue={data.restaurant.name}/>
+  <label>{t('primaryColor')}</label><input type="color" name="color" defaultValue={data.restaurant.color}/>
+  <label className="row">{t('autoAccept')}<input style={{width:'auto'}} type="checkbox" name="auto" defaultChecked={Boolean(data.restaurant.auto_accept)}/></label>
+  <button disabled={busy}>{t('saveSettings')}</button>
+ </form></section>}</>}</main>
 }
 
 export default function App(){return <BusinessLocaleProvider><AppContent/></BusinessLocaleProvider>}
