@@ -6,8 +6,8 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 
 - **Objective:** Continue the user-authorized autonomous roadmap toward a release candidate, preserving existing work and stopping at protected infrastructure or production boundaries.
 - **Branch:** `feature/pack-10-advanced-restaurant-features`
-- **Code base before the current connectivity-status slice:** `d2be168` (`Localize Business menu and invitation screens`), preserving Pack 09 and prior Pack 10 commits.
-- **Working tree after the current slice:** Business and Client connectivity status localization and related roadmap/checkpoint records are modified; the unrelated local `business-app/vite.demo.config.mts` must never be staged.
+- **Code base before the current audit-label localization slice:** `be2d102` (`Localize offline connectivity status`), preserving Pack 09 and prior Pack 10 commits.
+- **Working tree after the current slice:** Business financial-audit labels/role rendering and roadmap/checkpoint records are modified; the unrelated local `business-app/vite.demo.config.mts` must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
 
 ## Pack 07 progress
@@ -70,13 +70,15 @@ Commit `aae2559` adds a 1–5 rating after a dine-in order is served, authorized
 
 The feedback rating is stored against the order ID only to enforce one response per order; it is pseudonymous rather than fully anonymous. The Business App shows 30-day aggregate ratings and counts, not individual orders or respondents.
 
+The Financial Audit view localizes known event labels and employee-role codes across French, English, and Arabic. Unknown event names remain displayed as provided by the server; event storage and authorization are unchanged.
+
 Business locale changes add `business-app/src/i18n.tsx` and `business-app/src/locale-context.ts`; a locale picker is available at login and authenticated shells. Locale preference is stored in localStorage only. Arabic changes the root document direction; it does not translate restaurant-authored content or the older operation, finance, and admin subviews.
 
-Business, Client, and Admin production builds passed after the localization slices. Full ESLint scripts for all three apps passed after the current connectivity-status changes. `git diff --check` is run for the current checkpoint. No backend code changed in the latest slice; Laravel tests, MariaDB, and browser verification are not applicable or were not run. Earlier PHP runtime limitations remain documented above. No protected database or production-like restaurant records were accessed.
+Business, Client, and Admin production builds passed after the localization slices. Full ESLint scripts for all three apps passed after the audit-label localization slice. `git diff --check` is run for the current checkpoint. No backend code changed in the latest slice; Laravel tests, MariaDB, and browser verification are not applicable or were not run. Earlier PHP runtime limitations remain documented above. No protected database or production-like restaurant records were accessed.
 
 ## Next concrete actions
 
-1. Review Pack 10 against its remaining policy-dependent requirements and select the next independent, policy-neutral implementation or verification slice.
+1. Inspect the existing waiter-call/customer-request flow for a policy-neutral usability or reliability improvement; do not add external notification delivery or define privacy/retention policy.
 2. Continue with independent Pack 10 slices while documenting policy-dependent blockers; keep all new migrations unapplied and do not access protected databases.
 
 ## Resume rules

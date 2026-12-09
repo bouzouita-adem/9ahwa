@@ -13,7 +13,12 @@ const labels:Record<string,string>={
  manager_activated:'eventManager',pack05_financial_activated:'eventPack05',
 }
 const movementLabels:Record<string,string>={deposit:'deposit',expense:'expense',withdrawal:'withdrawal',transfer:'transfer'}
+const roleLabels:Record<string,string>={owner:'role_owner',manager:'role_manager',cashier:'role_cashier',waiter:'role_waiter',kitchen:'role_kitchen',bar:'role_bar'}
 type Translator=(key:string,values?:Record<string,string|number>)=>string
+function roleName(role:unknown,t:Translator):string{
+ const value=typeof role==='string'?role:''
+ return roleLabels[value]?t(roleLabels[value]):value
+}
 function description(event:Event,t:Translator):string{
  const d=event.details
  switch(event.event_type){
@@ -23,8 +28,8 @@ function description(event:Event,t:Translator):string{
    return [context,d.method==='cash'?t('paymentCash'):t('paymentCard'),event.subject_id?t('reference',{id:event.subject_id}):''].filter(Boolean).join(' · ')
   }
   case 'business_day_closed':return `${String(d.business_date??'')} · ${d.has_discrepancy?t('discrepancy'):t('noDiscrepancy')}`
-  case 'approval_pin_set':return `PIN d’approbation configuré${event.subject_name?` pour ${event.subject_name}`:''}`
-  case 'employee_role_changed':return `${event.subject_name??t('employee',{id:String(d.employee_id??'')})} · ${String(d.from_role??t('newRole'))} → ${String(d.to_role??'')}`
+  case 'approval_pin_set':return event.subject_name??t('employee',{id:String(event.subject_id??'')})
+  case 'employee_role_changed':return `${event.subject_name??t('employee',{id:String(d.employee_id??'')})} · ${roleName(d.from_role,t)||t('newRole')} → ${roleName(d.to_role,t)}`
   case 'employee_status_changed':return `${event.subject_name??t('employee',{id:String(d.employee_id??'')})} · ${d.is_active?t('enabled'):t('disabled')}`
   case 'approval_policy_changed':return `${money(Number(d.from_threshold_millimes??0))} → ${money(Number(d.to_threshold_millimes??0))}`
   case 'closing_cutoff_changed':return `${String(d.from??'')} → ${String(d.to??'')}`
