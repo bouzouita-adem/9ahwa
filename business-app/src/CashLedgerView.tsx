@@ -1,14 +1,14 @@
 import {useCallback,useEffect,useRef,useState} from 'react'
 import type {FormEvent} from 'react'
 import {api,errorText,money} from './api'
+import {useBusinessLocale} from './locale-context'
 
 type Drawer={id:number;name:string;is_default:boolean|number;active:boolean|number;balance_millimes:number}
 type Movement={id:number;kind:string;amount_millimes:number;category:string|null;reason:string;created_at:string;employee:string;approver:string|null;source:string|null;target:string|null}
 type Approver={id:number;name:string;role:string}
 type Overview={drawers:Drawer[];movements:Movement[];approvers:Approver[];approval_threshold_millimes:number;pack05_financial_active:boolean|number;eligible_manager_count:number}
 type Props={token:string;role:string}
-const kindNames:Record<string,string>={deposit:'Apport de fonds',expense:'Dépense',withdrawal:'Retrait',transfer:'Transfert entre caisses'}
-const categories:Record<string,string>={supplies:'Fournitures',maintenance:'Maintenance',utilities:'Charges',other:'Autre'}
+const categories:Record<string,string>={supplies:'supplies',maintenance:'maintenance',utilities:'utilities',other:'other'}
 function toMillimes(raw:string):number|null{
  const normalized=raw.trim().replace(',','.')
  if(!/^\d+(?:\.\d{1,3})?$/.test(normalized))return null
@@ -17,6 +17,7 @@ function toMillimes(raw:string):number|null{
  return Number.isSafeInteger(value)&&value>=1&&value<=100_000_000?value:null
 }
 export default function CashLedgerView({token,role}:Props){
+ const {t,locale}=useBusinessLocale()
  const [data,setData]=useState<Overview|null>(null)
  const [error,setError]=useState('')
  const [notice,setNotice]=useState('')
@@ -41,7 +42,7 @@ export default function CashLedgerView({token,role}:Props){
   try{const result=await api<Overview>('/business/cash/overview','GET',undefined,token);setData(result);setThreshold(current=>current===''?String(result.approval_threshold_millimes/1000).replace('.',','):current)}
   catch(e){setError(errorText(e))}
  },[token])
- useEffect(()=>{void refresh();const timer=setInterval(()=>void refresh(),10000);return()=>clearInterval(timer)},[refresh])
+ useEffect(()=>{const initial=window.setTimeout(()=>void refresh(),0);const timer=setInterval(()=>void refresh(),10000);return()=>{window.clearTimeout(initial);clearInterval(timer)}},[refresh])
  const drawers=data?.drawers.filter(d=>Boolean(d.active))??[]
  const src=Number(source)||drawers[0]?.id||0
  const possibleTargets=kind==='transfer'?drawers.filter(d=>d.id!==src):drawers
@@ -51,114 +52,114 @@ export default function CashLedgerView({token,role}:Props){
  async function setMyApprovalPin(e:FormEvent<HTMLFormElement>){
   e.preventDefault();setBusy(true);setError('');setNotice('')
   try{await api('/business/cash/approval-pin','POST',{current_password:pinPassword,approval_pin:newPin},token)
-   setPinPassword('');setNewPin('');await refresh();setNotice('PIN manager configuré.')
+   setPinPassword('');setNewPin('');await refresh();setNotice(t('pinConfigured'))
   }catch(e){setError(errorText(e))}finally{setBusy(false)}
  }
  async function saveApprovalPolicy(e:FormEvent<HTMLFormElement>){
   e.preventDefault();const millimes=toMillimes(threshold)
-  if(millimes===null&&threshold.trim()!=='0'){setError('Seuil invalide.');return}
+  if(millimes===null&&threshold.trim()!=='0'){setError(t('invalidThreshold'));return}
   setBusy(true);setError('');setNotice('')
-  try{await api('/business/cash/approval-policy','PATCH',{approval_threshold_millimes:millimes??0},token);await refresh();setNotice('Seuil d’approbation enregistré.')}
+  try{await api('/business/cash/approval-policy','PATCH',{approval_threshold_millimes:millimes??0},token);await refresh();setNotice(t('thresholdSaved'))}
   catch(e){setError(errorText(e))}finally{setBusy(false)}
  }
  async function activatePack05(e:FormEvent<HTMLFormElement>){
   e.preventDefault();setBusy(true);setError('');setNotice('')
-  try{await api('/business/pack05/activate','POST',{current_password:activationPassword},token);setActivationPassword('');await refresh();setNotice('Pack 05 activé pour cet établissement.')}
+  try{await api('/business/pack05/activate','POST',{current_password:activationPassword},token);setActivationPassword('');await refresh();setNotice(t('pack05Activated'))}
   catch(e){setError(errorText(e))}finally{setBusy(false)}
  }
  async function addDrawer(e:FormEvent<HTMLFormElement>){
   e.preventDefault();if(!newDrawer.trim())return
   setBusy(true);setError('');setNotice('')
-  try{await api('/business/cash/drawers','POST',{name:newDrawer.trim()},token);setNewDrawer('');await refresh();setNotice('Caisse créée.')}
+  try{await api('/business/cash/drawers','POST',{name:newDrawer.trim()},token);setNewDrawer('');await refresh();setNotice(t('drawerCreated'))}
   catch(e){setError(errorText(e))}finally{setBusy(false)}
  }
  async function addMovement(e:FormEvent<HTMLFormElement>){
   e.preventDefault()
   const millimes=toMillimes(amount)
-  if(millimes===null){setError('Montant positif en DT (3 décimales maximum, 100 000 DT maximum).');return}
+  if(millimes===null){setError(t('invalidAmount'));return}
   const payload={kind,source_drawer_id:kind==='deposit'?null:src,target_drawer_id:['deposit','transfer'].includes(kind)?dst:null,
    amount_millimes:millimes,category:kind==='expense'?category:null,reason:reason.trim(),
    ...(needsApproval?{approver_id:Number(approverId),approval_pin:approvalPin}:{})}
   if(!payload.reason||payload.reason.length<3||!src&&!['deposit'].includes(kind)||!dst&&['deposit','transfer'].includes(kind)){
-   setError('Complétez le motif et choisissez les caisses.');return
+   setError(t('completeMovement'));return
   }
-  if(kind==='transfer'&&src===dst){setError('Le transfert doit utiliser deux caisses distinctes.');return}
+  if(kind==='transfer'&&src===dst){setError(t('distinctDrawers'));return}
   const fingerprint=JSON.stringify(payload)
   if(!pending.current||pending.current.fingerprint!==fingerprint)pending.current={fingerprint,id:crypto.randomUUID()}
   setBusy(true);setError('');setNotice('')
   try{
    const result=await api<{duplicate:boolean}>('/business/cash/movements','POST',{...payload,request_id:pending.current.id},token)
    pending.current=null;setAmount('');setReason('');setApprovalPin('');await refresh()
-   setNotice(result.duplicate?'Opération déjà enregistrée (pas de doublon).':'Mouvement enregistré.')
+   setNotice(result.duplicate?t('movementDuplicate'):t('movementSaved'))
   }catch(e){setApprovalPin('');setError(errorText(e))}finally{setBusy(false)}
  }
  return <section className="stack">
   <div className="panel">
-   <div className="row"><h2>Caisses & mouvements d’espèces</h2><small>Rafraîchissement toutes les 10 s</small></div>
-   <p>Soldes théoriques cumulés : recettes en espèces, apports, dépenses, retraits et transferts. Les paiements par TPE ne rentrent pas dans les espèces.</p>
+   <div className="row"><h2>{t('cashTitle')}</h2><small>{t('refresh10')}</small></div>
+   <p>{t('cashDescription')}</p>
    {error&&<div className="error" role="alert">{error}</div>}
    {notice&&<div className="success">{notice}</div>}
    <div className="grid">{(data?.drawers??[]).map(d=><article key={d.id} className="panel">
-    <small>{d.is_default?'Caisse principale':'Caisse supplémentaire'}</small>
+    <small>{d.is_default?t('mainDrawer'):t('extraDrawer')}</small>
     <h3>{d.name}</h3><div className="metric">{money(d.balance_millimes)}</div>
-    <small>Solde calculé, à comparer au comptage réel.</small>
+    <small>{t('balanceCompare')}</small>
    </article>)}</div>
-   {!data&&<p>Chargement des caisses…</p>}
+   {!data&&<p>{t('loadingCash')}</p>}
   </div>
   {['owner','manager'].includes(role)&&<section className="panel stack">
-   <h2>Mon PIN d’approbation</h2>
+   <h2>{t('pinTitle')}</h2>
    <form className="row" onSubmit={e=>void setMyApprovalPin(e)}>
-    <label>Mot de passe actuel<input type="password" autoComplete="current-password" required value={pinPassword} onChange={e=>setPinPassword(e.target.value)}/></label>
-    <label>Nouveau PIN à 6 chiffres<input type="password" inputMode="numeric" autoComplete="new-password" pattern="[0-9]{6}" maxLength={6} required value={newPin} onChange={e=>setNewPin(e.target.value)}/></label>
-    <button disabled={busy}>Enregistrer le PIN</button>
+    <label>{t('currentPassword')}<input type="password" autoComplete="current-password" required value={pinPassword} onChange={e=>setPinPassword(e.target.value)}/></label>
+    <label>{t('newPin')}<input type="password" inputMode="numeric" autoComplete="new-password" pattern="[0-9]{6}" maxLength={6} required value={newPin} onChange={e=>setNewPin(e.target.value)}/></label>
+    <button disabled={busy}>{t('savePin')}</button>
    </form>
   </section>}
   {isOwner&&<section className="panel stack">
-   <h2>Pack 05 — Approbations financières</h2>
-   {data?.pack05_financial_active?<div className="success">Pack 05 est actif. Les approbations suivent le seuil configuré.</div>:<><p>Pack 05 est inactif. Le workflow de caisse Pack 04 continue. L’activation exige un manager distinct ayant accepté son invitation et configuré son PIN.</p>
-    {Number(data?.eligible_manager_count??0)===0?<div className="error">Aucun manager éligible. Invitez un manager dans l’onglet Équipe, puis demandez-lui d’accepter le lien et de configurer ses identifiants.</div>:<form className="row" onSubmit={e=>void activatePack05(e)}><label>Votre mot de passe propriétaire<input type="password" autoComplete="current-password" required value={activationPassword} onChange={e=>setActivationPassword(e.target.value)}/></label><button disabled={busy}>Activer Pack 05</button></form>}
+   <h2>{t('pack05Approvals')}</h2>
+   {data?.pack05_financial_active?<div className="success">{t('pack05Active')}</div>:<><p>{t('pack05Inactive')}</p>
+    {Number(data?.eligible_manager_count??0)===0?<div className="error">{t('noEligibleManager')}</div>:<form className="row" onSubmit={e=>void activatePack05(e)}><label>{t('ownerPassword')}<input type="password" autoComplete="current-password" required value={activationPassword} onChange={e=>setActivationPassword(e.target.value)}/></label><button disabled={busy}>{t('activatePack05')}</button></form>}
    </>}
-   <p>{data?.eligible_manager_count??0} manager(s) actif(s) avec invitation acceptée et PIN configuré.</p>
+   <p>{t('managerCount',{count:data?.eligible_manager_count??0})}</p>
   </section>}
   {isOwner&&<section className="panel stack">
-   <h2>Seuil d’approbation</h2>
-   <p>Zéro exige une approbation pour chaque dépense, retrait et transfert.</p>
+   <h2>{t('approvalThreshold')}</h2>
+   <p>{t('zeroThreshold')}</p>
    <form className="row" onSubmit={e=>void saveApprovalPolicy(e)}>
-    <label>Seuil (DT)<input inputMode="decimal" value={threshold} onChange={e=>setThreshold(e.target.value)} required/></label>
-    <button disabled={busy}>Enregistrer le seuil</button>
+    <label>{t('threshold')}<input inputMode="decimal" value={threshold} onChange={e=>setThreshold(e.target.value)} required/></label>
+    <button disabled={busy}>{t('saveThreshold')}</button>
    </form>
   </section>}
   {canInitiate&&<div className="split">
    <section className="panel">
-    <h2>Nouveau mouvement</h2>
+    <h2>{t('newMovement')}</h2>
     <form className="stack" onSubmit={e=>void addMovement(e)}>
-     <label>Type d’opération</label>
-     <select value={kind} onChange={e=>{setKind(e.target.value);setSource('');setTarget('')}}>{Object.entries(kindNames).filter(([value])=>isOwner||value!=='deposit').map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>
-     {kind!=='deposit'&&<><label>Caisse source</label><select value={src||''} onChange={e=>{setSource(e.target.value);setTarget('')}}>{drawers.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></>}
-     {['deposit','transfer'].includes(kind)&&<><label>Caisse destination</label><select value={dst||''} onChange={e=>setTarget(e.target.value)}>{possibleTargets.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></>}
-     {kind==='expense'&&<><label>Catégorie</label><select value={category} onChange={e=>setCategory(e.target.value)}>{Object.entries(categories).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></>}
-     <label>Montant (DT)</label><input type="text" inputMode="decimal" placeholder="30,000" value={amount} onChange={e=>setAmount(e.target.value)} required maxLength={12}/>
-     <label>Motif</label><input value={reason} onChange={e=>setReason(e.target.value)} required minLength={3} maxLength={255} placeholder="Pourquoi ce mouvement ?"/>
-     {needsApproval&&<><label>Manager approbateur</label><select required value={approverId} onChange={e=>setApproverId(e.target.value)}><option value="">Choisir un approbateur</option>{(data?.approvers??[]).map(person=><option key={person.id} value={person.id}>{person.name}</option>)}</select>{!data?.approvers.length&&<div className="error">Aucun approbateur distinct avec PIN. Demandez à un autre propriétaire ou à un manager autorisé de configurer son PIN.</div>}<label>PIN manager</label><input type="password" inputMode="numeric" autoComplete="off" pattern="[0-9]{6}" maxLength={6} required value={approvalPin} onChange={e=>setApprovalPin(e.target.value)}/></>}
-     <button disabled={busy||!data||!drawers.length}>Enregistrer le mouvement</button>
+     <label>{t('operationType')}</label>
+     <select value={kind} onChange={e=>{setKind(e.target.value);setSource('');setTarget('')}}>{['deposit','expense','withdrawal','transfer'].filter(value=>isOwner||value!=='deposit').map(value=><option key={value} value={value}>{t(value)}</option>)}</select>
+     {kind!=='deposit'&&<><label>{t('sourceDrawer')}</label><select value={src||''} onChange={e=>{setSource(e.target.value);setTarget('')}}>{drawers.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></>}
+     {['deposit','transfer'].includes(kind)&&<><label>{t('targetDrawer')}</label><select value={dst||''} onChange={e=>setTarget(e.target.value)}>{possibleTargets.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></>}
+     {kind==='expense'&&<><label>{t('category')}</label><select value={category} onChange={e=>setCategory(e.target.value)}>{Object.entries(categories).map(([value,key])=><option key={value} value={value}>{t(key)}</option>)}</select></>}
+     <label>{t('amount')}</label><input type="text" inputMode="decimal" placeholder="30,000" value={amount} onChange={e=>setAmount(e.target.value)} required maxLength={12}/>
+     <label>{t('reason')}</label><input value={reason} onChange={e=>setReason(e.target.value)} required minLength={3} maxLength={255} placeholder={t('reasonPlaceholder')}/>
+     {needsApproval&&<><label>{t('approver')}</label><select required value={approverId} onChange={e=>setApproverId(e.target.value)}><option value="">{t('chooseApprover')}</option>{(data?.approvers??[]).map(person=><option key={person.id} value={person.id}>{person.name}</option>)}</select>{!data?.approvers.length&&<div className="error">{t('noApprover')}</div>}<label>{t('managerPin')}</label><input type="password" inputMode="numeric" autoComplete="off" pattern="[0-9]{6}" maxLength={6} required value={approvalPin} onChange={e=>setApprovalPin(e.target.value)}/></>}
+     <button disabled={busy||!data||!drawers.length}>{t('saveMovement')}</button>
     </form>
-    <p><small>{!data?.pack05_financial_active?'Pack 04 est actif jusqu’à activation explicite de Pack 05.':data.approval_threshold_millimes===0?'Une personne distincte doit approuver chaque dépense, retrait ou transfert.':'Les dépenses, retraits et transferts atteignant le seuil configuré exigent une approbation manager.'}</small></p>
+    <p><small>{!data?.pack05_financial_active?t('pack04ActiveMessage'):data.approval_threshold_millimes===0?t('separateApproval'):t('thresholdApprovalMessage')}</small></p>
    </section>
-   {isOwner&&<section className="panel"><h2>Nouvelle caisse</h2>
+   {isOwner&&<section className="panel"><h2>{t('newDrawer')}</h2>
     <form className="stack" onSubmit={e=>void addDrawer(e)}>
-     <label>Nom de la caisse</label>
+     <label>{t('drawerName')}</label>
      <input value={newDrawer} onChange={e=>setNewDrawer(e.target.value)} maxLength={80} required placeholder="Caisse Terrasse"/>
-     <button disabled={busy}>Créer la caisse</button>
+     <button disabled={busy}>{t('createDrawer')}</button>
     </form>
-    <p>Maximum 20 caisses. Affectez la caisse choisie au paiement en espèces dans l’onglet « Caisse ».</p>
-    <p><small>Les apports de monnaie ne sont pas des ventes. Les transferts n’ajoutent pas de revenu.</small></p>
+    <p>{t('maxDrawers')}</p>
+    <p><small>{t('noSalesTransfers')}</small></p>
    </section>}
   </div>}
-  <section className="panel"><h2>50 derniers mouvements</h2>
-   {!data?.movements.length&&<p>Aucun mouvement pour le moment.</p>}
+  <section className="panel"><h2>{t('lastMovements')}</h2>
+   {!data?.movements.length&&<p>{t('noMovements')}</p>}
    {data?.movements.map(m=><div key={m.id} className="row line">
-    <div><strong>{kindNames[m.kind]??m.kind}</strong><p>{m.reason}{m.category?` · ${categories[m.category]??m.category}`:''}</p>
-     <small>{m.source??'Extérieur'} → {m.target??'Extérieur'} · Par {m.employee}{m.approver?' · Approuvé par '+m.approver:''} · {new Date(m.created_at).toLocaleString('fr-TN')}</small>
+    <div><strong>{t(m.kind)}</strong><p>{m.reason}{m.category?` · ${t(categories[m.category]??m.category)}`:''}</p>
+     <small>{m.source??t('external')} → {m.target??t('external')} · {t('by')} {m.employee}{m.approver?` · ${t('approvedBy')} ${m.approver}`:''} · {new Date(m.created_at).toLocaleString(locale==='fr'?'fr-TN':locale==='ar'?'ar-TN':'en-GB')}</small>
     </div><strong>{money(m.amount_millimes)}</strong>
    </div>)}
   </section>
