@@ -65,6 +65,8 @@ Cloud synchronization, durable sync event protocol, installation identity, confl
 
 The QR Client mobile header now wraps its table and language controls at narrow widths, and long restaurant names can wrap within the brand area. Client build and ESLint passed for this CSS-only improvement; browser visual verification remains pending.
 
+The QR entry field and in-session service PIN now have explicit label-to-control associations for assistive technology. Client build and ESLint passed; visual/browser accessibility checks remain pending.
+
 ## Pack 11 — Quality, security, and release preparation
 
 **Status: planned.** Complete regression/browser/MariaDB compatibility and concurrency, authorization/tenant isolation, performance/reliability, reconciliation, backup/restore, printer simulation, offline recovery, installation/admin documentation, and release-candidate checks. Existing environment blockers must be resolved before making a release-candidate verification claim.
