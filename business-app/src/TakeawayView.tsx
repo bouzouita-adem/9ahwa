@@ -2,14 +2,24 @@ import {useCallback,useEffect,useRef,useState} from 'react'
 import type {FormEvent} from 'react'
 import {api,errorText,money} from './api'
 
-type Option={id:number;name:string;price_delta_millimes:number}
-type Product={id:number;name:string;category_name:string;price_millimes:number;station:'kitchen'|'bar';options:Option[]}
+type Option={id:number;group_id:number|null;group_name?:string|null;name:string;price_delta_millimes:number}
+type OptionGroup={id:number;name:string;selection_mode:'single'|'multiple';min_selections:number;max_selections:number|null;options:Option[]}
+type Product={id:number;name:string;category_name:string;price_millimes:number;station:'kitchen'|'bar';options:Option[];option_groups:OptionGroup[]}
 type Item={id:number;name:string;quantity:number;unit_millimes:number;station:'kitchen'|'bar';prep_status:string;selected_options:Option[]}
 type Order={id:number;pickup_number:number;payment_mode:string;status:string;total_millimes:number;created_at:string;items:Item[];payments:{paid_millimes:number;due_millimes:number}}
 type Drawer={id:number;name:string;is_default:boolean|number}
 type Snapshot={role:string;payment_mode:'pay_before_preparation'|'pay_at_pickup';products:Product[];orders:Order[];cash_drawers:Drawer[]}
 type Selection={quantity:string;optionIds:number[]}
 type Props={token:string;role:string}
+function groupCount(group:OptionGroup,ids:number[]):number{return group.options.filter(option=>ids.includes(option.id)).length}
+function selectionIssue(product:Product,ids:number[]):string{
+ for(const group of product.option_groups??[]){const count=groupCount(group,ids)
+  if(count<group.min_selections)return `Choisissez au moins ${group.min_selections} option(s) dans « ${group.name} ».`
+  if(group.max_selections!==null&&count>group.max_selections)return `Choisissez au plus ${group.max_selections} option(s) dans « ${group.name} ».`
+  if(group.selection_mode==='single'&&count>1)return `Choisissez une seule option dans « ${group.name} ».`
+ }
+ return ''
+}
 const modeLabel={pay_before_preparation:'Paiement avant préparation',pay_at_pickup:'Paiement au retrait'}
 const stateLabel:Record<string,string>={created:'Créée',accepted:'Acceptée',preparing:'En préparation',ready:'Prête',handed_over:'Remise',cancelled:'Annulée'}
 
@@ -45,14 +55,24 @@ export default function TakeawayView({token,role}:Props){
  function toggleProduct(productId:number){
   setSelection(current=>{const next={...current};if(next[productId])delete next[productId];else next[productId]={quantity:'1',optionIds:[]};return next})
  }
- function toggleOption(productId:number,optionId:number){
-  setSelection(current=>{const selected=current[productId];if(!selected)return current
-   const optionIds=selected.optionIds.includes(optionId)?selected.optionIds.filter(id=>id!==optionId):[...selected.optionIds,optionId]
-   return {...current,[productId]:{...selected,optionIds}}
-  })
+ function toggleOption(productId:number,optionId:number,group?:OptionGroup){
+  const selected=selection[productId];if(!selected)return
+  if(group?.selection_mode==='single'){
+   const optionIds=selected.optionIds.filter(id=>!group.options.some(option=>option.id===id))
+   if(!selected.optionIds.includes(optionId))optionIds.push(optionId)
+   setSelection(current=>({...current,[productId]:{...current[productId],optionIds}}));return
+  }
+  if(group?.max_selections!==null&&group?.max_selections!==undefined&&!selected.optionIds.includes(optionId)
+   &&groupCount(group,selected.optionIds)>=group.max_selections){setError(`Choisissez au plus ${group.max_selections} option(s) dans « ${group.name} ».`);return}
+  const optionIds=selected.optionIds.includes(optionId)?selected.optionIds.filter(id=>id!==optionId):[...selected.optionIds,optionId]
+  setSelection(current=>({...current,[productId]:{...current[productId],optionIds}}))
  }
  async function createOrder(event:FormEvent<HTMLFormElement>){
   event.preventDefault();if(!snapshot)return
+  for(const [productId,value] of Object.entries(selection)){
+   const product=snapshot.products.find(item=>item.id===Number(productId));if(!product)continue
+   const issue=selectionIssue(product,value.optionIds);if(issue){setError(`${product.name} : ${issue}`);return}
+  }
   const items=Object.entries(selection).map(([productId,value])=>({product_id:Number(productId),quantity:Number(value.quantity),option_ids:value.optionIds}))
   const payload={items};const fingerprint=JSON.stringify(payload)
   if(createRequest.current?.fingerprint!==fingerprint)createRequest.current={fingerprint,requestId:crypto.randomUUID()}
@@ -91,7 +111,12 @@ export default function TakeawayView({token,role}:Props){
     <div className="grid">{snapshot.products.map(product=>{const chosen=selection[product.id];return <article className="panel stack" key={product.id}>
      <label className="row"><span><strong>{product.name}</strong><small className="block">{product.category_name} · {product.station==='bar'?'Bar':'Cuisine'} · {money(product.price_millimes)}</small></span><input aria-label={`Ajouter ${product.name}`} type="checkbox" style={{width:'auto'}} checked={Boolean(chosen)} onChange={()=>toggleProduct(product.id)}/></label>
      {chosen&&<><label>Quantité<input type="number" min="1" max="99" value={chosen.quantity} onChange={event=>setSelection(current=>({...current,[product.id]:{...current[product.id],quantity:event.target.value}}))}/></label>
-      {product.options.map(option=><label className="row" key={option.id}><span>{option.name} · +{money(option.price_delta_millimes)}</span><input style={{width:'auto'}} type="checkbox" checked={chosen.optionIds.includes(option.id)} onChange={()=>toggleOption(product.id,option.id)}/></label>)}
+      {product.option_groups.map(group=>{const selected=chosen.optionIds;const count=groupCount(group,selected);return <fieldset className="stack" key={group.id}><legend>{group.name} · {group.selection_mode==='single'?'choix unique':'choix multiples'} · min. {group.min_selections}{group.max_selections!==null?` · max. ${group.max_selections}`:''}</legend>
+       {group.selection_mode==='single'&&group.min_selections===0&&<label className="row"><span>Aucun</span><input type="radio" style={{width:'auto'}} name={`takeaway-${product.id}-${group.id}`} checked={count===0} onChange={()=>setSelection(current=>({...current,[product.id]:{...current[product.id],optionIds:current[product.id].optionIds.filter(id=>!group.options.some(option=>option.id===id))}}))}/></label>}
+       {group.options.map(option=><label className="row" key={option.id}><span>{option.name} · +{money(option.price_delta_millimes)}</span><input style={{width:'auto'}} type={group.selection_mode==='single'?'radio':'checkbox'} name={`takeaway-${product.id}-${group.id}`} checked={selected.includes(option.id)} disabled={group.selection_mode==='multiple'&&group.max_selections!==null&&count>=group.max_selections&&!selected.includes(option.id)} onChange={()=>toggleOption(product.id,option.id,group)}/></label>)}
+      </fieldset>})}
+      {product.options.filter(option=>option.group_id===null).length>0&&<fieldset className="stack"><legend>Suppléments libres (facultatifs)</legend>{product.options.filter(option=>option.group_id===null).map(option=><label className="row" key={option.id}><span>{option.name} · +{money(option.price_delta_millimes)}</span><input style={{width:'auto'}} type="checkbox" checked={chosen.optionIds.includes(option.id)} onChange={()=>toggleOption(product.id,option.id)}/></label>)}</fieldset>}
+      {selectionIssue(product,chosen.optionIds)&&<p className="error" role="status">{selectionIssue(product,chosen.optionIds)}</p>}
      </>}
     </article>})}</div>
     {!snapshot.products.length&&<p>Aucun produit disponible pour la vente à emporter.</p>}
@@ -100,7 +125,7 @@ export default function TakeawayView({token,role}:Props){
   </details>}
   <div className="grid">{shownOrders.map(order=><article className="panel stack" key={order.id}>
    <div className="row"><div><div className="eyebrow">Retrait #{order.pickup_number}</div><h3>{stateLabel[order.status]??order.status}</h3></div><span className="pill">{modeLabel[order.payment_mode as keyof typeof modeLabel]}</span></div>
-   {order.items.map(item=><div className="row line" key={item.id}><div><strong>{item.quantity} × {item.name}</strong>{item.selected_options.length>0&&<p>Options : {item.selected_options.map(option=>option.name).join(', ')}</p>}<small>{item.station==='bar'?'Bar':'Cuisine'} · {item.prep_status==='ready'?'Prêt':item.prep_status==='preparing'?'En préparation':'À préparer'}</small></div><span>{money(item.unit_millimes*item.quantity)}</span>
+   {order.items.map(item=><div className="row line" key={item.id}><div><strong>{item.quantity} × {item.name}</strong>{item.selected_options.length>0&&<p>Options : {item.selected_options.map(option=>`${option.group_name?`${option.group_name}: `:''}${option.name}`).join(', ')}</p>}<small>{item.station==='bar'?'Bar':'Cuisine'} · {item.prep_status==='ready'?'Prêt':item.prep_status==='preparing'?'En préparation':'À préparer'}</small></div><span>{money(item.unit_millimes*item.quantity)}</span>
     {canPrepare&&['accepted','preparing'].includes(order.status)&&(role==='owner'||role===item.station)&&item.prep_status!=='ready'&&<button disabled={busy} onClick={()=>void perform(`/business/takeaway/items/${item.id}`,'POST',{status:item.prep_status==='preparing'?'ready':'preparing'})}>{item.prep_status==='preparing'?'Marquer prêt':'Démarrer préparation'}</button>}
    </div>)}
    <div className="row"><strong>Total : {money(order.total_millimes)}</strong><span>Payé : {money(order.payments.paid_millimes)} · Reste : {money(order.payments.due_millimes)}</span></div>

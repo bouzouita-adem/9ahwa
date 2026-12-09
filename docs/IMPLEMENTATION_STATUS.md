@@ -1,16 +1,17 @@
 # RestoFlow V3 — Implementation Status
 
 **Last updated:** 2026-12-09
-**Current branch:** `feature/pack-06b-takeaway`
-**Last committed baseline:** `5aec297140bd5d32cb16b8a656f7922af7af9b3e`
-**Working tree:** Pack 06B changes are present and uncommitted; see `git status`. The temporary `business-app/vite.demo.config.mts` is local-only and must remain uncommitted.
+**Current branch:** `feature/pack-06c-product-options`
+**Last committed baseline:** `0a043baea2ab10b92c38041d55a738e65169616d` (Pack 06B checkpoint)
+**Working tree:** Pack 06C product-option-group work is in progress. The temporary `business-app/vite.demo.config.mts` is local-only and must remain uncommitted.
 
 ## Delivered foundation
 
 - **Packs 01–04:** existing restaurant, tenant, staff, QR/menu, dine-in, preparation, POS, payment, cash, and closing workflows are in the repository and are treated as regression-sensitive foundation.
 - **Pack 05:** financial security, audit, and manager onboarding are deployed. Restaurant activation remains a separate per-restaurant action; Moka and Roma are inactive.
 - **Pack 06A:** dine-in workflow and optional product add-ons are committed. Browser and isolated database verifications were reported passed. Required option groups and min/max selection rules remain unimplemented. The broader MariaDB financial regression suite still has the environment/assertion limitations recorded in `ROADMAP.md`.
-- **Pack 06B:** takeaway lifecycle and two payment modes are in the current working tree. The user reported manual browser E2E passed with synthetic SQLite data: 11.900 DT pay-before-preparation and 9.000 DT pay-at-pickup, both handed over; demo drawer total 20.900 DT and audit entries were verified. MariaDB migration/concurrency verification is still outstanding. The Pack 06B migration has not been applied to the original database.
+- **Pack 06B:** takeaway lifecycle and two payment modes are committed locally as `0a043ba`. The user reported manual browser E2E passed with synthetic SQLite data: 11.900 DT pay-before-preparation and 9.000 DT pay-at-pickup, both handed over; demo drawer total 20.900 DT and audit entries were verified. Builds and PHP syntax passed in this run. The full suite could not be rerun because Windows Application Control blocked XAMPP PHP 8.5.5; MariaDB migration/concurrency verification remains outstanding. The Pack 06B migration has not been applied to the original database.
+- **Pack 06C:** required/optional groups, min/max and single/multiple selection are being added on this branch. A shared backend validator, owner group-management API/UI, QR/takeaway selectors, grouped snapshots, and feature tests are in progress. Builds and PHP syntax checks pass; the Laravel tests cannot run under the currently available execution policy/runtime.
 
 ## Checks in this workspace
 
@@ -23,4 +24,4 @@
 
 ## Current task and next step
 
-Complete the Pack 06B source review, run its SQLite suite with the installed XAMPP PHP 8.5.5 when execution is permitted, then create a local checkpoint commit only after the suite passes. Keep MariaDB explicitly marked unverified. After the checkpoint, start Pack 06C on a new local branch, beginning with required/min/max product-option groups and their order snapshots.
+Finish Pack 06C code review and regression coverage, rerun the three builds and PHP syntax checks, and run the full SQLite suite when a supported PHP CLI is permitted. MariaDB migration/concurrency verification for Pack 06B remains a mandatory release blocker; do not connect to or migrate the original database.

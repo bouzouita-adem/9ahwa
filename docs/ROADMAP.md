@@ -25,7 +25,7 @@ The Pack 06A migration was applied only to `restoflow_v3_integration_test`; it h
 
 ### Pack 06B — Takeaway
 
-**Status: implemented in the current working tree; Business, Client, and Admin production builds pass.** The branch adds restaurant-scoped pickup orders, server-priced product/add-on snapshots, idempotent order and payment requests, configurable pay-before-preparation/pay-at-pickup modes, preparation routing, pickup handover gates, business-day reporting, and payment recording through the existing cash/payment ledger. The user reported a successful manual browser workflow using synthetic SQLite data for both payment modes. The full Laravel suite could not be rerun in the current execution environment: PATH PHP 8.4 lacks required PHPUnit extensions and Windows Application Control blocked the installed XAMPP PHP 8.5.5 executable. MariaDB migration/concurrency behavior and rollout migration status remain unverified.
+**Status: implemented and checkpointed locally as `0a043ba`; Business, Client, and Admin production builds pass.** The branch adds restaurant-scoped pickup orders, server-priced product/add-on snapshots, idempotent order and payment requests, configurable pay-before-preparation/pay-at-pickup modes, preparation routing, pickup handover gates, business-day reporting, and payment recording through the existing cash/payment ledger. The user reported a successful manual browser workflow using synthetic SQLite data for both payment modes. The full Laravel suite could not be rerun in the current execution environment: PATH PHP 8.4 lacks required PHPUnit extensions and Windows Application Control blocked the installed XAMPP PHP 8.5.5 executable. MariaDB migration/concurrency behavior and rollout migration status remain unverified.
 
 The current review also fixes payment retries after an order has been handed over: the payment idempotency key is now checked before current lifecycle restrictions. A regression test covers the retry after handover; it still requires execution in an allowed PHP test environment.
 
@@ -33,7 +33,7 @@ The feature does not add delivery, click-and-collect, thermal printing, or offli
 
 ### Pack 06C — Operations refinement
 
-**Status: next planned development milestone.** Implement required/optional product-option groups, minimum/maximum selections, single/multi-select behavior, owner configuration, server-side validation/pricing, order snapshots, staff visibility, and regression coverage. Preserve current optional add-ons and saved order snapshots.
+**Status: in progress on `feature/pack-06c-product-options`; verification is incomplete.** The working tree adds an additive option-group schema, owner-side create/edit configuration, grouped QR and takeaway selection controls, shared server-side single/multi and min/max enforcement, order-time group labels/prices, and regression tests. Existing ungrouped add-ons remain optional. Frontend builds and PHP syntax checks pass; backend tests are pending because the available PHP runtime cannot execute PHPUnit here.
 
 ## Pack 07 — Thermal printing
 

@@ -52,6 +52,7 @@ Route::middleware(['auth:sanctum','throttle:120,1'])->group(function(){
         Route::get('/dashboard',[RF::class,'dashboard']);Route::patch('/settings',[RF::class,'settings']);
         Route::post('/categories',[RF::class,'createCategory']);Route::post('/products',[RF::class,'createProduct']);Route::patch('/products/{id}',[RF::class,'updateProduct'])->whereNumber('id');
         Route::post('/products/{productId}/options',[RF::class,'createProductOption'])->whereNumber('productId');Route::patch('/product-options/{optionId}',[RF::class,'updateProductOption'])->whereNumber('optionId');
+        Route::post('/products/{productId}/option-groups',[RF::class,'createProductOptionGroup'])->whereNumber('productId');Route::patch('/option-groups/{groupId}',[RF::class,'updateProductOptionGroup'])->whereNumber('groupId');
         Route::post('/tables',[RF::class,'createTable']);Route::post('/tables/{id}/open',[RF::class,'openTable'])->whereNumber('id');Route::post('/tables/{id}/close',[RF::class,'closeTable'])->whereNumber('id');
         Route::patch('/orders/{id}',[RF::class,'updateOrder'])->whereNumber('id');
     });

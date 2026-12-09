@@ -29,5 +29,5 @@ Use this checklist for a release candidate. Passing it does not authorize deploy
 ## Current known blockers
 
 - Pack 06B MariaDB migration/concurrency verification remains outstanding.
-- Pack 06A required/minimum/maximum option groups remain unimplemented.
+- Pack 06C option groups are in progress and require backend test execution and browser verification before they can be considered complete.
 - Remaining offline, printing, SaaS, advanced modules, and release-readiness tasks are tracked in `ROADMAP.md`.

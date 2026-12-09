@@ -4,7 +4,7 @@ import {api,errorText,money,statusLabel} from './api'
 import CashLedgerView from './CashLedgerView'
 import TakeawayView from './TakeawayView'
 
-type Item={id:number;name:string;quantity:number;station:'bar'|'kitchen';prep_status:string;selected_options:{name:string;price_delta_millimes:number}[]}
+type Item={id:number;name:string;quantity:number;station:'bar'|'kitchen';prep_status:string;selected_options:{name:string;group_name?:string|null;price_delta_millimes:number}[]}
 type Order={id:number;table_name:string;status:string;total_millimes:number;items:Item[]}
 type Bill={id:number;name:string;total_millimes:number;paid_millimes:number;due_millimes:number}
 type ServiceRequest={id:number;type:'call_server'|'request_bill';table_name:string;created_at:string}
@@ -114,7 +114,7 @@ export default function Operations({token,role,onLogout,mode='all'}:Props){
    {(canWaiter||canPrepare)&&<section className="panel"><div className="row"><h2>Service · Cuisine · Bar</h2><small>Actualisation toutes les 4 s</small></div>
     <div className="grid">{data.orders.filter(o=>!['served','rejected'].includes(o.status)).map(o=><article className="panel stack" key={o.id}>
      <div className="row"><h3>{o.table_name} · #{o.id}</h3><span className="pill">{statusLabel[o.status]??o.status}</span></div>
-     {o.items.map(i=><div className="row line" key={i.id}><div><strong>{i.quantity} × {i.name}</strong>{i.selected_options?.length>0&&<p>Options : {i.selected_options.map(option=>option.name).join(', ')}</p>}<p>{label[i.station]} · {i.prep_status==='ready'?'Prêt':'À préparer'}</p></div>
+     {o.items.map(i=><div className="row line" key={i.id}><div><strong>{i.quantity} × {i.name}</strong>{i.selected_options?.length>0&&<p>Options : {i.selected_options.map(option=>`${option.group_name?`${option.group_name}: `:''}${option.name}`).join(', ')}</p>}<p>{label[i.station]} · {i.prep_status==='ready'?'Prêt':'À préparer'}</p></div>
       {canPrepare&&(isOwner||role===i.station)&&i.prep_status!=='ready'&&['accepted','preparing'].includes(o.status)&&<button disabled={busy} onClick={()=>void perform(`/business/operations/items/${i.id}/ready`,'POST')}>Prêt</button>}
      </div>)}
      <strong>{money(o.total_millimes)}</strong>

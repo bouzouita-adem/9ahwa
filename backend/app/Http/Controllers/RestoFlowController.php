@@ -1,6 +1,7 @@
 <?php
 namespace App\Http\Controllers;
 use App\Models\User;
+use App\Support\ProductOptionSelection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -56,13 +57,73 @@ class RestoFlowController extends Controller {
         return $orders;
     }
 
+    private function attachOptionGroups($products, int $restaurantId, bool $availableOnly): void
+    {
+        $productIds = $products->pluck('id')->all();
+        if ($productIds === []) return;
+
+        $optionQuery = DB::table('menu_product_options')->where('restaurant_id', $restaurantId)
+            ->whereIn('product_id', $productIds)->orderBy('id');
+        if ($availableOnly) $optionQuery->where('available', true);
+        $options = $optionQuery->get(['id', 'restaurant_id', 'product_id', 'group_id', 'name',
+            'price_delta_millimes', 'available'])->groupBy('product_id');
+        $groups = DB::table('menu_product_option_groups')->where('restaurant_id', $restaurantId)
+            ->whereIn('product_id', $productIds)->orderBy('sort_order')->orderBy('id')->get()->groupBy('product_id');
+
+        foreach ($products as $product) {
+            $productOptions = $options->get($product->id, collect())->values();
+            $product->options = $productOptions;
+            $product->option_groups = $groups->get($product->id, collect())->map(function (object $group) use ($productOptions) {
+                $group->options = $productOptions->where('group_id', (int) $group->id)->values();
+                return $group;
+            })->values();
+        }
+    }
+
+    private function optionGroupData(Request $request, int $restaurantId, int $productId, ?int $ignoreId = null): array
+    {
+        $uniqueName = Rule::unique('menu_product_option_groups', 'name')
+            ->where('restaurant_id', $restaurantId)->where('product_id', $productId);
+        if ($ignoreId !== null) $uniqueName->ignore($ignoreId);
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:100', $uniqueName],
+            'selection_mode' => ['required', Rule::in(['single', 'multiple'])],
+            'min_selections' => 'required|integer|min:0|max:20',
+            'max_selections' => 'nullable|integer|min:1|max:20',
+        ]);
+        $data['min_selections'] = (int) $data['min_selections'];
+        if (array_key_exists('max_selections', $data) && $data['max_selections'] !== null) {
+            $data['max_selections'] = (int) $data['max_selections'];
+        }
+        if ($data['selection_mode'] === 'single' && ($data['max_selections'] ?? null) === null) {
+            $data['max_selections'] = 1;
+        }
+        if (($data['max_selections'] ?? null) !== null && $data['min_selections'] > $data['max_selections']) {
+            throw ValidationException::withMessages(['max_selections' => 'Le maximum doit être supérieur ou égal au minimum.']);
+        }
+        if ($data['selection_mode'] === 'single'
+            && ($data['max_selections'] !== 1 || $data['min_selections'] > 1)) {
+            throw ValidationException::withMessages(['selection_mode' => 'Un groupe à choix unique autorise au plus une option.']);
+        }
+
+        return $data;
+    }
+
+    private function assertGroupMinimumHasChoices(int $restaurantId, int $productId, int $minimum, ?int $groupId = null): void
+    {
+        $query = DB::table('menu_product_options')->where('restaurant_id', $restaurantId)
+            ->where('product_id', $productId)->where('available', true);
+        if ($groupId === null) $query->whereRaw('1 = 0');
+        else $query->where('group_id', $groupId);
+        abort_unless($minimum <= $query->count(), 422,
+            'Le minimum doit être inférieur ou égal au nombre d’options disponibles dans le groupe.');
+    }
+
     public function dashboard(Request $r)
     {
         $id = $this->tenant($r);
         $products = DB::table('menu_products')->where('restaurant_id', $id)->orderBy('name')->get();
-        $options = DB::table('menu_product_options')->where('restaurant_id', $id)
-            ->whereIn('product_id', $products->pluck('id'))->orderBy('id')->get()->groupBy('product_id');
-        foreach ($products as $product) $product->options = $options->get($product->id, collect())->values();
+        $this->attachOptionGroups($products, $id, false);
         return ['restaurant' => DB::table('restaurants')->where('id', $id)->first(),
             'categories' => DB::table('menu_categories')->where('restaurant_id', $id)->orderBy('name')->get(),
             'products' => $products,
@@ -78,14 +139,68 @@ class RestoFlowController extends Controller {
     public function createProductOption(Request $r, int $productId)
     {
         $restaurant = $this->tenant($r);
-        abort_unless(DB::table('menu_products')->where('restaurant_id', $restaurant)->where('id', $productId)->exists(), 404);
         $data = $r->validate(['name' => 'required|string|max:100',
-            'price_delta_millimes' => 'required|integer|min:0|max:10000000']);
-        $id = DB::table('menu_product_options')->insertGetId($data + [
-            'restaurant_id' => $restaurant, 'product_id' => $productId, 'available' => true,
-            'created_at' => now(), 'updated_at' => now(),
-        ]);
+            'price_delta_millimes' => 'required|integer|min:0|max:10000000',
+            'group_id' => 'nullable|integer|min:1']);
+        $id = DB::transaction(function () use ($restaurant, $productId, $data): int {
+            $product = DB::table('menu_products')->where('restaurant_id', $restaurant)
+                ->where('id', $productId)->lockForUpdate()->first();
+            abort_unless($product, 404);
+            $groupId = isset($data['group_id']) ? (int) $data['group_id'] : null;
+            if ($groupId !== null) {
+                abort_unless(DB::table('menu_product_option_groups')->where('restaurant_id', $restaurant)
+                    ->where('product_id', $productId)->where('id', $groupId)->exists(), 404);
+            }
+            return (int) DB::table('menu_product_options')->insertGetId([
+                'restaurant_id' => $restaurant, 'product_id' => $productId, 'group_id' => $groupId,
+                'name' => $data['name'], 'price_delta_millimes' => $data['price_delta_millimes'],
+                'available' => true, 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        });
         return response()->json(['id' => $id], 201);
+    }
+
+    public function createProductOptionGroup(Request $r, int $productId)
+    {
+        $restaurant = $this->tenant($r);
+        $data = $this->optionGroupData($r, $restaurant, $productId);
+        $id = DB::transaction(function () use ($restaurant, $productId, $data): int {
+            $product = DB::table('menu_products')->where('restaurant_id', $restaurant)
+                ->where('id', $productId)->lockForUpdate()->first();
+            abort_unless($product, 404);
+            $this->assertGroupMinimumHasChoices($restaurant, $productId, (int) $data['min_selections']);
+            return (int) DB::table('menu_product_option_groups')->insertGetId($data + [
+                'restaurant_id' => $restaurant, 'product_id' => $productId,
+                'sort_order' => (int) DB::table('menu_product_option_groups')->where('restaurant_id', $restaurant)
+                    ->where('product_id', $productId)->max('sort_order') + 1,
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
+        });
+
+        return response()->json(['id' => $id], 201);
+    }
+
+    public function updateProductOptionGroup(Request $r, int $groupId)
+    {
+        $restaurant = $this->tenant($r);
+        $existingGroup = DB::table('menu_product_option_groups')->where('restaurant_id', $restaurant)
+            ->where('id', $groupId)->first();
+        abort_unless($existingGroup, 404);
+        $data = $this->optionGroupData($r, $restaurant, (int) $existingGroup->product_id, $groupId);
+        DB::transaction(function () use ($restaurant, $groupId, $data): void {
+            $group = DB::table('menu_product_option_groups')->where('restaurant_id', $restaurant)
+                ->where('id', $groupId)->first();
+            abort_unless($group, 404);
+            DB::table('menu_products')->where('restaurant_id', $restaurant)->where('id', $group->product_id)
+                ->lockForUpdate()->firstOrFail();
+            $locked = DB::table('menu_product_option_groups')->where('restaurant_id', $restaurant)
+                ->where('id', $groupId)->lockForUpdate()->firstOrFail();
+            $this->assertGroupMinimumHasChoices($restaurant, (int) $locked->product_id,
+                (int) $data['min_selections'], $groupId);
+            DB::table('menu_product_option_groups')->where('id', $groupId)->update($data + ['updated_at' => now()]);
+        });
+
+        return response()->noContent();
     }
 
     public function updateProductOption(Request $r, int $optionId)
@@ -93,11 +208,39 @@ class RestoFlowController extends Controller {
         $restaurant = $this->tenant($r);
         $data = $r->validate(['name' => 'sometimes|required|string|max:100',
             'price_delta_millimes' => 'sometimes|required|integer|min:0|max:10000000',
-            'available' => 'sometimes|required|boolean']);
+            'available' => 'sometimes|required|boolean', 'group_id' => 'sometimes|nullable|integer|min:1']);
         abort_unless($data !== [], 422);
-        $option = DB::table('menu_product_options')->where('restaurant_id', $restaurant)->where('id', $optionId);
-        abort_unless($option->exists(), 404);
-        $option->update($data + ['updated_at' => now()]);
+        DB::transaction(function () use ($restaurant, $optionId, $data): void {
+            $option = DB::table('menu_product_options')->where('restaurant_id', $restaurant)
+                ->where('id', $optionId)->first();
+            abort_unless($option, 404);
+            DB::table('menu_products')->where('restaurant_id', $restaurant)->where('id', $option->product_id)
+                ->lockForUpdate()->firstOrFail();
+            $lockedOption = DB::table('menu_product_options')->where('restaurant_id', $restaurant)
+                ->where('id', $optionId)->lockForUpdate()->firstOrFail();
+            $groupId = array_key_exists('group_id', $data) ? ($data['group_id'] === null ? null : (int) $data['group_id'])
+                : ($lockedOption->group_id === null ? null : (int) $lockedOption->group_id);
+            if ($groupId !== null) {
+                abort_unless(DB::table('menu_product_option_groups')->where('restaurant_id', $restaurant)
+                    ->where('product_id', $lockedOption->product_id)->where('id', $groupId)->exists(), 404);
+            }
+            $willBeAvailable = array_key_exists('available', $data) ? (bool) $data['available'] : (bool) $lockedOption->available;
+            $leavesGroup = $lockedOption->group_id !== null && $groupId !== (int) $lockedOption->group_id;
+            $isDisabled = $lockedOption->available && !$willBeAvailable;
+            if (($leavesGroup || $isDisabled) && $lockedOption->group_id !== null && $lockedOption->available) {
+                $group = DB::table('menu_product_option_groups')->where('restaurant_id', $restaurant)
+                    ->where('id', $lockedOption->group_id)->lockForUpdate()->first();
+                if ($group) {
+                    $remaining = DB::table('menu_product_options')->where('restaurant_id', $restaurant)
+                        ->where('group_id', $group->id)->where('available', true)->where('id', '!=', $optionId)->count();
+                    abort_unless((int) $group->min_selections <= $remaining, 422,
+                        'Impossible de retirer la dernière option requise de ce groupe.');
+                }
+            }
+            $changes = $data;
+            if (array_key_exists('group_id', $changes)) $changes['group_id'] = $groupId;
+            DB::table('menu_product_options')->where('id', $optionId)->update($changes + ['updated_at' => now()]);
+        });
         return response()->noContent();
     }
     public function createTable(Request $r){$id=$this->tenant($r);$v=$r->validate(['name'=>['required','string','max:60',Rule::unique('dining_tables')->where('restaurant_id',$id)]]);return response()->json(['id'=>DB::table('dining_tables')->insertGetId($v+['restaurant_id'=>$id,'qr_token'=>Str::random(48),'created_at'=>now(),'updated_at'=>now()])],201);}
@@ -114,10 +257,7 @@ class RestoFlowController extends Controller {
         [$table, $restaurant] = $this->tableByToken($token);
         $products = DB::table('menu_products')->where('restaurant_id', $restaurant->id)->where('available', true)
             ->select('id', 'name', 'category_id', 'description', 'price_millimes')->get();
-        $options = DB::table('menu_product_options')->where('restaurant_id', $restaurant->id)
-            ->where('available', true)->whereIn('product_id', $products->pluck('id'))->orderBy('id')
-            ->get(['id', 'product_id', 'name', 'price_delta_millimes'])->groupBy('product_id');
-        foreach ($products as $product) $product->options = $options->get($product->id, collect())->values();
+        $this->attachOptionGroups($products, (int) $restaurant->id, true);
         return ['restaurant' => ['name' => $restaurant->name, 'color' => $restaurant->color],
             'table' => ['name' => $table->name, 'open' => $this->isOpen($table)],
             'categories' => DB::table('menu_categories')->where('restaurant_id', $restaurant->id)->select('id', 'name')->get(),
@@ -131,7 +271,7 @@ class RestoFlowController extends Controller {
             'tracking_token' => 'required|string|regex:/^[0-9a-f]{64}$/',
             'items' => 'required|array|min:1|max:30', 'items.*.product_id' => 'required|integer|distinct',
             'items.*.quantity' => 'required|integer|min:1|max:20',
-            'items.*.option_ids' => 'sometimes|array|max:8', 'items.*.option_ids.*' => 'integer|distinct',
+            'items.*.option_ids' => 'sometimes|array|max:20', 'items.*.option_ids.*' => 'integer|distinct',
         ]);
         return DB::transaction(function () use ($v, $token) {
             [$table, $restaurant] = $this->tableByToken($token, true);
@@ -152,19 +292,19 @@ class RestoFlowController extends Controller {
                 $product = $products->get($item['product_id']);
                 abort_unless($product, 422, 'Produit indisponible.');
                 $optionIds = $item['option_ids'] ?? [];
-                $selected = $optionIds ? DB::table('menu_product_options')->where('restaurant_id', $restaurant->id)
-                    ->where('product_id', $product->id)->where('available', true)->whereIn('id', $optionIds)
-                    ->orderBy('id')->lockForUpdate()->get() : collect();
-                abort_unless($selected->count() === count($optionIds), 422, 'Option indisponible pour ce produit.');
+                $selected = ProductOptionSelection::availableForOrder((int) $restaurant->id,
+                    (int) $product->id, $optionIds);
                 $delta = (int) $selected->sum('price_delta_millimes');
                 $unit = (int) $product->price_millimes + $delta;
                 $total += $unit * $item['quantity'];
                 $orderItems[] = ['product_id' => $product->id, 'name' => $product->name,
                     'unit_millimes' => $unit, 'quantity' => $item['quantity'], 'station' => $product->station,
-                    'prep_status' => 'pending', 'selected_options' => $selected->map(fn ($option) => [
-                        'id' => (int) $option->id, 'name' => $option->name,
-                        'price_delta_millimes' => (int) $option->price_delta_millimes,
-                    ])->values()->toJson()];
+                    'prep_status' => 'pending', 'selected_options' => $selected->map(function ($option): array {
+                        $snapshot = ['id' => (int) $option->id, 'name' => $option->name,
+                            'price_delta_millimes' => (int) $option->price_delta_millimes];
+                        if ($option->group_name !== null) $snapshot['group_name'] = $option->group_name;
+                        return $snapshot;
+                    })->values()->toJson()];
             }
             $status = $restaurant->auto_accept ? 'accepted' : 'pending';
             $id = DB::table('restaurant_orders')->insertGetId([

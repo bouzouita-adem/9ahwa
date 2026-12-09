@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\User;
 use App\Support\CashLedger;
 use App\Support\FinancialAudit;
+use App\Support\ProductOptionSelection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -87,9 +88,19 @@ class TakeawayController extends Controller
             ? DB::table('menu_products as p')->join('menu_categories as c', 'c.id', '=', 'p.category_id')
                 ->where('p.restaurant_id', $restaurantId)->where('p.available', true)
                 ->select('p.id', 'p.name', 'p.price_millimes', 'p.station', 'c.name as category_name')
-                ->orderBy('c.name')->orderBy('p.name')->get()->map(function (object $product): object {
-                    $product->options = DB::table('menu_product_options')->where('product_id', $product->id)
-                        ->where('available', true)->orderBy('id')->get(['id', 'name', 'price_delta_millimes']);
+                ->orderBy('c.name')->orderBy('p.name')->get()->map(function (object $product) use ($restaurantId): object {
+                    $product->options = DB::table('menu_product_options')->where('restaurant_id', $restaurantId)
+                        ->where('product_id', $product->id)
+                        ->where('available', true)->orderBy('id')->get(['id', 'group_id', 'name', 'price_delta_millimes']);
+                    $product->option_groups = DB::table('menu_product_option_groups')->where('restaurant_id', $restaurantId)
+                        ->where('product_id', $product->id)
+                        ->orderBy('sort_order')->orderBy('id')->get()->map(function (object $group) use ($product, $restaurantId): object {
+                            $group->options = DB::table('menu_product_options')->where('restaurant_id', $restaurantId)
+                                ->where('product_id', $product->id)
+                                ->where('group_id', $group->id)->where('available', true)->orderBy('id')
+                                ->get(['id', 'group_id', 'name', 'price_delta_millimes']);
+                            return $group;
+                        });
                     return $product;
                 })->all()
             : [];
@@ -156,7 +167,7 @@ class TakeawayController extends Controller
 
             $productIds = array_column($normalizedItems, 'product_id');
             $products = DB::table('menu_products')->where('restaurant_id', $restaurantId)
-                ->where('available', true)->whereIn('id', $productIds)->get()->keyBy('id');
+                ->where('available', true)->whereIn('id', $productIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
             abort_unless($products->count() === count($productIds), 422,
                 'Un produit est indisponible ou n’appartient pas à ce restaurant.');
 
@@ -165,21 +176,19 @@ class TakeawayController extends Controller
             foreach ($normalizedItems as $item) {
                 $product = $products->get($item['product_id']);
                 $options = collect();
-                if ($item['option_ids']) {
-                    $options = DB::table('menu_product_options')->where('restaurant_id', $restaurantId)
-                        ->where('product_id', $product->id)->where('available', true)
-                        ->whereIn('id', $item['option_ids'])->get(['id', 'name', 'price_delta_millimes'])->keyBy('id');
-                    abort_unless($options->count() === count($item['option_ids']), 422,
-                        'Une option est indisponible ou ne correspond pas au produit sélectionné.');
-                }
+                $selectedOptions = ProductOptionSelection::availableForOrder($restaurantId,
+                    (int) $product->id, $item['option_ids']);
+                $options = $selectedOptions->keyBy('id');
                 $optionSnapshots = [];
                 $unitPrice = (int) $product->price_millimes;
                 foreach ($item['option_ids'] as $optionId) {
                     $option = $options->get($optionId);
                     $priceDelta = (int) $option->price_delta_millimes;
                     $unitPrice += $priceDelta;
-                    $optionSnapshots[] = ['id' => (int) $option->id, 'name' => $option->name,
+                    $snapshot = ['id' => (int) $option->id, 'name' => $option->name,
                         'price_delta_millimes' => $priceDelta];
+                    if ($option->group_name !== null) $snapshot['group_name'] = $option->group_name;
+                    $optionSnapshots[] = $snapshot;
                 }
                 $total += $unitPrice * $item['quantity'];
                 abort_if($total > 100000000, 422, 'Le total dépasse la limite autorisée.');
