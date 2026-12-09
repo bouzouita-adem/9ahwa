@@ -5,9 +5,9 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 ## Active checkpoint
 
 - **Objective:** Continue the user-authorized autonomous roadmap toward a release candidate, preserving existing work and stopping at protected infrastructure or production boundaries.
-- **Branch:** `feature/pack-09-saas-admin`
-- **Committed base:** `71abe5f` (`Implement manual SaaS subscriptions and group administration`), based on Pack 08 commit `a9485ab3390f7cf9f1de08f8d3aec6ffe7507682`.
-- **Working tree:** The manual SaaS subscription and group-management slice is committed. The next active scope is central catalog and branch product customization. `business-app/vite.demo.config.mts` is an unrelated local demo config and must never be staged.
+- **Branch:** `feature/pack-10-advanced-restaurant-features`
+- **Committed base:** `b570f38` (`Add central catalog and branch product customization`), preserving the Pack 09 commits.
+- **Working tree:** Pack 10 floor-zone/table-layout API, migration, Business App editor, and regression tests are in progress. `business-app/vite.demo.config.mts` is an unrelated local demo config and must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
 
 ## Pack 07 progress
@@ -54,12 +54,18 @@ Additive forward-only migrations: `2026_12_09_030000_add_saas_subscription_manag
 
 Admin ESLint/build and all three frontend builds pass. Changed Pack 09 PHP source, migrations, and tests pass syntax checks; `git diff --check` passes. Laravel tests were not run because the current PHP runtime lacks required PHPUnit extensions and XAMPP PHP 8.5.5 is blocked by Windows Application Control. MariaDB and browser verification are not performed. Added tests for subscriptions, group reports/membership, central import, tenant isolation, branch menu pricing, and order snapshots remain unexecuted.
 
-Still open in Pack 09: final pricing/entitlement policies, granular role definitions, device authorization, billing-provider integration, and isolated MariaDB migration/runtime verification.
+Pack 09 source is locally committed through `b570f38`. Still open: final pricing/entitlement policies, granular role definitions, device authorization, billing-provider integration, and isolated MariaDB migration/runtime verification. Its forward-only migrations remain unapplied.
+
+## Pack 10 progress
+
+The active slice adds restaurant/branch-scoped floor zones and table placement coordinates, with collision checks, owner authorization, active-session guards, safe unassignment on zone deletion, and a Business App floor grid. Dashboard fields are schema-guarded so the existing table/QR workflow remains usable before this migration is installed. Migration `2026_12_10_020000_add_restaurant_floor_zones.php` is additive and forward-only; it has not been applied.
+
+Business, Client, and Admin production builds passed for the current source. Changed floor-plan PHP and test files pass syntax checks; the focused ESLint check for the new floor component and App passed. The complete Business App ESLint script reports pre-existing errors in other Pack 09 components. Laravel runtime tests are not run due the known PHP extension/Application Control blocker. MariaDB and browser verification are unverified. Added floor-plan regression tests are not executed.
 
 ## Next concrete actions
 
-1. Review/stage only the current central catalog and branch customization source/tests/docs; exclude `business-app/vite.demo.config.mts`, generated files, local databases, and secrets. Create a local checkpoint commit; leave both migrations unapplied.
-2. Continue with confirmed Pack 10 modules not already implemented; preserve all outstanding PHP/MariaDB/browser blockers.
+1. Finish the floor-plan API/UI review and available lint checks; exclude `business-app/vite.demo.config.mts`, generated files, local databases, and secrets.
+2. Continue with independent Pack 10 slices while documenting policy-dependent blockers; keep all new migrations unapplied and do not access protected databases.
 
 ## Resume rules
 

@@ -9,6 +9,7 @@ use App\Http\Controllers\ManagerOnboardingController as ManagerOnboarding;
 use App\Http\Controllers\TakeawayController as Takeaway;
 use App\Http\Controllers\PrinterManagementController as Printing;
 use App\Http\Controllers\SaaSAdminController as SaaSAdmin;
+use App\Http\Controllers\FloorPlanController as FloorPlan;
 Route::get('/health',fn()=>['status'=>'ok','service'=>'restoflow-v3']);
 Route::post('/login/{space}',[RF::class,'login'])->whereIn('space',['business','admin'])->middleware('throttle:8,1');
 Route::post('/business/manager-invitations/accept',[ManagerOnboarding::class,'acceptInvitation'])->middleware('throttle:manager-invitation-accept');
@@ -81,6 +82,10 @@ Route::middleware(['auth:sanctum','throttle:120,1'])->group(function(){
         Route::post('/products/{productId}/option-groups',[RF::class,'createProductOptionGroup'])->whereNumber('productId');Route::patch('/option-groups/{groupId}',[RF::class,'updateProductOptionGroup'])->whereNumber('groupId');
         Route::post('/tables',[RF::class,'createTable']);Route::post('/tables/{id}/open',[RF::class,'openTable'])->whereNumber('id');Route::post('/tables/{id}/close',[RF::class,'closeTable'])->whereNumber('id');
         Route::patch('/tables/{id}/branch',[RF::class,'updateTableBranch'])->whereNumber('id');
+        Route::post('/floor-zones',[FloorPlan::class,'createZone'])->middleware('throttle:30,1');
+        Route::patch('/floor-zones/{zoneId}',[FloorPlan::class,'updateZone'])->whereNumber('zoneId');
+        Route::delete('/floor-zones/{zoneId}',[FloorPlan::class,'deleteZone'])->whereNumber('zoneId');
+        Route::put('/tables/{tableId}/layout',[FloorPlan::class,'placeTable'])->whereNumber('tableId');
         Route::patch('/orders/{id}',[RF::class,'updateOrder'])->whereNumber('id');
     });
 });

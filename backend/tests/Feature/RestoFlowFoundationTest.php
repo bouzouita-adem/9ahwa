@@ -43,4 +43,107 @@ class RestoFlowFoundationTest extends TestCase {
         $this->assertDatabaseCount('restaurant_orders',1);
         $this->postJson('/api/tracking',['token'=>$body['tracking_token']])->assertOk();
     }
+
+    public function test_owner_can_create_zones_and_assign_non_overlapping_table_positions(): void
+    {
+        $owner = User::where('email', 'moka@restoflow.test')->firstOrFail();
+        $restaurantId = (int) $owner->restaurant_id;
+        $token = $owner->createToken('floor-plan-test', ['business'])->plainTextToken;
+        $tables = DB::table('dining_tables')->where('restaurant_id', $restaurantId)->orderBy('id')->get();
+
+        $zoneResponse = $this->withToken($token)->postJson('/api/business/floor-zones', [
+            'name' => 'Terrasse', 'branch_id' => null, 'color' => '#357a62',
+        ])->assertCreated();
+        $zoneId = (int) $zoneResponse->json('id');
+
+        $this->withToken($token)->putJson('/api/business/tables/'.$tables[0]->id.'/layout', [
+            'zone_id' => $zoneId, 'layout_x' => 1, 'layout_y' => 2,
+        ])->assertNoContent();
+        $this->withToken($token)->putJson('/api/business/tables/'.$tables[1]->id.'/layout', [
+            'zone_id' => $zoneId, 'layout_x' => 1, 'layout_y' => 2,
+        ])->assertStatus(409);
+
+        $this->withToken($token)->getJson('/api/business/dashboard')->assertOk()
+            ->assertJsonPath('floor_plan_enabled', true)
+            ->assertJsonPath('zones.0.name', 'Terrasse');
+        $this->assertDatabaseHas('dining_tables', [
+            'id' => $tables[0]->id, 'restaurant_id' => $restaurantId,
+            'zone_id' => $zoneId, 'layout_x' => 1, 'layout_y' => 2,
+        ]);
+    }
+
+    public function test_floor_plan_cannot_cross_tenants_or_change_during_an_active_session(): void
+    {
+        $owner = User::where('email', 'moka@restoflow.test')->firstOrFail();
+        $token = $owner->createToken('floor-plan-isolation-test', ['business'])->plainTextToken;
+        $mokaTable = DB::table('dining_tables')->where('restaurant_id', $owner->restaurant_id)->orderBy('id')->first();
+        $romaTable = DB::table('dining_tables')->where('restaurant_id', '!=', $owner->restaurant_id)->first();
+        $zoneId = $this->withToken($token)->postJson('/api/business/floor-zones', [
+            'name' => 'Salle', 'branch_id' => null, 'color' => '#176b58',
+        ])->assertCreated()->json('id');
+
+        $this->withToken($token)->putJson('/api/business/tables/'.$romaTable->id.'/layout', [
+            'zone_id' => null, 'layout_x' => null, 'layout_y' => null,
+        ])->assertNotFound();
+
+        $this->withToken($token)->putJson('/api/business/tables/'.$mokaTable->id.'/layout', [
+            'zone_id' => $zoneId, 'layout_x' => 0, 'layout_y' => 0,
+        ])->assertNoContent();
+        DB::table('dining_tables')->where('id', $mokaTable->id)->update([
+            'visit_id' => (string) Str::uuid(), 'visit_expires_at' => now()->addHour(),
+        ]);
+        $this->withToken($token)->putJson('/api/business/tables/'.$mokaTable->id.'/layout', [
+            'zone_id' => $zoneId, 'layout_x' => 1, 'layout_y' => 0,
+        ])->assertStatus(409);
+        $this->withToken($token)->deleteJson('/api/business/floor-zones/'.$zoneId)->assertStatus(409);
+    }
+
+    public function test_floor_zones_are_owner_only_and_match_table_branch_scope(): void
+    {
+        $owner = User::where('email', 'moka@restoflow.test')->firstOrFail();
+        $restaurantId = (int) $owner->restaurant_id;
+        $ownerToken = $owner->createToken('floor-plan-branch-test', ['business'])->plainTextToken;
+        $waiter = new User();
+        $waiter->name = 'Floor Plan Waiter';
+        $waiter->email = 'floor-plan-waiter@example.test';
+        $waiter->password = Str::random(40);
+        $waiter->restaurant_id = $restaurantId;
+        $waiter->role = 'waiter';
+        $waiter->save();
+        $waiterToken = $waiter->createToken('floor-plan-role-test', ['business'])->plainTextToken;
+
+        $this->withToken($waiterToken)->postJson('/api/business/floor-zones', [
+            'name' => 'Waiter Zone', 'branch_id' => null, 'color' => '#176b58',
+        ])->assertForbidden();
+
+        $branchId = (int) DB::table('restaurant_branches')->insertGetId([
+            'restaurant_id' => $restaurantId, 'name' => 'Floor Plan Branch', 'active' => true,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $table = DB::table('dining_tables')->where('restaurant_id', $restaurantId)->orderBy('id')->first();
+        $this->withToken($ownerToken)->patchJson('/api/business/tables/'.$table->id.'/branch', [
+            'branch_id' => $branchId,
+        ])->assertNoContent();
+        $globalZoneId = $this->withToken($ownerToken)->postJson('/api/business/floor-zones', [
+            'name' => 'Global Zone', 'branch_id' => null, 'color' => '#176b58',
+        ])->assertCreated()->json('id');
+
+        $this->withToken($ownerToken)->putJson('/api/business/tables/'.$table->id.'/layout', [
+            'zone_id' => $globalZoneId, 'layout_x' => 0, 'layout_y' => 0,
+        ])->assertUnprocessable();
+
+        $branchZoneId = $this->withToken($ownerToken)->postJson('/api/business/floor-zones', [
+            'name' => 'Branch Zone', 'branch_id' => $branchId, 'color' => '#357a62',
+        ])->assertCreated()->json('id');
+        $this->withToken($ownerToken)->putJson('/api/business/tables/'.$table->id.'/layout', [
+            'zone_id' => $branchZoneId, 'layout_x' => 2, 'layout_y' => 3,
+        ])->assertNoContent();
+        $this->withToken($ownerToken)->patchJson('/api/business/tables/'.$table->id.'/branch', [
+            'branch_id' => null,
+        ])->assertNoContent();
+        $this->assertDatabaseHas('dining_tables', [
+            'id' => $table->id, 'restaurant_id' => $restaurantId,
+            'branch_id' => null, 'zone_id' => null, 'layout_x' => null, 'layout_y' => null,
+        ]);
+    }
 }

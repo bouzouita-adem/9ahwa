@@ -136,13 +136,27 @@ class RestoFlowController extends Controller {
         $id = $this->tenant($r);
         $products = DB::table('menu_products')->where('restaurant_id', $id)->orderBy('name')->get();
         $this->attachOptionGroups($products, $id, false);
+        $tableColumns = ['id', 'name', 'branch_id', 'qr_token', 'visit_id', 'visit_expires_at'];
+        foreach (['zone_id', 'layout_x', 'layout_y'] as $layoutColumn) {
+            $tableColumns[] = Schema::hasColumn('dining_tables', $layoutColumn)
+                ? $layoutColumn : DB::raw('NULL as '.$layoutColumn);
+        }
+        $floorPlanEnabled = Schema::hasTable('table_zones')
+            && Schema::hasColumn('dining_tables', 'zone_id')
+            && Schema::hasColumn('dining_tables', 'layout_x')
+            && Schema::hasColumn('dining_tables', 'layout_y');
         return ['restaurant' => DB::table('restaurants')->where('id', $id)->first(),
             'branches' => DB::table('restaurant_branches')->where('restaurant_id', $id)->where('active', true)
                 ->orderBy('name')->get(['id', 'name']),
             'categories' => DB::table('menu_categories')->where('restaurant_id', $id)->orderBy('name')->get(),
             'products' => $products,
             'tables' => DB::table('dining_tables')->where('restaurant_id', $id)
-                ->select('id', 'name', 'branch_id', 'qr_token', 'visit_id', 'visit_expires_at')->orderBy('id')->get(),
+                ->select($tableColumns)->orderBy('id')->get(),
+            'floor_plan_enabled' => $floorPlanEnabled,
+            'zones' => Schema::hasTable('table_zones')
+                ? DB::table('table_zones')->where('restaurant_id', $id)->where('active', true)
+                    ->orderBy('sort_order')->orderBy('name')->get(['id', 'branch_id', 'name', 'color', 'sort_order'])
+                : collect(),
             'orders' => $this->orderList($id)];
     }
     public function settings(Request $r){$id=$this->tenant($r);$v=$r->validate(['name'=>'required|string|max:100','color'=>'required|regex:/^#[0-9a-fA-F]{6}$/','auto_accept'=>'required|boolean']);DB::table('restaurants')->where('id',$id)->update($v+['updated_at'=>now()]);return response()->noContent();}
@@ -431,9 +445,14 @@ class RestoFlowController extends Controller {
                 ->lockForUpdate()->first();
             abort_unless($table, 404);
             abort_if($table->visit_id !== null, 409, 'Fermez la session avant de changer de succursale.');
-            DB::table('dining_tables')->where('id', $id)->update([
-                'branch_id' => $branchId, 'updated_at' => now(),
-            ]);
+            $previousBranchId = $table->branch_id === null ? null : (int) $table->branch_id;
+            $changes = ['branch_id' => $branchId, 'updated_at' => now()];
+            if ($previousBranchId !== $branchId) {
+                foreach (['zone_id', 'layout_x', 'layout_y'] as $layoutColumn) {
+                    if (Schema::hasColumn('dining_tables', $layoutColumn)) $changes[$layoutColumn] = null;
+                }
+            }
+            DB::table('dining_tables')->where('restaurant_id', $restaurant)->where('id', $id)->update($changes);
         });
 
         return response()->noContent();
