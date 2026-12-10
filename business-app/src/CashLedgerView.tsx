@@ -101,7 +101,7 @@ export default function CashLedgerView({token,role}:Props){
    {notice&&<div className="success">{notice}</div>}
    <div className="grid">{(data?.drawers??[]).map(d=><article key={d.id} className="panel">
     <small>{d.is_default?t('mainDrawer'):t('extraDrawer')}</small>
-    <h3>{d.name}</h3><div className="metric">{money(d.balance_millimes)}</div>
+    <h3>{d.name}</h3><div className="metric">{money(d.balance_millimes,locale)}</div>
     <small>{t('balanceCompare')}</small>
    </article>)}</div>
    {!data&&<p>{t('loadingCash')}</p>}
@@ -160,7 +160,7 @@ export default function CashLedgerView({token,role}:Props){
    {data?.movements.map(m=><div key={m.id} className="row line">
     <div><strong>{t(m.kind)}</strong><p>{m.reason}{m.category?` · ${t(categories[m.category]??m.category)}`:''}</p>
      <small>{m.source??t('external')} → {m.target??t('external')} · {t('by')} {m.employee}{m.approver?` · ${t('approvedBy')} ${m.approver}`:''} · {new Date(m.created_at).toLocaleString(locale==='fr'?'fr-TN':locale==='ar'?'ar-TN':'en-GB')}</small>
-    </div><strong>{money(m.amount_millimes)}</strong>
+    </div><strong>{money(m.amount_millimes,locale)}</strong>
    </div>)}
   </section>
  </section>

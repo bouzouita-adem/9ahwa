@@ -20,7 +20,7 @@ function roleName(role:unknown,t:Translator):string{
  const value=typeof role==='string'?role:''
  return roleLabels[value]?t(roleLabels[value]):value
 }
-function description(event:Event,t:Translator):string{
+function description(event:Event,t:Translator,locale:'fr'|'en'|'ar'):string{
  const d=event.details
  switch(event.event_type){
   case 'cash_movement':return `${t(movementLabels[String(d.kind)]??'eventCash')}${d.category?` · ${t(String(d.category))}`:''}${event.subject_id?` · ${t('reference',{id:event.subject_id})}`:''}`
@@ -32,12 +32,12 @@ function description(event:Event,t:Translator):string{
   case 'approval_pin_set':return event.subject_name??t('employee',{id:String(event.subject_id??'')})
   case 'employee_role_changed':return `${event.subject_name??t('employee',{id:String(d.employee_id??'')})} · ${roleName(d.from_role,t)||t('newRole')} → ${roleName(d.to_role,t)}`
   case 'employee_status_changed':return `${event.subject_name??t('employee',{id:String(d.employee_id??'')})} · ${d.is_active?t('enabled'):t('disabled')}`
-  case 'approval_policy_changed':return `${money(Number(d.from_threshold_millimes??0))} → ${money(Number(d.to_threshold_millimes??0))}`
+  case 'approval_policy_changed':return `${money(Number(d.from_threshold_millimes??0),locale)} → ${money(Number(d.to_threshold_millimes??0),locale)}`
   case 'closing_cutoff_changed':return `${String(d.from??'')} → ${String(d.to??'')}`
   case 'manager_invitation_created':return `#${String(d.invitation_id??event.subject_id??'')} · ${String(d.expires_at??'')}`
   case 'manager_invitation_accepted':case 'manager_activated':return event.subject_name??t('employee',{id:String(d.manager_user_id??event.subject_id??'')})
   case 'pack05_financial_activated':return `#${String(d.restaurant_id??event.subject_id??'')}`
-  case 'table_session_transferred':case 'table_sessions_merged':return `${t('tableRef',{id:String(d.source_table_id??'')})} → ${t('tableRef',{id:String(d.destination_table_id??'')})} · ${t('sessionMoveCounts',{orders:Number(d.affected_orders??0),payments:Number(d.affected_payments??0),requests:Number(d.affected_service_requests??0)})} · ${t('sessionMoveDue',{amount:money(Number(d.outstanding_millimes??0))})}`
+  case 'table_session_transferred':case 'table_sessions_merged':return `${t('tableRef',{id:String(d.source_table_id??'')})} → ${t('tableRef',{id:String(d.destination_table_id??'')})} · ${t('sessionMoveCounts',{orders:Number(d.affected_orders??0),payments:Number(d.affected_payments??0),requests:Number(d.affected_service_requests??0)})} · ${t('sessionMoveDue',{amount:money(Number(d.outstanding_millimes??0),locale)})}`
   default:return event.subject_id?t('reference',{id:event.subject_id}):''
  }
 }
@@ -58,8 +58,8 @@ export default function FinancialAuditView({token}:{token:string}){
   {error&&<div className="error" role="alert">{error}</div>}
   {!result&&!error&&<p>{t('loadingAudit')}</p>}
   {result?.data.map(event=><article className="line" key={event.id}>
-   <div className="row"><strong>{t(labels[event.event_type]??event.event_type)}</strong>{event.amount_millimes!==null&&<strong>{money(event.amount_millimes)}</strong>}</div>
-   {description(event,t)&&<p>{description(event,t)}</p>}
+   <div className="row"><strong>{t(labels[event.event_type]??event.event_type)}</strong>{event.amount_millimes!==null&&<strong>{money(event.amount_millimes,locale)}</strong>}</div>
+   {description(event,t,locale)&&<p>{description(event,t,locale)}</p>}
    <small>{t('by')} {event.actor_name}{event.approver_name? ` · ${t('approvedBy')} ${event.approver_name}`:''} · {new Date(event.created_at).toLocaleString(locale==='fr'?'fr-TN':locale==='ar'?'ar-TN':'en-GB')}</small>
   </article>)}
   {result&&<div className="row">

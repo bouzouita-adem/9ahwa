@@ -8,7 +8,7 @@ type Group={id:number;name:string;selection_mode:'single'|'multiple';min_selecti
 type Props={productId:number;options:Option[];groups:Group[];token:string;onChange:()=>void}
 
 export default function ProductOptions({productId,options,groups,token,onChange}:Props){
- const {t}=useBusinessLocale()
+ const {locale,t}=useBusinessLocale()
  const [error,setError]=useState('')
  const [busy,setBusy]=useState(false)
  async function add(e:FormEvent<HTMLFormElement>,groupId:number|null){
@@ -41,7 +41,7 @@ export default function ProductOptions({productId,options,groups,token,onChange}
   catch(e){setError(errorText(e))}finally{setBusy(false)}
  }
  function optionRows(items:Option[]){return items.map(option=><div className="row" key={option.id}>
-  <span>{option.name} · {money(option.price_delta_millimes)}{!option.available&&<small> · {t('option_hidden')}</small>}</span>
+  <span>{option.name} · {money(option.price_delta_millimes,locale)}{!option.available&&<small> · {t('option_hidden')}</small>}</span>
   <button type="button" className="secondary" disabled={busy} onClick={()=>void toggle(option)}>{option.available?t('option_hide'):t('option_reactivate')}</button>
  </div>)}
  function optionForm(groupId:number|null){return <form className="row" onSubmit={e=>void add(e,groupId)}>

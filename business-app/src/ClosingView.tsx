@@ -9,7 +9,6 @@ type Report={business_date:string;cutoff_time:string;timezone:string;window:{sta
 type Count={name:string;counted_millimes:number;expected_millimes:number;variance_millimes:number}
 type Result={status:'preview'|'closed';report:Report;id?:number;counts?:Record<string,Count>;closed_at?:string;closed_by?:number;discrepancy_reason?:string|null;cutoff_editable?:boolean}
 type History={id:number;business_date:string;created_at:string;closed_by:string;snapshot_sha256:string}
-const fmt=(amount:number)=>money(amount)
 function parseMillimes(value:string):number|null{
  const match=value.trim().match(/^(\d+)(?:[.,](\d{1,3}))?$/)
  if(!match)return null
@@ -43,6 +42,7 @@ function exportCsv(result:Result,t:Translator){
 }
 export default function ClosingView({token}:{token:string}){
  const {locale,t}=useBusinessLocale()
+ const fmt=(amount:number)=>money(amount,locale)
  const [result,setResult]=useState<Result|null>(null)
  const [history,setHistory]=useState<History[]>([])
  const [date,setDate]=useState('')

@@ -143,7 +143,7 @@ export default function Operations({token,role,onLogout,mode='all'}:Props){
       {canWaiter&&['accepted','preparing'].includes(o.status)&&<input aria-label={t('ops_quantity_for',{item:i.name})} type="number" min="0" max="99" disabled={i.prep_status==='ready'} value={orderQuantities[o.id]?.[i.id]??String(i.quantity)} onChange={e=>setOrderQuantities(current=>({...current,[o.id]:{...current[o.id],[i.id]:e.target.value}}))}/>}
       {canPrepare&&(isOwner||role===i.station)&&i.prep_status!=='ready'&&['accepted','preparing'].includes(o.status)&&<button disabled={busy} onClick={()=>void perform(`/business/operations/items/${i.id}/ready`,'POST')}>{t('ops_ready')}</button>}
      </div>)}
-     <strong>{money(o.total_millimes)}</strong>
+     <strong>{money(o.total_millimes,locale)}</strong>
      {canWaiter&&['accepted','preparing'].includes(o.status)&&<button disabled={busy} onClick={()=>void saveOrderItems(o)}>{t('ops_save_quantities')}</button>}
      {canWaiter&&<div className="row">{(o.status==='pending'?['accepted','rejected']:o.status==='accepted'?['rejected']:o.status==='ready'?['served']:[]).map(s=><button key={s} disabled={busy} className={s==='rejected'?'danger':''} onClick={()=>void perform(`/business/operations/orders/${o.id}`,'PATCH',{status:s})}>{orderStatusKeys[s]?t(orderStatusKeys[s]):statusLabel[s]??s}</button>)}</div>}
     </article>)}</div>
@@ -151,9 +151,9 @@ export default function Operations({token,role,onLogout,mode='all'}:Props){
    </section>}
    {canCash&&<section className="panel"><h2>{t('ops_cash_manual')}</h2><p>{t('ops_real_payment_notice')}</p>
     <div className="grid">{data.bills.map(b=><form key={b.id} className="panel stack" onSubmit={e=>void pay(e,b)}>
-     <h3>{b.name}</h3><div className="row"><span>{t('ops_orders_total')}</span><strong>{money(b.total_millimes)}</strong></div>
-     <div className="row"><span>{t('ops_already_received')}</span><strong>{money(b.paid_millimes)}</strong></div>
-     <div className="row"><span>{t('ops_remaining')}</span><strong>{money(b.due_millimes)}</strong></div>
+     <h3>{b.name}</h3><div className="row"><span>{t('ops_orders_total')}</span><strong>{money(b.total_millimes,locale)}</strong></div>
+     <div className="row"><span>{t('ops_already_received')}</span><strong>{money(b.paid_millimes,locale)}</strong></div>
+     <div className="row"><span>{t('ops_remaining')}</span><strong>{money(b.due_millimes,locale)}</strong></div>
      {b.due_millimes>0?<><label>{t('ops_amount_received')}</label><input type="number" step="0.001" min="0.001" max={(b.due_millimes/1000).toFixed(3)} required value={amounts[b.id]??(b.due_millimes/1000).toFixed(3)} onChange={e=>setAmounts(v=>({...v,[b.id]:e.target.value}))}/>
       <label>{t('ops_payment_method')}</label><select value={methods[b.id]??'cash'} onChange={e=>setMethods(v=>({...v,[b.id]:e.target.value}))}><option value="cash">{t('ops_cash_received')}</option><option value="card_terminal">{t('ops_card_confirmed')}</option></select>
       {(methods[b.id]??'cash')==='cash'&&<><label>{t('ops_target_drawer')}</label><select value={drawers[b.id]??data.cash_drawers?.[0]?.id??''} onChange={e=>setDrawers(v=>({...v,[b.id]:Number(e.target.value)}))}>{(data.cash_drawers??[]).map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></>}

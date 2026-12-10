@@ -54,6 +54,8 @@ Business, Client, and Admin now generate idempotency request IDs as RFC 4122 v4 
 
 The Business App reservation list formats timestamps using the selected French, English, or Arabic locale; stored UTC values and timezone conversion are unchanged. Business build and ESLint passed. Browser verification remains pending.
 
+Business App monetary values now follow the selected French, English, or Arabic number format throughout order operations, catalog/options, cash and closing, financial audit, simulated print history, and takeaway. Millime conversion, three decimal places, and the `DT` suffix are unchanged. The formatter passed a runtime check for all three locales; all three app production builds and Business App ESLint passed. Browser visual verification remains pending.
+
 `.github/workflows/quality.yml` defines read-only CI for Laravel on in-memory SQLite, a Node 24 regression check for the three secure UUID helpers, and the three frontend lint/build checks. SQLite-only settings and the disabled MariaDB flag cover the entire Laravel job, including dependency installation. It contains no database credentials or production secrets. PyYAML parsing and the UUID test passed locally; GitHub execution remains pending. For Windows local runs, `scripts/test-laravel-isolated.ps1` preflights the effective SQLite memory target and redirects PHPUnit bootstrap caches to `%TEMP%`.
 
 `LAN-DEVELOPMENT.md` now warns that its opt-in plain-HTTP workflow is development-only, unencrypted, and must use synthetic data; production traffic requires HTTPS.

@@ -10,7 +10,7 @@ type Product={id:number;central_catalog_item_id:number|null;name:string;descript
 type CatalogSnapshot={items:CatalogItem[];categories:Category[]}
 
 function BranchOverrideEditor({branchId,product,token,onSaved}:{branchId:number;product:Product;token:string;onSaved:()=>void}){
- const {t}=useBusinessLocale()
+ const {locale,t}=useBusinessLocale()
  const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [notice,setNotice]=useState('')
  async function save(event:FormEvent<HTMLFormElement>){
   event.preventDefault();const form=new FormData(event.currentTarget);const rawPrice=String(form.get('price')??'')
@@ -25,7 +25,7 @@ function BranchOverrideEditor({branchId,product,token,onSaved}:{branchId:number;
  }
  return <form className="panel stack" onSubmit={save}>
   <div className="row"><strong>{product.name}</strong><small>{product.category_name} · {t('branch_catalog_source')}</small></div>
-  <p>{t('branch_common')} : {money(product.price_millimes)} · {product.available?t('branch_available'):t('branch_hidden')} · {t(product.station==='bar'?'role_bar':'role_kitchen')}</p>
+  <p>{t('branch_common')} : {money(product.price_millimes,locale)} · {product.available?t('branch_available'):t('branch_hidden')} · {t(product.station==='bar'?'role_bar':'role_kitchen')}</p>
   <div className="two"><label>{t('branch_name')}<input name="name" maxLength={100} defaultValue={product.name_override??''} placeholder={t('branch_inherit_name')}/></label>
    <label>{t('branch_price')}<input name="price" type="number" min="0" max="10000" step="0.001" defaultValue={product.price_override_millimes===null?'':product.price_override_millimes/1000} placeholder={t('branch_inherit_price')}/></label></div>
   <label>{t('branch_description')}<textarea name="description" maxLength={1000} defaultValue={product.description_override??''} placeholder={t('branch_inherit_description')}/></label>
