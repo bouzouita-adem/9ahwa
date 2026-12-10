@@ -3,9 +3,14 @@ export class ApiError extends Error{
   constructor(message:string,status:number){super(message);this.name='ApiError';this.status=status}
 }
 export async function api<T>(path:string, method='GET', data?:unknown, token?:string):Promise<T>{
-  const res=await fetch('/api'+path,{method,headers:{Accept:'application/json','Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(data!==undefined?{body:JSON.stringify(data)}:{})})
-  if(!res.ok){let body:{message?:string;errors?:Record<string,string[]>}={};try{body=await res.json()}catch{/* non-JSON */}throw new ApiError(Object.values(body.errors??{}).flat().join(' · ')||body.message||`Erreur HTTP ${res.status}`,res.status)}
-  return (res.status===204?undefined:await res.json()) as T
+  const controller=new AbortController()
+  const timeout=window.setTimeout(()=>controller.abort(),30000)
+  try{
+    const res=await fetch('/api'+path,{method,signal:controller.signal,headers:{Accept:'application/json','Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(data!==undefined?{body:JSON.stringify(data)}:{})})
+    if(!res.ok){let body:{message?:string;errors?:Record<string,string[]>}={};try{body=await res.json()}catch{/* non-JSON */}throw new ApiError(Object.values(body.errors??{}).flat().join(' · ')||body.message||`Erreur HTTP ${res.status}`,res.status)}
+    return (res.status===204?undefined:await res.json()) as T
+  }catch(error){if(controller.signal.aborted)throw new ApiError('request-timeout',0);throw error}
+  finally{window.clearTimeout(timeout)}
 }
 export const money=(n:number)=>new Intl.NumberFormat('fr-TN',{minimumFractionDigits:3,maximumFractionDigits:3}).format(n/1000)+' DT'
 export const errorText=(e:unknown)=>e instanceof Error?e.message:String(e)

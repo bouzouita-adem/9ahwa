@@ -67,6 +67,10 @@ The QR Client mobile header now wraps its table and language controls at narrow 
 
 The QR entry field and in-session service PIN now have explicit label-to-control associations for assistive technology. Client build and ESLint passed; visual/browser accessibility checks remain pending.
 
+QR Client API requests now abort locally after 30 seconds and display a localized uncertain-outcome message directing customers to verify submitted actions before retrying. No request is retried automatically. Tracking refreshes are serialized so a slow response cannot accumulate overlapping polls. Client production build and ESLint passed; network-fault and browser verification remain pending.
+
+QR Client API requests now time out after 30 seconds and show a localized reminder to verify any submitted order or service request before retrying. Order-status polling is serialized, preventing overlapping polls on a slow connection. Requests are never retried automatically. Client build and ESLint passed; browser and network-fault verification remain pending.
+
 ## Pack 11 — Quality, security, and release preparation
 
 **Status: planned.** Complete regression/browser/MariaDB compatibility and concurrency, authorization/tenant isolation, performance/reliability, reconciliation, backup/restore, printer simulation, offline recovery, installation/admin documentation, and release-candidate checks. Existing environment blockers must be resolved before making a release-candidate verification claim.
