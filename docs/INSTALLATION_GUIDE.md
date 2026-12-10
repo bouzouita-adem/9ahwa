@@ -17,19 +17,23 @@ Run `composer check-platform-reqs` from `backend` after installing PHP dependenc
 Use a clean checkout and a new local SQLite file. Do not point this procedure at an existing restaurant database.
 
 ```powershell
+$ErrorActionPreference = 'Stop'
 Push-Location .\backend
-composer install --no-interaction
 
-if (-not (Test-Path -LiteralPath .env)) {
+$createdEnv = -not (Test-Path -LiteralPath .env)
+if ($createdEnv) {
   Copy-Item .env.example .env
-  php artisan key:generate
 }
 
 if (-not (Test-Path -LiteralPath .\database\database.sqlite)) {
   New-Item -ItemType File -Path .\database\database.sqlite | Out-Null
 }
 
+# Keep Composer's Laravel package-discovery hook and later Artisan commands
+# on this new local SQLite file, regardless of inherited process variables,
+# DB URLs, sockets, or a config cache from another environment.
 $env:APP_ENV = 'local'
+$env:APP_CONFIG_CACHE = Join-Path $env:TEMP ('RestoFlow-local-config-' + [guid]::NewGuid().ToString('N') + '.php')
 $env:DB_CONNECTION = 'sqlite'
 $env:DB_DATABASE = (Resolve-Path .\database\database.sqlite).Path
 $env:DB_URL = ''
@@ -37,15 +41,26 @@ $env:DATABASE_URL = ''
 $env:DB_SOCKET = ''
 $env:RESTOFLOW_MYSQL_INTEGRATION = '0'
 
-# Confirm these values before any migration. Stop if they differ.
-php artisan tinker --execute="dump(config('database.default')); dump(config('database.connections.sqlite.database'));"
-php artisan migrate:status
+composer install --no-interaction
+if ($LASTEXITCODE -ne 0) { throw 'Composer install failed; stop local setup.' }
+if ($createdEnv) {
+  php artisan key:generate
+  if ($LASTEXITCODE -ne 0) { throw 'Key generation failed; stop local setup.' }
+}
+
+# Assert the actual PDO connection and its file before any migration.
+php artisan tinker --execute="if (config('database.default') !== 'sqlite' || config('database.connections.sqlite.url')) { throw new RuntimeException('SQLite is not the selected isolated connection.'); } `$expected = realpath('database/database.sqlite'); if (config('database.connections.sqlite.database') !== `$expected) { throw new RuntimeException('SQLite path differs from the newly created local database.'); } `$connection = DB::connection('sqlite'); if (`$connection->getDriverName() !== 'sqlite' || realpath(`$connection->getDatabaseName()) !== `$expected) { throw new RuntimeException('Effective PDO connection is not the isolated SQLite file.'); } echo 'Verified isolated SQLite target.';"
+if ($LASTEXITCODE -ne 0) { throw 'Database isolation verification failed; do not migrate.' }
+php artisan migrate:status --database=sqlite
+if ($LASTEXITCODE -ne 0) { throw 'Migration status failed; do not migrate.' }
 ```
 
-Only after confirming the effective target is this new `backend/database/database.sqlite` file, apply the forward migrations:
+Only after the isolation assertion succeeds and the status shows the expected new-install migration state, apply the forward migrations to this new local file:
 
 ```powershell
-php artisan migrate
+php artisan migrate --database=sqlite
+if ($LASTEXITCODE -ne 0) { throw 'Migration failed; inspect the isolated local database before continuing.' }
+Pop-Location
 ```
 
 Do not use `migrate:fresh`, `db:wipe`, reset, or destructive rollback commands. Do not run demo seeders against an existing database. The repository's demo seeder is restricted to `local` and `testing`, but its sample restaurant names resemble real project customers; use it only with a newly created disposable database after reviewing its fixture scope.
@@ -58,6 +73,14 @@ Run the API and each Vite app in its own PowerShell terminal. These are developm
 
 ```powershell
 # API, from backend
+$env:APP_ENV = 'local'
+$env:APP_CONFIG_CACHE = Join-Path $env:TEMP ('RestoFlow-api-config-' + [guid]::NewGuid().ToString('N') + '.php')
+$env:DB_CONNECTION = 'sqlite'
+$env:DB_DATABASE = (Resolve-Path .\database\database.sqlite).Path
+$env:DB_URL = ''
+$env:DATABASE_URL = ''
+$env:DB_SOCKET = ''
+$env:RESTOFLOW_MYSQL_INTEGRATION = '0'
 php artisan serve --host=127.0.0.1 --port=8000
 ```
 

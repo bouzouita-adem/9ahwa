@@ -165,6 +165,12 @@ jobs:
       - name: Verify safe Composer setup policy
         run: node scripts/verify-safe-composer-setup.mjs
 
+      - name: Verify isolated database installation and migration guidance
+        run: node --test scripts/verify-installation-safety.test.mjs
+
+      - name: Verify Pack 05 and later migrations are forward-only
+        run: node --test scripts/verify-forward-only-migrations.test.mjs
+
       - name: Verify GitHub Actions use immutable references
         run: node scripts/verify-github-actions-pinned.mjs
 

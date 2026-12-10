@@ -11,18 +11,19 @@
 
 ## Windows PowerShell — isolated Laravel suite
 
-From `backend`, use the installed XAMPP PHP executable and process-local test settings:
+From the repository root, use the checked-in runner. It sets process-scoped SQLite `:memory:` configuration, disables MariaDB integration, preflights Laravel's effective connection before PHPUnit starts, redirects PHPUnit cache files under `%TEMP%`, restores the process environment, and cleans only its generated temporary directory:
 
 ```powershell
-$php = 'C:\xampp_lite_8_5\apps\php\php.exe'
-$env:APP_ENV = 'testing'
-$env:DB_CONNECTION = 'sqlite'
-$env:DB_DATABASE = ':memory:'
-$env:DB_URL = ''
-& $php artisan test
+& '.\scripts\test-laravel-isolated.ps1' -PhpPath 'C:\php84\php.exe'
 ```
 
-If Windows Application Control blocks this executable or required extensions are unavailable, stop and report the blocker. Do not silently switch to the user's real database configuration.
+Run a focused subset by passing a PHPUnit filter:
+
+```powershell
+& '.\scripts\test-laravel-isolated.ps1' -PhpPath 'C:\php84\php.exe' -Filter 'TableSessionMutationTest'
+```
+
+This workspace's verified PHP 8.4.28 CLI emits a blocked/missing ZIP extension warning; PDO SQLite is available and the SQLite suite passes. XAMPP PHP 8.5.5 has previously been blocked by Windows Application Control. If the runner's preflight fails, do not launch PHPUnit or switch to the user's real database configuration. Avoid a bare `php artisan test` unless the effective connection has been explicitly isolated and verified first.
 
 ## Frontend builds
 
@@ -34,7 +35,7 @@ Push-Location admin-app; npm run build; Pop-Location
 
 ## MariaDB integration gate
 
-MariaDB verification is not implied by SQLite tests. Before an approved isolated migration, capture the baseline without customer details, verify the dedicated schema-scoped account and effective Laravel connection, and apply only the named migration. Stop on unexpected migration status, grants, schema identity, or data. Reconcile fixture-scoped record counts and financial totals afterward. Do not run resets or destructive rollbacks.
+MariaDB verification is not implied by SQLite tests. The current XAMPP MariaDB instance is not reachable from this test runner; 17 opt-in tests skipped in the latest SQLite suite. Before an approved isolated migration, capture the baseline without customer details, verify the dedicated schema-scoped account and effective Laravel connection, and apply only the named migration. Stop on unexpected migration status, grants, schema identity, or data. Reconcile fixture-scoped record counts and financial totals afterward. Do not run resets or destructive rollbacks. The repository CI workflow has a disposable MariaDB job, but hosted execution is still pending.
 
 The repository's generic `composer setup` script only installs dependencies and builds the frontend; it must not copy or rewrite `.env`, generate an application key, or run migrations. The separate Laravel `post-create-project-cmd` scaffold event is for a newly created local project with its new SQLite file. Do not replay that scaffold event against an existing deployment.
 

@@ -4,17 +4,24 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 
 ## Active checkpoint
 
-- **Objective:** Continue Pack 11 release-readiness work; assess a safe first Super Admin bootstrap path.
+- **Objective:** Continue Pack 11 release-readiness work. Generic HTTP 5xx errors and exact fixed 4xx messages across core restaurant workflows are localized safely in all three apps, and CI action references are pinned to verified commits. Backend Super Admin bootstrap remains blocked on required Laravel Boost setup and safe cross-process locking.
 - **Branch:** `feature/pack-11-release-readiness`
-- **HEAD at resume:** `8e41279` (align Pack 10 roadmap verification status).
+- **HEAD at checkpoint:** `583cbe4` (localizes remaining fixed central-catalog, table-session, and payment errors); preceding dynamic-message/503 safety regression `c5b55b4`, subscription/product-option localization `e7225e8`, backend-source drift guard `30e3290`, product/payment error localization `747412d`, SaaS administration localization `a66ef77`, manager-onboarding/customer-feedback localization `e08791c`, table-session/reservation localization `8c762dc`, floor-plan/printer localization `4774402`, API catalog type-safety/locale parity `6bbd6cb`, workflow-error localization `f59f59c`, common-error localization `72e5db9`, action-reference guard `9bc2631`, locked Composer audit `06696b2`, workflow permission guard `0337640`, action pinning `41badec`, API entry guard `40bcd7e`, and error-sanitization commits `00990de`, `b6ebd07`, `156e5da`, `aec870f`, and `2b8e176` remain in history. Preserved bootstrap/documentation drafts and the demo Vite config remain uncommitted and unstaged.
 - **Pack 10 source checkpoint:** `b4aa7fd` on `feature/pack-10-advanced-restaurant-features`, adding merge audit actor, balance, and credential-exclusion coverage; QR credential and idempotency regressions are also covered.
 - **Latest committed Pack 11 baseline before this Pack 07 queue coverage checkpoint:** `c2e802e` (Pack 06C MariaDB option-group regression).
 - **Recent Pack 10 commits:** table transfer/merge `e1696f818a14e9544dc1de84ed92bcc5e0fa490d`; locked-user authorization correction `f3225f2961b12bf215a0d53f70430e373ee6beae`; isolated Windows SQLite runner `0c5ae7d4cddb012615e59c09e4d7ed710f00e226`; Business/QR currency localization `7197854` and `3960e08`; currency CI regression `943cad5`; roadmap correction `af26f04`; Admin currency localization `f96563a`; MariaDB fixture scoping `0582846`; MariaDB privilege guard `0d780de`.
 - **Code base before CI SQLite job-wide isolation:** `55e81e9` (`Warn about unencrypted LAN development traffic`), preserving Pack 09 and prior Pack 10 commits.
-- **Latest completed scope:** Commit `e1822e3` adds Windows PowerShell installation and current administrator guides, plus roadmap/status/checklist updates. They document local SQLite identity checks, frontend/API URLs, current role workflows, and explicitly state that production Super Admin bootstrap is not provided. Prior source regression commit `106415b` covers occupied-destination transfer rejection in SQLite and opt-in MariaDB suites; current full isolated Laravel suite remains 145 discovered, 128 passed, 17 MariaDB-only skipped, 1,165 assertions, with all three app lint/build checks and repository guards passing. No database connection or migration was made.
-- **Current blockers:** Live MariaDB execution, authenticated browser E2E, PHP 8.5 runtime, hosted GitHub Actions, and physical printer behavior remain unverified. A safe production Super Admin bootstrap path is not provided; assess whether a console-only, target-confirmed, audited first-admin command is safe, but do not invoke it against any real database. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
+- **Latest completed scope:** local commits `0bfb395` (frontend locale/accessibility checks), `7233ae2` (locale analyzer fixture tests), `6e3f2d1` (high-severity npm audit in frontend CI), `60ddd5c` (form-control accessible-name guard), `cd74e74` (empty label-target rejection), `8fe6e08` (accessible names for action buttons and links), `79cd0d1` (static action label-reference validation), `12d26ab` (form-control label-reference validation), `e35a1b9` (localized Business QR generator), `b97f4c0` (QR locale-selection tests), and `74a359a` (QR render/validation regressions).
+- **QR page checks:** 9/9 QR page and locale tests, Business fr/en/ar parity, lint/build, workflow YAML parsing, and `git diff --check` passed. Runtime fixtures cover valid URL generation, Arabic direction, invalid token/address, missing canvas context, and QR generation failure. Browser visual/E2E verification remains pending.
+- **Preserved uncommitted work:** the Super Admin bootstrap draft and related documentation remain unstaged; no account or database was modified. Do not invoke the bootstrap draft until cross-process locking is corrected and persistent tests pass. Discount/promotion policy still needs owner rules. Keep the unrelated `business-app/vite.demo.config.mts` unstaged.
+- **Current checks (2026-12-10):** The isolated runner verified Laravel's effective target as SQLite `:memory:` with MariaDB integration disabled; the full suite passed with 145 discovered, 128 passed, 17 MariaDB-only skipped, and 1,165 assertions. Focused table transfer/merge regressions passed (8 tests, 142 assertions), including unfinished preparation, partial settlement, credential rotation, tenant/role/branch rejection, idempotency, audit rollback, and destination-zone pricing. A temporary, non-repository SQLite `:memory:` harness exercised the SuperAdminBootstrapper service: 4 tests and 14 assertions passed for password hashing, audit allowlisting, one-time refusal, audit-failure rollback, and same-process lock contention. The interactive Artisan command and cross-process lock behavior remain unverified. Business, Client, and Admin lint and production builds passed. Browser storage, secure request-ID, API cache, safe Composer setup, and all three locale currency guards passed. `composer validate --no-check-publish`, PHP syntax for the two changed files, and `git diff --check` passed. Laravel Boost is not installed: a network-enabled Composer attempt reached Packagist but rejected the `laravel/mcp` dependency because of advisory IDs `PKSA-5q4v-xk3h-245g`, `PKSA-dy2g-9q4m-kp74`, and `PKSA-88pq-9bwm-q4nh`; Composer reverted its manifests. The advisory block was not disabled. Backend instructions require Boost initialization before further application or persistent test edits, so no additional backend source or tests should be changed until this setup is safely resolved.
+- **Resumed checks (2026-12-10):** `verify-github-actions-pinned.mjs` and its regression tests pass (2/2); the checker accepts local actions and digest-pinned Docker actions, while rejecting floating refs, missing release-tag comments, and mutable Docker tags. Workflow YAML and `git diff --check` pass. Reconfirmed the existing Pack 10 transfer/merge suite on isolated SQLite `:memory:` (8 tests, 142 assertions); MariaDB remains opt-in and was not contacted. PHP 8.4 has PDO SQLite/MySQL available in its configured CLI, but Docker CLI is absent so this environment cannot run the workflow's local MariaDB-container path.
+- **Pack 11 localized 4xx checks (2026-12-10, `72e5db9`, `f59f59c`, `6bbd6cb`, `4774402`, `8c762dc`, `e08791c`, `a66ef77`, `747412d`, `30e3290`, `e7225e8`, `c5b55b4`, `583cbe4`):** exact known fixed messages for authentication, authorization, restaurant/branch and central-catalog availability, subscription entitlement, manager onboarding, SaaS administration, customer feedback, floor-plan and printer routing, product options, ordering and preparation, payment/session conflicts, cash controls, reservations, table transfers/merges, business-day closing, and subscription features map to French, English, or Arabic in all three apps. Unknown or dynamic 4xx details remain unchanged. All 50 standalone Node regressions pass, including backend source presence and dynamic-message/503 safety checks; all three app ESLint and production builds pass, including Business `qr.html`; locale key parity is tested; `git diff --check` passes. Browser rendering and hosted CI remain unverified.
+- **Next concrete task:** verify localized error rendering in the Business, Client, and Admin apps using only synthetic/local data, or document which browser interactions are unavailable. Do not connect to a protected database or edit backend application code until Laravel Boost setup is safely resolved. Keep the demo Vite configuration and uncommitted Super Admin bootstrap draft excluded from commits; do not invoke the bootstrap draft.
+- **Post-commit frontend check (2026-12-10, commit `0bfb395`):** Business, Client, and Admin ESLint and production builds passed; Business output includes `qr.html`. The locale guard passed all ten dictionaries for matching French/English/Arabic keys and placeholders; Node syntax, workflow YAML, and `git diff --check` passed. `npm audit --json` returned no vulnerability metadata for all three apps, so dependency auditing is unverified. A dry run pinned to Boost 2.11.1 still hit the existing MCP advisory block; security blocking remains enabled and Composer manifests are unchanged.
+- **Current blockers:** Live MariaDB execution, authenticated browser E2E, PHP 8.5 runtime, hosted GitHub Actions, and physical printer behavior remain unverified. The bootstrap command remains untested, and its `array` cache lock cannot serialize invocations across processes; do not invoke it in any environment until fixed and tested. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
-- **Next task:** Review user/schema/audit constraints and implement/test a one-time secure Super Admin bootstrap only if it can fail closed on target identity, hidden password entry, existing admins, and audit availability; do not provision a real account.
+- **Next task:** Continue source-only Pack 11 release checks that do not change backend app code until Boost is initialized. A single read-only query for `repo.packagist.org` returned Access denied from the execution policy; do not repeat Composer or DNS attempts unless the environment changes. Once Boost installs with Composer security blocking enabled, read its generated guidance, replace the bootstrap draft array lock with tested cross-process serialization, and add persistent synthetic SQLite tests for first-admin creation, refusal after an existing Super Admin, audit atomicity, and competing bootstrap attempts. Do not create an administrator account or use a shared/production target.
 
 ## Pack 07 progress
 
@@ -176,3 +183,146 @@ The guard also scans each app's root `index.html` and Business `qr.html` entrypo
 - Recheck branch/HEAD/status; preserve all modified and untracked files.
 - Do not stage `business-app/vite.demo.config.mts`, `*.sqlite`, dumps, archives, secrets, real `.env` files, or generated dependencies.
 - Run available isolated checks, state environmental blockers precisely, and update this checkpoint plus `IMPLEMENTATION_STATUS.md` after each meaningful milestone.
+
+## Pack 11 locale coverage guard (2026-12-10)
+
+- Added `scripts/verify-locale-key-parity.mjs` and wired it into the three-app frontend CI matrix after `npm ci`. It parses the existing French, English, and Arabic message dictionaries using the TypeScript compiler already installed per app, and fails closed for missing locale dictionaries, unsupported message-object shapes, unmatched keys, or differing interpolation placeholder names.
+- **Passed locally:** Node syntax check; all seven Business message dictionaries, both Client dictionaries, and the Admin dictionary have matching `fr`/`en`/`ar` keys and interpolation placeholders; all three frontend ESLint scripts and production builds (including Business `qr.html`); workflow YAML parsing; `composer validate --no-check-publish`; and `git diff --check`.
+- Translation quality, browser rendering, hosted GitHub Actions, MariaDB, and the Laravel suite were not reverified for this frontend/CI-only change. No translations, backend code, database, or protected restaurant data changed.
+- `npm audit --json` was attempted in all three app folders but returned only an error object without vulnerability metadata. Dependency advisory status is **unverified**; package manifests and lockfiles were unchanged.
+- An online Composer dry run pinned Boost 2.11.1 with security blocking enabled but still rejected all `laravel/mcp` candidates for advisory IDs `PKSA-5q4v-xk3h-245g`, `PKSA-dy2g-9q4m-kp74`, and `PKSA-88pq-9bwm-q4nh`; Composer reverted its temporary manifest edit. Packagist's current advisory pages list patched ranges, so the discrepancy remains an upstream/tooling blocker. No advisory override was used.
+- Preserve all pre-existing uncommitted Pack 11 work and keep `business-app/vite.demo.config.mts` unstaged. The bootstrap draft remains unsafe to invoke until its cross-process lock is corrected and focused persistent tests pass after resolving the Composer/Boost advisory blocker.
+
+## Pack 11 form-label follow-up (2026-12-10)
+
+- Added localized accessible names to the Business App new-category field, printer-branch name field, and takeaway payment-mode selector. These controls previously relied on placeholders or nearby section text alone; visible layout and request behavior are unchanged.
+- **Passed:** Business ESLint, TypeScript production build (including `qr.html`), locale key/placeholder parity guard, and `git diff --check`.
+- **Unverified:** Browser keyboard/screen-reader review. No backend, financial, database, or protected restaurant behavior changed.
+
+## Pack 11 locale analyzer fixture coverage (2026-12-10)
+
+- Extracted the locale AST analysis into `scripts/locale-key-parity.mjs` and added six Node tests in `scripts/verify-locale-key-parity.test.mjs`. CI runs the tests once in the Business matrix job, then continues to check the real catalog for each app.
+- The first fixture run exposed a missing-key crash in placeholder analysis. The analyzer now safely records the key mismatch and continues reporting instead of throwing.
+- **Passed:** 6/6 analyzer tests; live-catalog parity for all three apps; syntax checks for the analyzer, CLI, and tests.
+- **Passed:** quality workflow YAML parses and `git diff --check` passes after the checkpoint update. Hosted GitHub Actions remains unverified.
+
+## Pack 11 frontend dependency audit gate (2026-12-10)
+
+- Added `npm audit --audit-level=high` after `npm ci` in every frontend CI matrix job; committed locally as `6e3f2d1`.
+- **Passed:** workflow YAML parsing and `git diff --check`.
+- **Unverified:** local npm audit could not obtain vulnerability metadata; the hosted audit job has not run. No dependency versions or lockfiles changed.
+
+## Pack 11 frontend form-control label guard (2026-12-10)
+
+- Added `scripts/form-control-labels.mjs`, a TypeScript AST checker and CLI that scans visible input, select, and textarea controls, action buttons, and links with `href` in all three app source trees. It recognizes nested labels, visible child text, `aria-label`, `aria-labelledby`, and matching static or equivalent dynamic `htmlFor`/`id` expressions; hidden inputs and decorative `aria-hidden` content are excluded.
+- The existing frontend matrix now tests the guard and scans each app. Thirteen Node fixture tests cover accepted names, missing names, empty labels, hidden controls, icon-only actions, hidden text, and malformed JSX.
+- The scan found a Business App invitation URL textarea with no accessible name; it now uses the existing localized privacy instruction as its accessible name. No business behavior or backend code changed in this slice.
+- **Passed:** seventeen guard tests, including empty label-target, icon-only-action, and missing/hidden static `aria-labelledby` regressions; live scan of Business (17 JSX files), Client (3), and Admin (6); Node syntax checks; workflow YAML parsing; `git diff --check`. All three lint/build pipelines passed after the application label fix.
+- **Not run for this frontend slice:** hosted GitHub Actions, keyboard/screen-reader review, and MariaDB. Laravel tests were later rerun and are recorded below. Boost setup remains pending because the fresh-cache Composer run could not resolve Packagist DNS; do not disable security blocking. Keep the unrelated `business-app/vite.demo.config.mts` unstaged.
+
+## Pack 11 Composer and Pack 10 regression recheck (2026-12-10)
+
+- The latest full isolated Laravel suite passed: 145 discovered, 128 passed, 17 MariaDB opt-in tests skipped, 1,165 assertions. A focused rerun of `TableSessionMutationTest` passed 8 tests and 142 assertions. Both used the repository PowerShell runner, which verified SQLite `:memory:` and disabled MariaDB before PHPUnit started. PHP 8.4.28 continues to emit a startup warning because the ZIP extension is unavailable/blocked.
+- A no-scripts Boost dry run used a fresh unique Composer cache under `%TEMP%`. It failed before dependency resolution because DNS could not resolve `repo.packagist.org`; no Composer manifest or lockfile changed. The [Packagist laravel/mcp page](https://packagist.org/packages/laravel/mcp) displayed zero advisories during this check, but the local Composer resolver's advisory metadata is unverified. Keep Composer security blocking enabled and do not retry until DNS is available.
+- MariaDB and authenticated browser E2E remain unverified. No protected database, real `.env`, credential, or restaurant record was accessed or changed.
+
+## Pack 11 local MariaDB tooling check (2026-12-10)
+
+- The workspace has no `docker` executable (`Get-Command docker` returned none; `docker info` was unavailable). The CI helper explicitly runs only when `GITHUB_ACTIONS=true`, so it was not invoked locally.
+- No MariaDB connection was attempted and no schema, account, or data was accessed or changed. Live MariaDB verification remains pending a suitable isolated runner or hosted CI run.
+
+
+## Pack 11 interactive control accessible names (2026-12-10)
+
+- Extended the TypeScript AST guard to check accessible names on buttons and anchors with href, alongside form controls. Visible child text, image alt text, `aria-label`, and `aria-labelledby` count; decorative hidden content does not.
+- **Passed:** 17/17 Node fixtures; scan of Business (17 JSX files), Client (3), and Admin (6); Node syntax checks; git diff --check.
+- Committed locally as 8fe6e08. No app runtime behavior or backend was changed.
+
+- **Follow-up:** Static `aria-labelledby` values now require at least one visible same-file ID target. The focused correction was committed locally as 79cd0d1; MariaDB and browser accessibility checks remain unverified.
+- The 17/17 guard fixture run and all three app scans pass after the form-control reference follow-up; committed locally as `12d26ab`.
+
+## Pack 11 API 5xx error sanitization (2026-12-10)
+
+- Implementation commit: `00990de` (`Localize and sanitize generic API failures`), nine files limited to the three API clients, three locale-aware error modules, CI wiring, locale parity registration, and focused Node regressions. Follow-up regression commits: `b6ebd07` and `156e5da` (4xx detail preservation).
+- Business, Client, and Admin `npm run lint` and `npm run build` passed. API error sanitization regression: 5/5 passed, including wrapper checks that 5xx bodies are not read and 4xx validation details remain available; locale key/placeholder parity passed for all three apps; Node syntax and `git diff --check` passed.
+- For HTTP 500–599, clients do not parse the response body and show a localized generic message. Existing details remain available for 4xx responses. Backend validation/domain message translation and browser runtime verification remain outstanding.
+- Laravel tests were not rerun because this slice only changes frontend clients and test wiring. MariaDB, hosted CI, and browser E2E remain unverified. Existing dirty docs/backend bootstrap and `business-app/vite.demo.config.mts` remain unstaged.
+- Read-only frontend transport scan: all three API clients use the reviewed shared wrapper; the only other `fetch` calls are the Business and Client health probes, which parse JSON only for successful responses and expose only localized availability state. No raw non-success response path was found.
+- Laravel Boost remains unavailable for backend changes. The current DNS probe was denied by execution policy; no Composer retry or security-advisory override was attempted.
+
+## Pack 11 frontend verifier integration (2026-12-10)
+
+- Local commit: `aec870f` (`Align frontend guards with locale and API helpers`). Corrected the storage allowlist after the QR locale preference read moved into `qrPageLocale.ts`, and updated the currency verifier sandbox for the shared API error helper import.
+- Full Node regressions passed: 37/37 across API error handling, accessible-name checks, locale parity fixtures, and QR locale/page behavior. Browser storage, secure UUID, API cache, safe setup, all-app locale parity, accessible-name scans, and all-app currency formatting guards passed. `git diff --check` passed.
+- Full isolated Laravel suite passed: 145 tests discovered, 128 passed, 17 MariaDB-only skipped, 1,165 assertions; focused `TableSessionMutationTest` passed 8 tests with 142 assertions. All three frontend lint and production builds passed after the verifier fixes; app source did not change in this checkpoint.
+- A single DNS probe for Packagist was denied by execution policy. Do not retry Composer/DNS until the environment changes. MariaDB, authenticated browser E2E, and hosted CI remain unverified.
+## Pack 11 API transport failure handling (2026-12-10)
+
+- Local commit: `2b8e176` (`Normalize localized API transport failures`). Business and Admin replace failed fetch details with localized guidance to check operation status before resubmitting. Client maps network failures to distinct localized uncertain-outcome copy and retains the existing timeout message.
+- API error regression suite passed 6/6, including 5xx body exclusion, 4xx detail preservation, and transport-error text exclusion. Full frontend Node regression set passed 38/38; all security, locale, currency, accessibility, and safe-setup guards passed.
+- All three frontend lint and production builds passed. The latest full isolated Laravel suite remains 145 discovered, 128 passed, 17 MariaDB-only skipped, 1,165 assertions; it was not rerun for this frontend-only slice.
+- MariaDB, authenticated browser E2E, hosted CI, and network-failure browser rendering remain unverified. No protected database or real `.env` was accessed.
+
+## Pack 11 frontend fetch-entry guard (2026-12-10)
+
+- Local commit: `40bcd7e` (`Guard frontend API fetch entry points`). A Node regression scans Business, Client, and Admin source/public code plus HTML entrypoints and allowlists only the three shared API clients and two read-only health probes. It checks that health probes target `/api/health`, parse JSON only on success, and do not attach authorization headers.
+- Focused Node checks passed 39/39 across API error handling, form labels, locale parity fixtures, and QR page behavior. Node syntax and `git diff --check` passed. No app runtime or backend code changed in this checkpoint.
+- All three frontend lint/production builds and the CI-mirrored request-ID, storage, cache, safe-setup, locale-parity, accessible-name, and currency guards passed again after the commit. The full isolated Laravel runner verified SQLite `:memory:` with MariaDB integration disabled, then passed 145 tests: 128 passed, 17 skipped, and 1,165 assertions. MariaDB, authenticated browser E2E, PHP 8.3/8.5 matrix, and hosted CI remain unverified.
+- Preserved uncommitted paths: backend console/bootstrap drafts, existing roadmap/status/runbook documentation edits, and `business-app/vite.demo.config.mts`. None were staged or included in this commit.
+
+## Table transfer and merge requirements recheck (2026-12-10)
+
+- Read-only review confirmed the owner/waiter UI actions and throttled backend routes are present. The server enforces tenant and same-branch scope, distinct tables, active and coherent sessions, available destinations for transfer, two occupied sessions for merge, and rejects overpaid or duplicate order-key conflicts before mutation. The operation transaction moves orders, payments, and service requests together, rotates visit/PIN credentials, writes an allowlisted audit event, and records an idempotency result. New QR orders use the destination table's zone pricing; order items retain their existing preparation snapshots and statuses. No split endpoint was found.
+- Focused SQLite regression rerun passed: 8 tests, 142 assertions using the runner's verified SQLite `:memory:` target. MariaDB locking/concurrency and authenticated browser E2E remain unverified; no source code or database was changed during this review.
+
+## Pack 11 Composer advisory recheck (2026-12-10)
+
+- Current [Packagist MCP advisories](https://packagist.org/packages/laravel/mcp/advisories) and their linked GitHub records show the old affected ranges and fixes: MCP client redirect SSRF is fixed at `laravel/mcp` 1.2.1; OAuth discovery SSRF/credential exposure at 1.1.0 (or 0.9.7 on the 0.x line); and insecure OAuth redirect at 1.0.1 (or 0.9.6 on 0.x). The current package page lists `laravel/mcp` 1.4.0. The [Boost advisory](https://packagist.org/packages/laravel/boost/advisories) affects versions below 2.5.5; the current package page lists Boost 2.11.1.
+- When package-network access is available, the safe candidate constraint is `laravel/boost:^2.11.1` plus `laravel/mcp:^1.2.1` as development dependencies, followed by `composer audit` with security blocking enabled. This excludes all published affected ranges while allowing patched 1.x MCP versions.
+- The local Composer install remains blocked: no package archive cache exists, and prior shell DNS/network access to Packagist was denied. No Composer command was retried, no security override was used, and no manifest/lockfile was changed. After the environment has network access, resolve and audit these constraints, then install Boost guidance before resuming backend edits.
+
+## Pack 11 CI action pinning, permission policy, and Composer audit (2026-12-10)
+
+- **Branch/HEAD:** `feature/pack-11-release-readiness` at `06696b2`; CI action pinning is committed in `41badec`, the workflow token/trigger policy in `0337640`, and the PHP dependency audit step in `06696b2`. The checkpoint/roadmap/status/runbook edits remain unstaged. No existing edits were staged or discarded.
+- **Scope:** `.github/workflows/quality.yml` pins checkout 7.0.1, setup-php 2.37.2, and setup-node 7.1.0 to full SHAs; `.github/dependabot.yml` schedules weekly action updates; one guard rejects floating action refs, and another enforces centralized read-only permissions while forbidding repository-secret expressions and privileged triggers. The PHP 8.5 matrix leg now runs `composer audit --locked --no-interaction` including dev dependencies. Existing backend/bootstrap, docs, and Vite demo edits are preserved. The temporary `business-app/vite.demo.config.mts` must remain excluded from commits.
+- **Checks:** immutable-ref guard and its two fixture tests passed. A second guard verifies centralized `contents: read`, no job-level permission overrides, no repository-secret expressions, and no `pull_request_target`/`workflow_run` triggers; its three tests passed. Workflow and Dependabot YAML parsed with PyYAML; all three app lint and production build scripts passed; `git diff --check` passed. Composer audit, hosted Actions execution, and Dependabot PR behavior are unverified. No Laravel runtime, database, migration, credential, or production check was performed for this CI-only change.
+- **Fresh regression run:** `scripts/test-laravel-isolated.ps1 -PhpPath C:\php84\php.exe` verified SQLite `:memory:` and `RESTOFLOW_MYSQL_INTEGRATION=0`, then passed all 145 Laravel tests (128 passed, 17 skipped, 1,165 assertions). The full `scripts/*.test.mjs` suite passed 44/44. This run accessed no MariaDB or protected database.
+- **Documentation follow-up:** reconciled the roadmap's older “zero advisories” wording with the later public advisory review; the local Composer audit remains unverified because the available shell cannot reach Packagist.
+- **Next concrete task:** continue reversible Pack 11 source checks that do not edit backend application code until Laravel Boost can be installed and its guidance read. Keep Composer advisory blocking enabled; do not invoke the unsafe array-cache Super Admin bootstrap draft. Resume by checking this checkpoint plus branch/status/HEAD.
+
+## Pack 11 local UI rendering attempt (2026-12-10)
+
+- Started Business, Client, and Admin Vite development servers bound only to `127.0.0.1` on ports 5180, 5181, and 5182. Vite reported ready, but HTTP requests from this execution environment failed to connect; the in-app browser webview also timed out while attaching. Existing Edge and Opera windows were not touched.
+- Stopped only the three Vite command sessions started for this check and confirmed their ports were clear. No backend, database, credentials, or application source files were accessed or changed. Browser error rendering remains unverified; frontend Node regressions and builds remain the available evidence.
+- During the documentation consistency pass, corrected the `docs/IMPLEMENTATION_STATUS.md` current-HEAD header from stale `40bcd7e` to verified `583cbe4`. Release checklist gates and Pack 06B/06C, Pack 07, Pack 10, and Pack 11 blockers were reviewed; their outstanding MariaDB, browser, hosted-CI, and Boost states remain explicit.
+- **Next concrete task:** retry the visual error-rendering check only when a supported local browser attachment is available; meanwhile continue reversible Pack 11 checks that do not edit backend application code until Laravel Boost is safely installed and its guidance is read.
+
+## Pack 11 revalidation after browser limitation (2026-12-10)
+
+- Full isolated Laravel suite passed again: 145 tests discovered, 128 passed, 17 MariaDB opt-in cases skipped, 1,165 assertions. The runner verified SQLite `:memory:` and `RESTOFLOW_MYSQL_INTEGRATION=0` before PHPUnit; no MariaDB or protected database was contacted.
+- All 50 standalone Node regressions passed. Business, Client, and Admin ESLint and production builds passed. PHP syntax checks for the preserved console/bootstrap draft passed, and `git diff --check` passed (only the existing LF/CRLF working-copy warnings were emitted).
+- No backend or frontend application source changed. Current HEAD remains `583cbe4`; browser rendering, hosted CI, live MariaDB, PHP 8.5 runtime, and the Boost-gated bootstrap draft remain unverified.
+
+## Pack 11 operator documentation hardening (2026-12-10)
+
+- Tightened the deployment runbook to show `migrate:status --database=<verified-connection>` and exact-file `migrate --path=.../<approved-file>.php` commands. Verified in the installed Laravel 13 source that `--path` accepts an exact PHP migration file, so unrelated pending migrations are not scanned by that invocation.
+- Tightened the new-local-SQLite installation procedure to set process-scoped SQLite/URL/socket variables and a unique external config-cache path before Composer's Laravel package discovery, assert the effective PDO driver/file before migrations, use `--database=sqlite`, and stop on command failures. The separate API terminal repeats the isolation settings rather than relying on inherited environment. The PowerShell blocks parse successfully; no installation or migration was executed.
+- `git diff --check` passed. No application code, `.env`, database, or credential was changed or accessed.
+- Read-only review of current migration `down()` methods confirmed Pack 05+ business-data migrations refuse rollback; earlier Laravel/Packs 01–04 migrations include destructive table/column drops. The deployment runbook now explicitly forbids rollback/reset on shared environments and describes rollback as disposable-development-only.
+
+## Pack 11 install-safety regression guard (2026-12-10)
+
+- Added `scripts/verify-installation-safety.test.mjs` and wired it into `.github/workflows/quality.yml`. Its four cases assert process-only SQLite isolation and URL/socket/config-cache overrides before Composer/API startup, verify the PDO SQLite path check precedes local migrations, require the verified connection plus exact migration file in the deployment runbook, and reject unsafe regressions in fixtures.
+- The focused guard passes 4/4 and the complete `scripts/*.test.mjs` suite passes 54/54. Immutable-action and workflow-permission guards and YAML parsing pass; `git diff --check` passes with existing LF/CRLF warnings. No app runtime, database, `.env`, credential, or Composer resolution was used.
+- **Next:** keep the guard in local and hosted checks; continue Pack 11 work on safe frontend/release tasks. Backend application edits remain gated on installing and reading Laravel Boost guidance without disabling Composer advisory blocking. MariaDB, browser rendering, PHP 8.5, and hosted CI remain unverified.
+
+## Pack 11 forward-only migration guard (2026-12-10)
+
+- Added `scripts/verify-forward-only-migrations.test.mjs` and a quality-workflow step. It scans current Pack 05+ migration files and requires each `down()` body to contain only a `LogicException`/`RuntimeException`; fixtures reject schema mutation, ordinary rollback code, and missing methods.
+- Focused regression passed 4/4 across the current migration set and fixtures. The full Node suite passed 58/58. Workflow YAML, immutable-action and workflow-permission guards, and `git diff --check` passed. No migration was executed and no database was accessed.
+- **Next:** retain Pack 05+ forward-only semantics and continue reversible Pack 11 checks. Hosted CI and MariaDB remain unverified; backend application edits still require safe Laravel Boost setup.
+
+## Pack 11 full Laravel revalidation (2026-12-10)
+
+- Re-ran `scripts/test-laravel-isolated.ps1 -PhpPath C:\php84\php.exe`. Preflight confirmed SQLite `:memory:` and `RESTOFLOW_MYSQL_INTEGRATION=0`; PHPUnit passed 145 discovered tests (128 passed, 17 MariaDB-only skipped), with 1,165 assertions.
+- No application code, database, migration, real `.env`, or credential was changed or accessed. PHP 8.5, live MariaDB, hosted CI, and authenticated browser rendering remain unverified.

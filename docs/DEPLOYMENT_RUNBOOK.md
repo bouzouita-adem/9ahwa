@@ -49,13 +49,21 @@ The Business, Client, and Admin origins must be exact HTTPS origins in the CORS 
 2. Confirm the latest encrypted backup's checksum and restore it into a new, empty, separately named schema. Reconcile counts and financial totals on that restored copy. Never restore over the live schema during rehearsal.
 3. Schedule maintenance. Stop application writers, queue workers, and scheduled jobs gracefully, then verify no application sessions or financial transactions remain in flight. Keep MariaDB running.
 4. Create a temporary migration identity scoped to the exact target schema only. Recheck host, port, `DATABASE()`, `CURRENT_USER()`, effective grants, cached Laravel configuration, and URL/socket overrides immediately before a migration. Abort if any value differs.
-5. Review `php artisan migrate:status` and confirm the exact expected forward migrations are pending in dependency order. Apply only those named files, one at a time, with the verified temporary account. Do not run `migrate:fresh`, `db:wipe`, resets, destructive rollbacks, or unrelated pending migrations.
+5. Review `php artisan migrate:status --database=<verified-connection>` and confirm the exact expected forward migrations are pending in dependency order. Apply each approved migration by its exact filename, one at a time, with the verified temporary account. From `backend/`, Laravel 13 accepts an exact migration file as the `--path` value; for example:
+
+   ```powershell
+   php artisan migrate --database=<verified-connection> --path=database/migrations/<exact-approved-migration>.php --force
+   ```
+
+   After each command, verify that only that migration was recorded and that the schema change matches the reviewed file before proceeding to the next. Do not use an unrestricted `php artisan migrate` command when unrelated files are pending. Do not run `migrate:fresh`, `db:wipe`, resets, destructive rollbacks, or unrelated pending migrations.
 6. If a migration fails, stop immediately and keep maintenance enabled. MariaDB DDL may commit implicitly; inspect the migration history and schema read-only, preserve the partial state for review, and prepare a reviewed forward correction. Never blindly retry or roll back a data-bearing/forward-only migration. Restoring a backup over the live schema requires a separate explicit recovery authorization.
 7. Verify all expected migration rows, columns, indexes, constraints, engines, and per-restaurant activation defaults. Reconcile users, orders, payments, movements, audit events, cash totals, and drawer balances against the pre-migration baseline without retrieving customer details.
 8. Run non-mutating API, authentication/tenant, audit, and UI smoke checks. Confirm Pack 04 behavior remains available where Pack 05 is inactive. Remove only the temporary migration account after verification and confirm it has no active sessions.
 9. Resume scheduled jobs, workers, and application writers only after checks pass. Monitor application health, queue failures, and database errors. Retain the backup and verification report according to the operator's retention policy.
 
 Forward-only migrations have no safe destructive rollback. The recovery path is maintenance, state capture, investigation on a restored copy, and a reviewed forward correction. Never treat application rollback as database rollback.
+
+The older Laravel scaffold and Packs 01–04 migrations also contain `down()` methods that drop authentication, restaurant/order, payment/cash, closing, cache, or queue data. Do not use `migrate:rollback` or `migrate:reset` against any shared environment, even when an older migration appears reversible. Rollback behavior is for disposable development databases only, after confirming the target and data loss scope.
 
 ## Runtime operations
 
