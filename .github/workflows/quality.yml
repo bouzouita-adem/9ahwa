@@ -166,6 +166,12 @@ jobs:
       - name: Test GitHub Actions pin guard
         run: node --test scripts/verify-github-actions-pinned.test.mjs
 
+      - name: Verify workflow token and trigger policy
+        run: node scripts/verify-github-workflow-policy.mjs
+
+      - name: Test workflow token and trigger policy
+        run: node --test scripts/verify-github-workflow-policy.test.mjs
+
   frontend:
     name: ${{ matrix.app }} lint and production build
     runs-on: ubuntu-latest
