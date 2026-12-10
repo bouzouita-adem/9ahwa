@@ -21,10 +21,16 @@ const source=readFileSync(resolve(appRoot,apps[appName].source),'utf8')
 const compiled=typescript.transpileModule(source,{compilerOptions:{module:typescript.ModuleKind.CommonJS,target:typescript.ScriptTarget.ES2022}}).outputText
 const module={exports:{}}
 const sandboxRequire=(specifier)=>{
-  assert.equal(specifier,'./secureUuid',`${appName} currency module imported an unexpected dependency`)
-  // The formatter guard does not call the re-exported UUID helper; its runtime
-  // behavior is covered separately by verify-secure-request-ids.mjs.
-  return {secureUuidV4:()=> 'synthetic-test-uuid'}
+  if(specifier==='./secureUuid'){
+    // The formatter guard does not call the re-exported UUID helper; its runtime
+    // behavior is covered separately by verify-secure-request-ids.mjs.
+    return {secureUuidV4:()=> 'synthetic-test-uuid'}
+  }
+  if(specifier==='./apiErrors'){
+    // Currency formatting is independent of API error rendering.
+    return {currentApiErrorLocale:()=> 'fr',safeApiErrorMessage:(_status,detail)=>detail}
+  }
+  assert.fail(`${appName} currency module imported an unexpected dependency: ${specifier}`)
 }
 runInNewContext(compiled,{module,exports:module.exports,Intl,require:sandboxRequire},{timeout:1000})
 

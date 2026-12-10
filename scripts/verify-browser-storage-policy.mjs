@@ -18,8 +18,8 @@ const expectedCalls = new Map([
     'setItem|restoflow-admin-locale|value',
   ]],
   ['business-app/src/ConnectionStatus.tsx', ['getItem|restoflow-business-locale|']],
+  ['business-app/src/qrPageLocale.ts', ['getItem|restoflow-business-locale|']],
   ['business-app/src/i18n.tsx', [
-    'getItem|restoflow-business-locale|',
     'setItem|restoflow-business-locale|value',
   ]],
 ]);
