@@ -108,3 +108,38 @@ test('does not parse 5xx response bodies in any frontend API client', async () =
     else delete globalThis.document
   }
 })
+
+test('preserves parsed 4xx validation details in any frontend API client', async () => {
+  const previousFetch = globalThis.fetch
+  const previousWindow = globalThis.window
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  try {
+    Object.defineProperty(globalThis, 'document', { configurable: true, value: { documentElement: { lang: 'en' } } })
+    globalThis.window = { setTimeout, clearTimeout }
+
+    for (const [app, client] of apiClients) {
+      let bodyRead = false
+      globalThis.fetch = async () => ({
+        ok: false,
+        status: 422,
+        json: async () => {
+          bodyRead = true
+          return { message: 'Validation failed.', errors: { amount: ['Amount must be positive.'] } }
+        },
+      })
+
+      await assert.rejects(client.api('/validation'), (error) => {
+        assert.equal(error.message, 'Amount must be positive.', app)
+        assert.equal(bodyRead, true, app)
+        if (error.status !== undefined) assert.equal(error.status, 422, app)
+        return true
+      })
+    }
+  } finally {
+    globalThis.fetch = previousFetch
+    if (previousWindow === undefined) delete globalThis.window
+    else globalThis.window = previousWindow
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument)
+    else delete globalThis.document
+  }
+})
