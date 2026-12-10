@@ -385,6 +385,32 @@ class FinancialApprovalAuditTest extends TestCase
         $this->assertSame($before, DB::table('business_day_closures')->where('id', $closureId)->value('snapshot_sha256'));
     }
 
+    public function test_closure_hash_command_reports_valid_snapshots_without_modifying_them(): void
+    {
+        $restaurantId = DB::table('restaurants')->where('slug', 'moka')->value('id');
+        $ownerId = User::where('email', 'moka@restoflow.test')->value('id');
+        DB::table('business_day_closures')->insert([
+            'restaurant_id' => $restaurantId,
+            'business_date' => '2026-01-03', 'request_id' => (string) Str::uuid(),
+            'starts_at_utc' => now(), 'ends_at_utc' => now(), 'cutoff_time' => '04:00',
+            'timezone' => 'Africa/Tunis', 'snapshot' => '{"valid":true}', 'counts' => '{"drawer":1}',
+            'discrepancy_reason' => null,
+            'snapshot_sha256' => hash('sha256', '{"valid":true}|{"drawer":1}'),
+            'closed_by' => $ownerId, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $closure = DB::table('business_day_closures')->firstOrFail();
+        $before = [$closure->snapshot, $closure->counts, $closure->snapshot_sha256, $closure->updated_at];
+
+        $this->artisan('closures:verify-hashes')->assertSuccessful()
+            ->expectsOutputToContain('Closures checked: 1')
+            ->expectsOutputToContain('Valid: 1')
+            ->expectsOutputToContain('Invalid: 0')
+            ->expectsOutputToContain('All closure snapshot hashes are valid.');
+
+        $after = DB::table('business_day_closures')->firstOrFail();
+        $this->assertSame($before, [$after->snapshot, $after->counts, $after->snapshot_sha256, $after->updated_at]);
+    }
+
     public function test_financial_migration_refuses_destructive_rollback(): void
     {
         $migration = require database_path('migrations/2026_11_24_010000_add_financial_approvals_and_audit.php');
