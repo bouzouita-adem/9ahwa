@@ -11,6 +11,18 @@ const ts = require('typescript')
 const apps = ['business-app', 'client-app', 'admin-app']
 const modules = new Map()
 const apiClients = new Map()
+const sourceExtensions = new Set(['.html', '.js', '.jsx', '.mjs', '.ts', '.tsx'])
+
+function collectAppSources(directory) {
+  return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const filePath = path.join(directory, entry.name)
+    if (entry.isDirectory()) {
+      if (['node_modules', 'dist', '.git'].includes(entry.name)) return []
+      return collectAppSources(filePath)
+    }
+    return entry.isFile() && sourceExtensions.has(path.extname(entry.name).toLowerCase()) ? [filePath] : []
+  })
+}
 
 for (const app of apps) {
   const sourcePath = path.join(repositoryRoot, app, 'src', 'apiErrors.ts')
@@ -176,5 +188,38 @@ test('normalizes fetch transport failures without exposing browser error text', 
     else globalThis.window = previousWindow
     if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument)
     else delete globalThis.document
+  }
+})
+
+test('keeps API fetches behind shared clients except read-only health probes', () => {
+  const actual = []
+  for (const app of apps) {
+    const appRoot = path.join(repositoryRoot, app)
+    const files = [
+      ...collectAppSources(path.join(appRoot, 'src')),
+      ...collectAppSources(path.join(appRoot, 'public')),
+      ...['index.html', 'qr.html'].map((entry) => path.join(appRoot, entry)).filter((entry) => fs.existsSync(entry)),
+    ]
+    for (const filePath of files) {
+      if (/\bfetch\s*\(/.test(fs.readFileSync(filePath, 'utf8'))) {
+        actual.push(path.relative(repositoryRoot, filePath).split(path.sep).join('/'))
+      }
+    }
+  }
+
+  const expected = [
+    'admin-app/src/api.ts',
+    'business-app/src/ConnectionStatus.tsx',
+    'business-app/src/api.ts',
+    'client-app/src/ConnectionStatus.tsx',
+    'client-app/src/api.ts',
+  ]
+  assert.deepEqual(actual.sort(), expected.sort())
+
+  for (const relativePath of ['business-app/src/ConnectionStatus.tsx', 'client-app/src/ConnectionStatus.tsx']) {
+    const source = fs.readFileSync(path.join(repositoryRoot, relativePath), 'utf8')
+    assert.match(source, /fetch\(['"]\/api\/health['"]/, relativePath)
+    assert.match(source, /response\.ok\s*\?\s*await\s+response\.json\(\)/, relativePath)
+    assert.doesNotMatch(source, /Authorization\s*:/, relativePath)
   }
 })
