@@ -4,13 +4,13 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 
 ## Active checkpoint
 
-- **Objective:** Continue Pack 11 release-readiness checks; verify table transfer preserves the existing balance semantics for rejected orders and the session expiry.
+- **Objective:** Continue Pack 11 release-readiness checks; pin the Pack 10 data-preserving forward-only migration behavior with regression tests.
 - **Branch:** `feature/pack-11-release-readiness`
 - **Pack 10 source checkpoint:** `b4aa7fd` on `feature/pack-10-advanced-restaurant-features`, adding merge audit actor, balance, and credential-exclusion coverage; QR credential and idempotency regressions are also covered.
-- **Pack 11 current base HEAD:** `1858762bcfc8eb1dc8cb58a17fa2329b560eef92` on `feature/pack-11-release-readiness` (effective PUBLIC-grant regression committed).
+- **Pack 11 current base HEAD:** `07a1b1445548b4ff67f8079757ed9b7ec7813d07` on `feature/pack-11-release-readiness` (rejected-order balance and transfer expiry regression committed).
 - **Recent Pack 10 commits:** table transfer/merge `e1696f818a14e9544dc1de84ed92bcc5e0fa490d`; locked-user authorization correction `f3225f2961b12bf215a0d53f70430e373ee6beae`; isolated Windows SQLite runner `0c5ae7d4cddb012615e59c09e4d7ed710f00e226`; Business/QR currency localization `7197854` and `3960e08`; currency CI regression `943cad5`; roadmap correction `af26f04`; Admin currency localization `f96563a`; MariaDB fixture scoping `0582846`; MariaDB privilege guard `0d780de`.
 - **Code base before CI SQLite job-wide isolation:** `55e81e9` (`Warn about unencrypted LAN development traffic`), preserving Pack 09 and prior Pack 10 commits.
-- **Current work:** The Pack 11 source guards are committed: only three locale preferences may be persisted in app browser storage, and request IDs must use each app's cryptographic UUID helper. The release checklist distinguishes successful SQLite/build checks from outstanding MariaDB, hosted-CI, and browser gates. A unit regression rejects effective MariaDB grants inherited from `PUBLIC`. A Pack 10 regression now covers transfer expiry and balance exclusion for rejected orders. Full isolated SQLite suite passes 131 tests (121 passed, 10 MariaDB tests skipped), 1,112 assertions. No local MariaDB or protected database has been accessed. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
+- **Current work:** The Pack 11 source guards are committed: only three locale preferences may be persisted in app browser storage, and request IDs must use each app's cryptographic UUID helper. The release checklist distinguishes successful SQLite/build checks from outstanding MariaDB, hosted-CI, and browser gates. Unit regressions reject effective MariaDB grants inherited from `PUBLIC`; Pack 10 transfer tests cover expiry and rejected-order balance behavior; migration tests pin the two data-bearing migrations' forward-only rollback guards. Full isolated SQLite suite passes 133 tests (123 passed, 10 MariaDB tests skipped), 1,114 assertions. No local MariaDB or protected database has been accessed. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
 
 ## Pack 07 progress
@@ -23,7 +23,7 @@ The migration is additive and forward-only: `2026_12_09_020000_add_printing_bran
 
 ## Verification evidence
 
-- **Latest full Laravel suite:** **PASS** on process-isolated SQLite `:memory:`; 131 tests discovered, 121 passed, 10 opt-in MariaDB integration tests skipped, 1,112 assertions. The MariaDB flag was explicitly disabled and the effective connection was verified before PHPUnit started.
+- **Latest full Laravel suite:** **PASS** on process-isolated SQLite `:memory:`; 133 tests discovered, 123 passed, 10 opt-in MariaDB integration tests skipped, 1,114 assertions. The MariaDB flag was explicitly disabled and the effective connection was verified before PHPUnit started.
 - **Pack 10/11 MariaDB opt-out path:** **PASS** in the same full run; all 10 MariaDB cases skip before any database query when `RESTOFLOW_MYSQL_INTEGRATION=0`.
 - **Latest PHP and frontend checks:** changed PHP source/tests pass `C:\php84\php.exe -n -l`; Business, Client, and Admin `npm run build` and `npm run lint` pass. `git diff --check` passes.
 - PHPUnit required a temporary `%TEMP%` bootstrap because PHP 8.4's `is_readable()` returned false for the repository bootstrap under the current Windows policy, although PHP can `require` it. The temporary shim only requires `backend/vendor/autoload.php`; temporary app cache files and test configuration were cleaned up. PHP 8.4 startup still warns that GD, PDO MySQL, and ZIP extensions are blocked or unavailable; SQLite tests did not need them.
@@ -119,7 +119,7 @@ Business, Client, and Admin production builds passed after the localization slic
 
 The QR Client mobile header wraps the table and language controls at narrow widths, and long restaurant names can wrap safely. Client build, TypeScript, ESLint, and `git diff --check` passed for that CSS-only change. The QR entry and service PIN labels now explicitly reference their controls; Client build and ESLint also pass for this accessibility change. API calls now have a 30-second abort deadline with localized uncertain-outcome guidance; tracking polling is serialized to avoid overlap, with no automatic retry. Category filter buttons announce their selected state and are explicit non-submit controls. Request IDs in all frontends now use a cryptographically secure RFC 4122 v4 helper compatible with trusted LAN HTTP. All app builds, ESLint scripts, and 1,000-ID format/uniqueness runtime checks passed. Network-fault and browser visual/accessibility/LAN checks remain unverified because no safe UI test session was available. Reservation timestamps now use the selected Business App locale; Business build and lint pass, while browser locale verification remains pending.
 
-1. Review and locally commit the rejected-order balance/expiry regression with the updated test checkpoint.
+1. Review and locally commit the two forward-only rollback regression tests with the updated checkpoint.
 2. The MariaDB CI job and its live migration/tests remain unverified until GitHub runs it; do not push or merge without approval.
 3. Continue Pack 11 with independent safe regression checks while preserving the Pack 10 browser/MariaDB checks as release gates.
 4. Use `scripts/test-laravel-isolated.ps1` for SQLite tests; never use the original `restoflow_v3` for CI or development.
@@ -147,13 +147,18 @@ The QR Client mobile header wraps the table and language controls at narrow widt
 
 - Add unit fixtures for grant lines MariaDB reports to an account when privileges are inherited from `PUBLIC`, including the former `test.*` and escaped `test\_%.*` grants and a global privilege.
 - MariaDB documents that `SHOW GRANTS` for a user includes effective PUBLIC privileges; this test keeps the fail-closed account policy explicit without connecting to a database or changing grants.
-- **Passed:** focused privilege-policy test 6/6 (12 assertions); full isolated SQLite suite 130 discovered, 120 passed, 10 skipped, 1,102 assertions; PHP syntax and `git diff --check` passed. The live MariaDB account preflight remains unverified.
+- **Passed:** focused privilege-policy test 6/6 (12 assertions); full isolated SQLite suite 133 discovered, 123 passed, 10 skipped, 1,114 assertions; PHP syntax and `git diff --check` passed. The live MariaDB account preflight remains unverified.
 
 ## Pack 10 rejected-order transfer balance regression (2026-12-10)
 
 - Added coverage that transfers preserve the source session's expiration, retain rejected-order history, and calculate outstanding balance using the existing rule that rejected dine-in orders are excluded.
-- **Passed:** focused table-session suite 7/7 (133 assertions); full isolated SQLite suite 131 discovered, 121 passed, 10 MariaDB cases skipped, 1,112 assertions; PHP syntax and `git diff --check` passed.
+- **Passed:** focused table-session suite 7/7 (133 assertions); full isolated SQLite suite 133 discovered, 123 passed, 10 MariaDB cases skipped, 1,114 assertions; PHP syntax and `git diff --check` passed.
 - Live MariaDB and authenticated browser E2E remain unverified.
+
+## Pack 10 forward-only migration guards (2026-12-10)
+
+- Added unit tests asserting that the session-operation-history and zone-product-price migrations refuse rollback rather than dropping populated idempotency/security history or configured prices.
+- This test loads the migration objects and invokes only their `down()` guards. It does not run a migration or access a database.
 
 ## Pack 11 MariaDB CI harness (2026-12-10)
 
