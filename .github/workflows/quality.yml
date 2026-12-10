@@ -157,6 +157,9 @@ jobs:
       - name: Verify API HTTP cache policy
         run: node scripts/verify-api-cache-policy.mjs
 
+      - name: Verify safe Composer setup policy
+        run: node scripts/verify-safe-composer-setup.mjs
+
   frontend:
     name: ${{ matrix.app }} lint and production build
     runs-on: ubuntu-latest

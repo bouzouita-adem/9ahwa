@@ -36,6 +36,8 @@ Push-Location admin-app; npm run build; Pop-Location
 
 MariaDB verification is not implied by SQLite tests. Before an approved isolated migration, capture the baseline without customer details, verify the dedicated schema-scoped account and effective Laravel connection, and apply only the named migration. Stop on unexpected migration status, grants, schema identity, or data. Reconcile fixture-scoped record counts and financial totals afterward. Do not run resets or destructive rollbacks.
 
+The repository's generic `composer setup` script only installs dependencies and builds the frontend; it must not copy or rewrite `.env`, generate an application key, or run migrations. The separate Laravel `post-create-project-cmd` scaffold event is for a newly created local project with its new SQLite file. Do not replay that scaffold event against an existing deployment.
+
 ## Test evidence
 
 Record the exact command, runtime/version, database engine and target category (in-memory SQLite, disposable MariaDB, or manual browser), pass/fail/skip counts, assertions where available, and unresolved failures. Distinguish a test-environment limitation from an application defect only when evidence supports that distinction.
