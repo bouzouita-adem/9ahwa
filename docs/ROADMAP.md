@@ -106,7 +106,7 @@ A repository quality workflow is configured for pull requests, pushes to `main` 
 
 The opt-in MariaDB financial tests now verify the exact test schema and reject root, global/role grants, `GRANT OPTION`, and schema privileges outside DML plus `TRIGGER` before fixture writes. Pure grant-policy tests pass in SQLite. The live MariaDB account preflight and integration suite remain unverified; use a dedicated account scoped to the disposable integration schema.
 
-The same CI workflow runs the browser-persistence allowlist and cryptographic request-ID regression. UUID helpers are importable without loading unrelated application modules, so Node 24 can execute the regression directly. Local checks pass; hosted GitHub Actions and live MariaDB execution remain unverified until CI runs.
+The same CI workflow runs the browser-persistence allowlist and cryptographic request-ID regression. The request-ID check exercises 1,000 UUIDs per app, verifies each API re-exports the reviewed `getRandomValues` helper, and rejects `Math.random()` and `crypto.randomUUID()` calls in app source. UUID helpers are importable without loading unrelated application modules, so Node 24 can execute the regression directly. Local checks pass; hosted GitHub Actions and live MariaDB execution remain unverified until CI runs.
 
 Local process-isolated SQLite validation discovers 129 tests: 119 pass and 10 MariaDB opt-in cases skip with 1,099 assertions. The new Pack 10 MariaDB class covers transfer, merge, and transfer/deactivation lock serialization; it skips before any DB query when its opt-in flag is disabled. Neither that MariaDB class nor GitHub Actions has run against MariaDB in this environment.
 
