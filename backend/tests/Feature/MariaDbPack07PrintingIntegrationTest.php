@@ -8,6 +8,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Symfony\Component\Process\Process;
 use Tests\TestCase;
 
 /** Opt-in Pack 07 integration test; exercises only the simulated queue in the disposable schema. */
@@ -30,14 +31,17 @@ class MariaDbPack07PrintingIntegrationTest extends TestCase
         $this->assertSame('restoflow_v3_integration_test', $mysql['database']);
         $this->assertSame('', (string) ($mysql['url'] ?? ''));
         $this->assertSame('', (string) ($mysql['unix_socket'] ?? ''));
+        $configuredUser = strtolower((string) $mysql['username']);
+        $this->assertNotSame('', $configuredUser);
+        $this->assertNotSame('root', $configuredUser);
+        $this->assertFalse((bool) getenv('DB_URL'));
+        $this->assertFalse((bool) getenv('DATABASE_URL'));
+        $this->assertFalse((bool) getenv('DB_SOCKET'));
         $identity = DB::connection('mysql')->selectOne(
             'SELECT DATABASE() AS schema_name, @@port AS server_port, CURRENT_USER() AS effective_user'
         );
         $this->assertSame('restoflow_v3_integration_test', $identity->schema_name);
         $this->assertSame(3306, (int) $identity->server_port);
-        $configuredUser = strtolower((string) $mysql['username']);
-        $this->assertNotSame('', $configuredUser);
-        $this->assertNotSame('root', $configuredUser);
         $this->assertSame($configuredUser, strtolower(explode('@', (string) $identity->effective_user, 2)[0]));
         $this->assertTrue(Schema::hasTable('print_jobs'));
         $this->assertTrue(Schema::hasTable('restaurant_printers'));
@@ -142,6 +146,77 @@ class MariaDbPack07PrintingIntegrationTest extends TestCase
             $this->assertSame(2, $adapter->calls);
         } finally {
             Carbon::setTestNow();
+        }
+    }
+
+    public function test_mariadb_concurrent_workers_claim_a_queued_ticket_only_once(): void
+    {
+        $jobId = (int) DB::table('print_jobs')->insertGetId([
+            'restaurant_id' => $this->restaurantId,
+            'branch_id' => null,
+            'printer_id' => $this->printerId,
+            'actor_id' => null,
+            'source_type' => 'system',
+            'source_id' => null,
+            'ticket_type' => 'test',
+            'station' => 'kitchen',
+            'operation_key' => (string) Str::uuid(),
+            'status' => 'queued',
+            'payload' => json_encode(['title' => 'Concurrent synthetic ticket', 'lines' => []], JSON_THROW_ON_ERROR),
+            'attempt_count' => 0,
+            'max_attempts' => 3,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $markers = [tempnam(sys_get_temp_dir(), 'rf-p07-queue-'), tempnam(sys_get_temp_dir(), 'rf-p07-queue-')];
+        if (!is_string($markers[0]) || !is_string($markers[1])) {
+            foreach ($markers as $marker) if (is_string($marker) && file_exists($marker)) @unlink($marker);
+            $this->fail('Could not create the temporary queue-worker markers.');
+        }
+        foreach ($markers as $marker) @unlink($marker);
+
+        $connection = DB::connection('mysql');
+        $processes = [];
+        try {
+            $connection->beginTransaction();
+            $connection->table('print_jobs')->where('id', $jobId)->lockForUpdate()->first();
+            $worker = base_path('tests/Support/mariadb_print_queue_worker.php');
+            $phpIni = getenv('PHPRC');
+            foreach ($markers as $marker) {
+                $command = [PHP_BINARY];
+                if (is_string($phpIni) && trim($phpIni) !== '') $command = array_merge($command, ['-c', $phpIni]);
+                $command[] = $worker;
+                $command[] = $marker;
+                $process = new Process($command, base_path());
+                $process->setTimeout(20);
+                $process->start();
+                $processes[] = $process;
+            }
+
+            $deadline = microtime(true) + 10;
+            while ((!file_exists($markers[0]) || !file_exists($markers[1])) && microtime(true) < $deadline) usleep(20000);
+            foreach ($markers as $marker) $this->assertFileExists($marker, 'A concurrent printer worker did not start.');
+            usleep(350000);
+            foreach ($processes as $process) {
+                $this->assertTrue($process->isRunning(), 'Both workers should wait on the locked queue row.');
+            }
+
+            $connection->commit();
+            $printed = 0;
+            foreach ($processes as $process) {
+                $process->wait();
+                $this->assertSame(0, $process->getExitCode(), 'An isolated simulated printer worker failed.');
+                $printed += (int) json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR)['printed'];
+            }
+            $this->assertSame(1, $printed);
+            $job = DB::table('print_jobs')->where('id', $jobId)->firstOrFail();
+            $this->assertSame('printed', $job->status);
+            $this->assertSame(1, (int) $job->attempt_count);
+            $this->assertNotNull($job->printed_at);
+        } finally {
+            if ($connection->transactionLevel() > 0) $connection->rollBack();
+            foreach ($processes as $process) if ($process->isRunning()) $process->stop(1);
+            foreach ($markers as $marker) if (file_exists($marker)) @unlink($marker);
         }
     }
 }

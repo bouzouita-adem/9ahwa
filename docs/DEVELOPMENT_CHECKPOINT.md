@@ -4,14 +4,14 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 
 ## Active checkpoint
 
-- **Objective:** Repair and rerun the Pack 11 localized currency-format verification guard.
+- **Objective:** Add MariaDB concurrency coverage for Pack 07 simulated queue claims without touching unrelated jobs.
 - **Branch:** `feature/pack-11-release-readiness`
-- **HEAD before this work:** `e859696` (Pack 07 simulated queue MariaDB regression).
+- **HEAD before this work:** `4863b8c` (localized currency-format verifier fix).
 - **Pack 10 source checkpoint:** `b4aa7fd` on `feature/pack-10-advanced-restaurant-features`, adding merge audit actor, balance, and credential-exclusion coverage; QR credential and idempotency regressions are also covered.
 - **Latest committed Pack 11 baseline before this Pack 07 queue coverage checkpoint:** `c2e802e` (Pack 06C MariaDB option-group regression).
 - **Recent Pack 10 commits:** table transfer/merge `e1696f818a14e9544dc1de84ed92bcc5e0fa490d`; locked-user authorization correction `f3225f2961b12bf215a0d53f70430e373ee6beae`; isolated Windows SQLite runner `0c5ae7d4cddb012615e59c09e4d7ed710f00e226`; Business/QR currency localization `7197854` and `3960e08`; currency CI regression `943cad5`; roadmap correction `af26f04`; Admin currency localization `f96563a`; MariaDB fixture scoping `0582846`; MariaDB privilege guard `0d780de`.
 - **Code base before CI SQLite job-wide isolation:** `55e81e9` (`Warn about unencrypted LAN development traffic`), preserving Pack 09 and prior Pack 10 commits.
-- **Current work:** Pack 07’s opt-in MariaDB simulated queue regression is committed as `e859696`. Local quality checks found that the localized currency verifier compiled Client/Admin API modules with a CommonJS re-export but omitted `require` in its VM sandbox. The sandbox now allows only the expected `./secureUuid` re-export, while UUID runtime coverage remains separate; all three app currency checks now pass. Full isolated Laravel suite remains 141 discovered, 126 passed, 15 MariaDB-only skipped, 1,149 assertions; all frontend lint scripts passed, and all builds passed at the preceding checkpoint. Live MariaDB, hosted Actions, physical-printer behavior, and authenticated Pack 10 browser E2E remain unverified. No database connection or migration was made. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
+- **Current work:** Added a second opt-in Pack 07 MariaDB case that holds the synthetic queue row lock, starts two workers, and asserts only one worker claims/prints the ticket. The harness pins both child processes to the disposable schema and skips before fixtures if unrelated due or stale work exists. Its local opt-out passed (2 tests skipped before queries); the full isolated suite passed (142 discovered, 126 passed, 16 MariaDB-only skipped, 1,149 assertions). PHP syntax, workflow YAML, and `git diff --check` pass. Live MariaDB concurrency, hosted Actions, physical-printer behavior, and authenticated Pack 10 browser E2E remain unverified. No database connection or migration was made. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
 
 ## Pack 07 progress
@@ -24,8 +24,8 @@ The migration is additive and forward-only: `2026_12_09_020000_add_printing_bran
 
 ## Verification evidence
 
-- **Latest full Laravel suite:** **PASS** on process-isolated SQLite `:memory:`; 141 tests discovered, 126 passed, 15 opt-in MariaDB integration tests skipped, 1,149 assertions. The MariaDB flag was explicitly disabled and the effective connection was verified before PHPUnit started.
-- **MariaDB opt-out path:** **PASS** in the same full run; all 15 opt-in MariaDB cases skip before any database query when `RESTOFLOW_MYSQL_INTEGRATION=0`.
+- **Latest full Laravel suite:** **PASS** on process-isolated SQLite `:memory:`; 142 tests discovered, 126 passed, 16 opt-in MariaDB integration tests skipped, 1,149 assertions. The MariaDB flag was explicitly disabled and the effective connection was verified before PHPUnit started.
+- **MariaDB opt-out path:** **PASS** in the same full run; all 16 opt-in MariaDB cases skip before any database query when `RESTOFLOW_MYSQL_INTEGRATION=0`.
 - **Latest PHP and frontend checks:** changed PHP source/tests pass `C:\php84\php.exe -n -l`; Business, Client, and Admin `npm run build` pass on this checkpoint; their lint scripts passed at the preceding Pack 11 checkpoint. Browser storage, API cache, and secure UUID guards pass. `git diff --check` passes.
 - PHPUnit required a temporary `%TEMP%` bootstrap because PHP 8.4's `is_readable()` returned false for the repository bootstrap under the current Windows policy, although PHP can `require` it. The temporary shim only requires `backend/vendor/autoload.php`; temporary app cache files and test configuration were cleaned up. PHP 8.4 startup still warns that GD, PDO MySQL, and ZIP extensions are blocked or unavailable; SQLite tests did not need them.
 - `scripts/test-laravel-isolated.ps1` parsed under Windows PowerShell 5.1, verified Laravel's effective target as SQLite `:memory:`, and reran the full suite successfully: 126 discovered, 119 passed, 7 skipped, 1,099 assertions. It preserves and restores process environment values and removes only its generated temporary directory.
