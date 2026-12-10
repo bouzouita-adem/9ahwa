@@ -255,6 +255,39 @@ final class MariaDbPack10TableSessionMutationIntegrationTest extends TestCase
         return $requestId;
     }
 
+    public function test_mariadb_transfer_rejects_occupied_destination_without_mutating_sessions(): void
+    {
+        $sourceTableId = $this->createTable($this->restaurantId, 'Synthetic occupied transfer source');
+        $destinationTableId = $this->createTable($this->restaurantId, 'Synthetic occupied transfer destination');
+        $this->createProduct($this->restaurantId);
+        $sourceVisitId = $this->openSession($sourceTableId, '123456');
+        $destinationVisitId = $this->openSession($destinationTableId, '654321');
+        $sourceOrderId = $this->createOrder($sourceTableId, $sourceVisitId, 4500, 'preparing');
+        $destinationOrderId = $this->createOrder($destinationTableId, $destinationVisitId, 2700, 'served');
+        $requestId = (string) Str::uuid();
+
+        $this->withToken($this->ownerToken)->postJson('/api/business/tables/'.$sourceTableId.'/transfer', [
+            'destination_table_id' => $destinationTableId,
+            'request_id' => $requestId,
+        ])->assertStatus(409);
+
+        $this->assertSame($sourceVisitId, DB::table('dining_tables')->where('id', $sourceTableId)->value('visit_id'));
+        $this->assertSame($destinationVisitId, DB::table('dining_tables')->where('id', $destinationTableId)->value('visit_id'));
+        $sourceOrder = DB::table('restaurant_orders')->where('id', $sourceOrderId)->firstOrFail();
+        $destinationOrder = DB::table('restaurant_orders')->where('id', $destinationOrderId)->firstOrFail();
+        $this->assertTrue((int) $sourceOrder->table_id === $sourceTableId
+            && hash_equals($sourceVisitId, (string) $sourceOrder->visit_id)
+            && $sourceOrder->status === 'preparing'
+            && (int) $sourceOrder->total_millimes === 4500);
+        $this->assertTrue((int) $destinationOrder->table_id === $destinationTableId
+            && hash_equals($destinationVisitId, (string) $destinationOrder->visit_id)
+            && $destinationOrder->status === 'served'
+            && (int) $destinationOrder->total_millimes === 2700);
+        $this->assertSame(0, DB::table('table_session_operations')->where('restaurant_id', $this->restaurantId)->count());
+        $this->assertSame(0, DB::table('financial_audit_events')->where('restaurant_id', $this->restaurantId)
+            ->where('request_id', $requestId)->count());
+    }
+
     public function test_mariadb_transfer_preserves_unfinished_work_payments_and_destination_zone_pricing(): void
     {
         $sourceTableId = $this->createTable($this->restaurantId, 'Synthetic source');

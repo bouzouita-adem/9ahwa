@@ -4,16 +4,16 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 
 ## Active checkpoint
 
-- **Objective:** Verify Pack 11 deployment runbook and release checklist consistency.
+- **Objective:** Pin occupied-destination transfer rejection in SQLite and MariaDB regression suites.
 - **Branch:** `feature/pack-11-release-readiness`
-- **HEAD before this work:** `300d35b` (record Pack 11 local verification results).
+- **HEAD before this work:** `044c2ed` (record release runbook consistency review).
 - **Pack 10 source checkpoint:** `b4aa7fd` on `feature/pack-10-advanced-restaurant-features`, adding merge audit actor, balance, and credential-exclusion coverage; QR credential and idempotency regressions are also covered.
 - **Latest committed Pack 11 baseline before this Pack 07 queue coverage checkpoint:** `c2e802e` (Pack 06C MariaDB option-group regression).
 - **Recent Pack 10 commits:** table transfer/merge `e1696f818a14e9544dc1de84ed92bcc5e0fa490d`; locked-user authorization correction `f3225f2961b12bf215a0d53f70430e373ee6beae`; isolated Windows SQLite runner `0c5ae7d4cddb012615e59c09e4d7ed710f00e226`; Business/QR currency localization `7197854` and `3960e08`; currency CI regression `943cad5`; roadmap correction `af26f04`; Admin currency localization `f96563a`; MariaDB fixture scoping `0582846`; MariaDB privilege guard `0d780de`.
 - **Code base before CI SQLite job-wide isolation:** `55e81e9` (`Warn about unencrypted LAN development traffic`), preserving Pack 09 and prior Pack 10 commits.
-- **Current work:** Reviewed `docs/DEPLOYMENT_RUNBOOK.md` and `docs/RELEASE_CHECKLIST.md`; their migration, maintenance, backup, account-scope, Pack 05 activation, printer, offline, and unverified-gate statements match the current implementation/status. No corrections were needed. Local checks remain passed: full isolated Laravel suite (143 discovered, 127 passed, 16 MariaDB-only skipped, 1,156 assertions); three frontend lint/builds; repository guards; Composer validation; workflow YAML parsing; changed PHP syntax; and `git diff --check`. MariaDB execution, hosted GitHub Actions, PHP 8.5 runtime, authenticated browser, and physical-printer verification remain unverified. No database connection or migration was made. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
+- **Current work:** Added an occupied-destination transfer regression to the SQLite suite and opt-in MariaDB suite. It proves the API returns 409 and leaves both session IDs, orders, statuses, totals, operation history, and audit history unchanged. Full isolated Laravel suite passed (145 discovered, 128 passed, 17 MariaDB-only skipped, 1,165 assertions); both changed PHP files pass syntax checks and `git diff --check` passes. The MariaDB path, authenticated browser E2E, and PHP 8.5 remain unverified. No database connection or migration was made. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
-- **Next task:** Resume release work when isolated MariaDB/hosted CI/PHP 8.5/browser evidence becomes available; Pack 08 sync, Pack 09 commercial policy, Pack 10 customer/promotion policy, and physical printer integration remain blocked by explicit policy or infrastructure requirements.
+- **Next task:** Continue only with independently verifiable local workflow requirements; stop before protected infrastructure and product-policy boundaries.
 
 ## Pack 07 progress
 
@@ -25,8 +25,8 @@ The migration is additive and forward-only: `2026_12_09_020000_add_printing_bran
 
 ## Verification evidence
 
-- **Latest full Laravel suite:** **PASS** on process-isolated SQLite `:memory:`; 143 tests discovered, 127 passed, 16 opt-in MariaDB integration tests skipped, 1,156 assertions. The MariaDB flag was explicitly disabled and the effective connection was verified before PHPUnit started.
-- **MariaDB opt-out path:** **PASS** in the same full run; all 16 opt-in MariaDB cases skip before any database query when `RESTOFLOW_MYSQL_INTEGRATION=0`.
+- **Latest full Laravel suite:** **PASS** on process-isolated SQLite `:memory:`; 145 tests discovered, 128 passed, 17 opt-in MariaDB integration tests skipped, 1,165 assertions. The MariaDB flag was explicitly disabled and the effective connection was verified before PHPUnit started.
+- **MariaDB opt-out path:** **PASS** in the same full run; all 17 opt-in MariaDB cases skip before any database query when `RESTOFLOW_MYSQL_INTEGRATION=0`.
 - **Latest PHP and frontend checks:** changed PHP source/tests pass `C:\php84\php.exe -n -l`; Business, Client, and Admin `npm run build` pass on this checkpoint; their lint scripts passed at the preceding Pack 11 checkpoint. Browser storage, API cache, and secure UUID guards pass. `git diff --check` passes.
 - PHPUnit required a temporary `%TEMP%` bootstrap because PHP 8.4's `is_readable()` returned false for the repository bootstrap under the current Windows policy, although PHP can `require` it. The temporary shim only requires `backend/vendor/autoload.php`; temporary app cache files and test configuration were cleaned up. PHP 8.4 startup still warns that GD, PDO MySQL, and ZIP extensions are blocked or unavailable; SQLite tests did not need them.
 - `scripts/test-laravel-isolated.ps1` parsed under Windows PowerShell 5.1, verified Laravel's effective target as SQLite `:memory:`, and reran the full suite successfully: 126 discovered, 119 passed, 7 skipped, 1,099 assertions. It preserves and restores process environment values and removes only its generated temporary directory.

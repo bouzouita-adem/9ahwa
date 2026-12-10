@@ -334,6 +334,34 @@ final class TableSessionMutationTest extends TestCase
         $this->assertDatabaseHas('financial_audit_events', ['event_type' => 'table_sessions_merged']);
     }
 
+    public function test_transfer_rejects_occupied_destination_without_mutating_either_session(): void
+    {
+        $restaurantId = $this->restaurant('moka');
+        $owner = $this->owner($restaurantId);
+        $tables = DB::table('dining_tables')->where('restaurant_id', $restaurantId)->orderBy('id')->limit(2)->get();
+        $source = $tables[0];
+        $destination = $tables[1];
+        [, $sourceVisit] = $this->openSession((int) $source->id, '123456');
+        [, $destinationVisit] = $this->openSession((int) $destination->id, '654321');
+        $sourceOrder = $this->order($restaurantId, (int) $source->id, $sourceVisit, 'preparing', 4500);
+        $destinationOrder = $this->order($restaurantId, (int) $destination->id, $destinationVisit, 'served', 2700);
+        $requestId = (string) Str::uuid();
+
+        $this->withToken($this->token($owner))->postJson('/api/business/tables/'.$source->id.'/transfer', [
+            'destination_table_id' => (int) $destination->id,
+            'request_id' => $requestId,
+        ])->assertStatus(409);
+
+        $this->assertSame($sourceVisit, DB::table('dining_tables')->where('id', $source->id)->value('visit_id'));
+        $this->assertSame($destinationVisit, DB::table('dining_tables')->where('id', $destination->id)->value('visit_id'));
+        $this->assertDatabaseHas('restaurant_orders', ['id' => $sourceOrder, 'table_id' => $source->id,
+            'visit_id' => $sourceVisit, 'status' => 'preparing', 'total_millimes' => 4500]);
+        $this->assertDatabaseHas('restaurant_orders', ['id' => $destinationOrder, 'table_id' => $destination->id,
+            'visit_id' => $destinationVisit, 'status' => 'served', 'total_millimes' => 2700]);
+        $this->assertDatabaseCount('table_session_operations', 0);
+        $this->assertSame(0, DB::table('financial_audit_events')->where('request_id', $requestId)->count());
+    }
+
     public function test_waiter_can_transfer_but_cashier_kitchen_cross_tenant_and_cross_branch_are_rejected(): void
     {
         $restaurantId = $this->restaurant('moka');
