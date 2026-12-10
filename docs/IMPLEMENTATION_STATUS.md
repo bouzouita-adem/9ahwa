@@ -51,6 +51,6 @@ Business, Client, and Admin now generate idempotency request IDs as RFC 4122 v4 
 
 The Business App reservation list formats timestamps using the selected French, English, or Arabic locale; stored UTC values and timezone conversion are unchanged. Business build and ESLint passed. Browser verification remains pending.
 
-`.github/workflows/quality.yml` now defines read-only CI for Laravel on in-memory SQLite, a Node 24 regression check for the three secure UUID helpers, and the three frontend lint/build checks. It contains no database credentials or production secrets and does not enable opt-in MariaDB tests. PyYAML parsing and the UUID test passed locally; GitHub execution remains pending. The local PHP environment still cannot run PHPUnit.
+`.github/workflows/quality.yml` now defines read-only CI for Laravel on in-memory SQLite, a Node 24 regression check for the three secure UUID helpers, and the three frontend lint/build checks. SQLite-only settings and the disabled MariaDB flag cover the entire Laravel job, including dependency installation. It contains no database credentials or production secrets. PyYAML parsing and the UUID test passed locally; GitHub execution remains pending. The local PHP environment still cannot run PHPUnit.
 
 `LAN-DEVELOPMENT.md` now warns that its opt-in plain-HTTP workflow is development-only, unencrypted, and must use synthetic data; production traffic requires HTTPS.

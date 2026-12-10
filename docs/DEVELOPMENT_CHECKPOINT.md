@@ -6,8 +6,8 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 
 - **Objective:** Continue the user-authorized autonomous roadmap toward a release candidate, preserving existing work and stopping at protected infrastructure or production boundaries.
 - **Branch:** `feature/pack-10-advanced-restaurant-features`
-- **Code base before LAN transport warning:** `d207cc1` (`Test secure request IDs in repository CI`), preserving Pack 09 and prior Pack 10 commits.
-- **Working tree after the current slice:** LAN development security guidance and project status records are modified; the unrelated local `business-app/vite.demo.config.mts` must never be staged.
+- **Code base before CI SQLite job-wide isolation:** `55e81e9` (`Warn about unencrypted LAN development traffic`), preserving Pack 09 and prior Pack 10 commits.
+- **Working tree after the current slice:** GitHub Actions Laravel connection scoping and project status records are modified; the unrelated local `business-app/vite.demo.config.mts` must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
 
 ## Pack 07 progress

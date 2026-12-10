@@ -15,6 +15,12 @@ jobs:
   laravel-tests:
     name: Laravel tests (PHP 8.4, SQLite memory)
     runs-on: ubuntu-latest
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ":memory:"
+      DB_URL: ""
+      RESTOFLOW_MYSQL_INTEGRATION: "0"
     steps:
       - uses: actions/checkout@v4
 
@@ -37,11 +43,6 @@ jobs:
 
       - name: Run Laravel suite with isolated SQLite memory database
         working-directory: backend
-        env:
-          DB_CONNECTION: sqlite
-          DB_DATABASE: ":memory:"
-          DB_URL: ""
-          RESTOFLOW_MYSQL_INTEGRATION: "0"
         run: php artisan test
 
   request-id-generation:
