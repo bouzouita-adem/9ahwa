@@ -11,6 +11,7 @@ const labels:Record<string,string>={
  employee_status_changed:'eventEmployee',closing_cutoff_changed:'eventCutoff',
  manager_invitation_created:'eventInviteCreated',manager_invitation_accepted:'eventInviteAccepted',
  manager_activated:'eventManager',pack05_financial_activated:'eventPack05',
+ table_session_transferred:'eventTableTransferred',table_sessions_merged:'eventTablesMerged',
 }
 const movementLabels:Record<string,string>={deposit:'deposit',expense:'expense',withdrawal:'withdrawal',transfer:'transfer'}
 const roleLabels:Record<string,string>={owner:'role_owner',manager:'role_manager',cashier:'role_cashier',waiter:'role_waiter',kitchen:'role_kitchen',bar:'role_bar'}
@@ -36,6 +37,7 @@ function description(event:Event,t:Translator):string{
   case 'manager_invitation_created':return `#${String(d.invitation_id??event.subject_id??'')} · ${String(d.expires_at??'')}`
   case 'manager_invitation_accepted':case 'manager_activated':return event.subject_name??t('employee',{id:String(d.manager_user_id??event.subject_id??'')})
   case 'pack05_financial_activated':return `#${String(d.restaurant_id??event.subject_id??'')}`
+  case 'table_session_transferred':case 'table_sessions_merged':return `${t('tableRef',{id:String(d.source_table_id??'')})} → ${t('tableRef',{id:String(d.destination_table_id??'')})} · ${t('sessionMoveCounts',{orders:Number(d.affected_orders??0),payments:Number(d.affected_payments??0),requests:Number(d.affected_service_requests??0)})} · ${t('sessionMoveDue',{amount:money(Number(d.outstanding_millimes??0))})}`
   default:return event.subject_id?t('reference',{id:event.subject_id}):''
  }
 }

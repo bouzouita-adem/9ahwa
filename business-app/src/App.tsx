@@ -13,6 +13,7 @@ import BranchProductCatalog from './BranchProductCatalog'
 import FloorLayout from './FloorLayout'
 import ReservationsView from './ReservationsView'
 import CustomerFeedbackView from './CustomerFeedbackView'
+import TableSessionActions from './TableSessionActions'
 import {BusinessLocaleProvider,LanguagePicker} from './i18n'
 import {useBusinessLocale} from './locale-context'
 import {clientAppUrl,menuUrl} from './clientMenuUrl'
@@ -21,10 +22,10 @@ type ProductOptionGroup={id:number;name:string;selection_mode:'single'|'multiple
 type Product={id:number;category_id:number;name:string;description:string|null;price_millimes:number;available:boolean|number;station:'bar'|'kitchen';options:ProductOption[];option_groups:ProductOptionGroup[]}
 type Branch={id:number;name:string}
 type Table={id:number;name:string;branch_id:number|null;zone_id:number|null;layout_x:number|null;layout_y:number|null;qr_token:string;visit_id:string|null;visit_expires_at:string|null}
-type FloorZone={id:number;branch_id:number|null;name:string;color:string;sort_order:number}
+type FloorZone={id:number;branch_id:number|null;name:string;color:string;sort_order:number;price_overrides?:Record<number,number>}
 type OrderItem={id:number;name:string;quantity:number;unit_millimes:number;station:'bar'|'kitchen';selected_options:{name:string;group_name?:string|null;price_delta_millimes:number}[]}
 type Order={id:number;table_name:string;status:string;total_millimes:number;items:OrderItem[]}
-type Data={restaurant:{name:string;color:string;auto_accept:boolean|number};branches:Branch[];categories:{id:number;name:string}[];products:Product[];tables:Table[];zones:FloorZone[];floor_plan_enabled:boolean;orders:Order[]}
+type Data={restaurant:{name:string;color:string;auto_accept:boolean|number};branches:Branch[];categories:{id:number;name:string}[];products:Product[];tables:Table[];zones:FloorZone[];floor_plan_enabled:boolean;zone_pricing_enabled:boolean;table_session_mutations_enabled:boolean;orders:Order[]}
 const next:Record<string,string[]>={pending:['accepted','rejected'],accepted:['preparing','rejected'],preparing:['ready'],ready:['served']}
 function AppContent(){
  const {t}=useBusinessLocale()
@@ -90,7 +91,8 @@ function AppContent(){
   </section>
  </div>}
  {tab==='Tables & QR'&&<>
-  <FloorLayout enabled={data.floor_plan_enabled} tables={data.tables} zones={data.zones} branches={data.branches} onAction={act}/>
+  <TableSessionActions tables={data.tables} token={token} enabled={data.table_session_mutations_enabled} onComplete={refresh}/>
+  <FloorLayout enabled={data.floor_plan_enabled} zonePricingEnabled={data.zone_pricing_enabled} tables={data.tables} zones={data.zones} branches={data.branches} products={data.products} onAction={act}/>
   <section className="panel">
    <h2>{t('createTable')}</h2>
    <form className="row" onSubmit={e=>{e.preventDefault();const form=e.currentTarget;const f=new FormData(form);void act('/business/tables','POST',{name:f.get('name'),branch_id:f.get('branch_id')?Number(f.get('branch_id')):null}).then(ok=>{if(ok)form.reset()})}}>

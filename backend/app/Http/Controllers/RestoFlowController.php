@@ -5,6 +5,7 @@ use App\Jobs\ProcessPrintQueue;
 use App\Support\PrintQueue;
 use App\Support\ProductOptionSelection;
 use App\Support\BranchProductCustomization;
+use App\Support\TableZoneProductPricing;
 use App\Support\SaasEntitlements;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -145,6 +146,13 @@ class RestoFlowController extends Controller {
             && Schema::hasColumn('dining_tables', 'zone_id')
             && Schema::hasColumn('dining_tables', 'layout_x')
             && Schema::hasColumn('dining_tables', 'layout_y');
+        $zones = Schema::hasTable('table_zones')
+            ? DB::table('table_zones')->where('restaurant_id', $id)->where('active', true)
+                ->orderBy('sort_order')->orderBy('name')->get(['id', 'branch_id', 'name', 'color', 'sort_order'])
+            : collect();
+        foreach ($zones as $zone) {
+            $zone->price_overrides = TableZoneProductPricing::overrides($id, (int) $zone->id);
+        }
         return ['restaurant' => DB::table('restaurants')->where('id', $id)->first(),
             'branches' => DB::table('restaurant_branches')->where('restaurant_id', $id)->where('active', true)
                 ->orderBy('name')->get(['id', 'name']),
@@ -153,10 +161,11 @@ class RestoFlowController extends Controller {
             'tables' => DB::table('dining_tables')->where('restaurant_id', $id)
                 ->select($tableColumns)->orderBy('id')->get(),
             'floor_plan_enabled' => $floorPlanEnabled,
-            'zones' => Schema::hasTable('table_zones')
-                ? DB::table('table_zones')->where('restaurant_id', $id)->where('active', true)
-                    ->orderBy('sort_order')->orderBy('name')->get(['id', 'branch_id', 'name', 'color', 'sort_order'])
-                : collect(),
+            'zone_pricing_enabled' => Schema::hasTable('table_zone_product_prices'),
+            'table_session_mutations_enabled' => Schema::hasTable('table_session_operations')
+                && Schema::hasTable('table_zone_product_prices') && Schema::hasTable('financial_audit_events')
+                && Schema::hasColumn('dining_tables', 'zone_id'),
+            'zones' => $zones,
             'orders' => $this->orderList($id)];
     }
     public function settings(Request $r){$id=$this->tenant($r);$v=$r->validate(['name'=>'required|string|max:100','color'=>'required|regex:/^#[0-9a-fA-F]{6}$/','auto_accept'=>'required|boolean']);DB::table('restaurants')->where('id',$id)->update($v+['updated_at'=>now()]);return response()->noContent();}
@@ -526,6 +535,8 @@ class RestoFlowController extends Controller {
         $products = BranchProductCustomization::apply(
             $products, $table->branch_id === null ? null : (int) $table->branch_id
         )->filter(static fn (object $product): bool => (bool) $product->available)->values();
+        $products = TableZoneProductPricing::apply($products, (int) $restaurant->id,
+            $table->zone_id === null ? null : (int) $table->zone_id);
         $this->attachOptionGroups($products, (int) $restaurant->id, true);
         return ['restaurant' => ['name' => $restaurant->name, 'color' => $restaurant->color],
             'table' => ['name' => $table->name, 'open' => $this->isOpen($table)],
@@ -564,6 +575,8 @@ class RestoFlowController extends Controller {
             $products = BranchProductCustomization::apply(
                 $products, $table->branch_id === null ? null : (int) $table->branch_id, true
             )->keyBy('id');
+            $products = TableZoneProductPricing::apply($products, (int) $restaurant->id,
+                $table->zone_id === null ? null : (int) $table->zone_id, true)->keyBy('id');
             $orderItems = [];
             $total = 0;
             foreach ($v['items'] as $item) {

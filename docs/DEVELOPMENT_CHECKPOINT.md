@@ -6,8 +6,9 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 
 - **Objective:** Continue the user-authorized autonomous roadmap toward a release candidate, preserving existing work and stopping at protected infrastructure or production boundaries.
 - **Branch:** `feature/pack-10-advanced-restaurant-features`
+- **Current HEAD:** `e1eb389c454766c20a242f823ced69d2b60f53fe` (`Scope CI Laravel steps to in-memory SQLite`); Pack 10 transfer/merge changes remain uncommitted.
 - **Code base before CI SQLite job-wide isolation:** `55e81e9` (`Warn about unencrypted LAN development traffic`), preserving Pack 09 and prior Pack 10 commits.
-- **Working tree after the current slice:** GitHub Actions Laravel connection scoping and project status records are modified; the unrelated local `business-app/vite.demo.config.mts` must never be staged.
+- **Working tree after the current slice:** Pack 10 transfer/merge backend, Business UI, migrations, tests, and status/checkpoint documents are changed or new; the unrelated local `business-app/vite.demo.config.mts` must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
 
 ## Pack 07 progress
@@ -82,12 +83,21 @@ Business locale changes add `business-app/src/i18n.tsx` and `business-app/src/lo
 
 Business, Client, and Admin production builds passed after the localization slices. Client build and full ESLint passed after the QR 404 handling. Business and Admin builds passed in the prior checkpoint and those apps were unchanged. The Business relative-age slice also passed Business build and full ESLint. No backend code changed; browser verification and a Client App UI test suite are unavailable in this workspace. `git diff --check` is run for the current checkpoint; Laravel tests, MariaDB, and browser verification are not applicable or were not run. Earlier PHP runtime limitations remain documented above. No protected database or production-like restaurant records were accessed.
 
+### Table-session transfer and merge — active slice (2026-12-10)
+
+- Transfer and occupied-session merge are implemented in the current working tree, with exact optional zone prices falling back to branch pricing for new orders.
+- Current HEAD before this slice: `e1eb389c454766c20a242f823ced69d2b60f53fe`; branch: `feature/pack-10-advanced-restaurant-features`.
+- Two additive forward-only migrations are present but unapplied: `2026_12_10_050000_add_table_session_mutations` and `2026_12_10_060000_add_zone_product_prices`.
+- Six targeted feature tests cover transfer/merge, cash drawer and recorder reference preservation, reserved destinations, migration-backed behavior, authorization, and rollback. Laravel tests could not run with the known local PHP runtime blockers. No database was accessed or migrated. MariaDB concurrency and browser E2E remain unverified.
+- Business ESLint/TypeScript/build, Client/Admin lint/build, changed-PHP syntax, and `git diff --check` are the available checks; see Implementation Status for exact results.
+- Keep `business-app/vite.demo.config.mts` excluded. Never include local databases, backups, credentials, real `.env` files, or generated dependencies.
+
 ## Next concrete actions
 
 The QR Client mobile header wraps the table and language controls at narrow widths, and long restaurant names can wrap safely. Client build, TypeScript, ESLint, and `git diff --check` passed for that CSS-only change. The QR entry and service PIN labels now explicitly reference their controls; Client build and ESLint also pass for this accessibility change. API calls now have a 30-second abort deadline with localized uncertain-outcome guidance; tracking polling is serialized to avoid overlap, with no automatic retry. Category filter buttons announce their selected state and are explicit non-submit controls. Request IDs in all frontends now use a cryptographically secure RFC 4122 v4 helper compatible with trusted LAN HTTP. All app builds, ESLint scripts, and 1,000-ID format/uniqueness runtime checks passed. Network-fault and browser visual/accessibility/LAN checks remain unverified because no safe UI test session was available. Reservation timestamps now use the selected Business App locale; Business build and lint pass, while browser locale verification remains pending.
 
-1. Continue with an independent, policy-neutral Pack 10 slice while documenting product-policy blockers.
-2. Keep all new migrations unapplied and do not access protected databases.
+1. Resume by reviewing the changed tests and running `TableSessionMutationTest` plus the full Laravel suite once a supported PHP/PHPUnit runtime is available.
+2. Request/verify a disposable MariaDB target before any migration or concurrency test; never use `restoflow_v3`.
 
 ## Resume rules
 

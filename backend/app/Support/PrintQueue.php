@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 final class PrintQueue
@@ -55,6 +56,40 @@ final class PrintQueue
         [$lines, $safeChanges] = self::modificationLines($changes);
         return self::enqueueLines($restaurantId, $order->branch_id === null ? null : (int) $order->branch_id,
             'dine_in', $orderId, 'modification', $actorId, 'Table '.$order->table_name, $lines, ['items' => $safeChanges]);
+    }
+
+    /** Queue a location-change notice for unfinished preparation tickets, when routed printers exist. */
+    public static function enqueueTableMovement(int $restaurantId, int $operationId, ?int $branchId,
+        int $actorId, string $sourceName, string $destinationName, string $visitId, string $operation): int
+    {
+        if (!in_array($operation, ['transfer', 'merge'], true)
+            || !Schema::hasTable('print_jobs') || !Schema::hasTable('restaurant_printers')) return 0;
+        $rows = DB::table('restaurant_orders as orders')
+            ->join('restaurant_order_items as item', 'item.order_id', '=', 'orders.id')
+            ->join('menu_products as product', 'product.id', '=', 'item.product_id')
+            ->where('orders.restaurant_id', $restaurantId)->where('orders.visit_id', $visitId)
+            ->whereNotIn('orders.status', ['served', 'rejected'])
+            ->orderBy('item.id')->get(['item.product_id', 'product.category_id', 'item.name', 'item.quantity',
+                'item.station', 'item.selected_options']);
+        if ($rows->isEmpty()) return 0;
+
+        $lines = $rows->map(static fn (object $item): array => [
+            'product_id' => (int) $item->product_id,
+            'category_id' => (int) $item->category_id,
+            'name' => (string) $item->name,
+            'quantity' => (int) $item->quantity,
+            'station' => (string) $item->station,
+            'options' => $item->selected_options
+                ? json_decode($item->selected_options, true, 512, JSON_THROW_ON_ERROR) : [],
+        ])->all();
+        $routed = array_values(array_filter($lines, static fn (array $line): bool =>
+            self::printerFor($restaurantId, $branchId, $line) !== null));
+        if ($routed === []) return 0;
+
+        return self::enqueueLines($restaurantId, $branchId, 'table_session', $operationId, $operation,
+            $actorId, 'Table '.$destinationName, $routed, [
+                'movement' => $operation, 'previous_table' => $sourceName, 'destination_table' => $destinationName,
+            ]);
     }
 
     public static function enqueueTakeawayModification(int $restaurantId, int $orderId, int $actorId, array $changes): int

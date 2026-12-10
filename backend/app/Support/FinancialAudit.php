@@ -21,6 +21,10 @@ final class FinancialAudit
         'manager_invitation_accepted' => ['manager_user_id'],
         'manager_activated' => ['manager_user_id'],
         'pack05_financial_activated' => ['restaurant_id'],
+        'table_session_transferred' => ['source_table_id', 'destination_table_id', 'affected_orders',
+            'affected_payments', 'affected_service_requests', 'outstanding_millimes'],
+        'table_sessions_merged' => ['source_table_id', 'destination_table_id', 'affected_orders',
+            'affected_payments', 'affected_service_requests', 'outstanding_millimes'],
     ];
 
     public static function record(

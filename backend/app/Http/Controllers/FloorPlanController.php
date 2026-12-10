@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Support\SaasEntitlements;
+use App\Support\TableZoneProductPricing;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -112,7 +113,52 @@ class FloorPlanController extends Controller
 
             DB::table('dining_tables')->where('restaurant_id', $restaurantId)->where('zone_id', $zoneId)
                 ->update(['zone_id' => null, 'layout_x' => null, 'layout_y' => null, 'updated_at' => now()]);
+            if (Schema::hasTable('table_zone_product_prices')) {
+                DB::table('table_zone_product_prices')->where('zone_id', $zoneId)->delete();
+            }
             DB::table('table_zones')->where('restaurant_id', $restaurantId)->where('id', $zoneId)->delete();
+        });
+
+        return response()->noContent();
+    }
+
+    public function setZoneProductPrice(Request $request, int $zoneId, int $productId)
+    {
+        $restaurantId = $this->tenant($request);
+        abort_unless(Schema::hasTable('table_zone_product_prices'), 503,
+            'Les prix par zone ne sont pas encore installés.');
+        $data = $request->validate([
+            'price_millimes' => ['present', 'nullable', 'integer', 'min:0', 'max:10000000'],
+        ]);
+
+        DB::transaction(function () use ($restaurantId, $zoneId, $productId, $data): void {
+            $this->lockActiveRestaurant($restaurantId);
+            $zone = DB::table('table_zones')->where('restaurant_id', $restaurantId)
+                ->where('id', $zoneId)->where('active', true)->lockForUpdate()->first();
+            abort_unless($zone, 404);
+            $product = DB::table('menu_products')->where('restaurant_id', $restaurantId)
+                ->where('id', $productId)->lockForUpdate()->first();
+            abort_unless($product, 404);
+
+            if ($data['price_millimes'] === null) {
+                DB::table('table_zone_product_prices')->where('zone_id', $zoneId)
+                    ->where('product_id', $productId)->delete();
+                return;
+            }
+
+            $now = now();
+            $existing = DB::table('table_zone_product_prices')->where('zone_id', $zoneId)
+                ->where('product_id', $productId)->lockForUpdate()->first();
+            if ($existing) {
+                DB::table('table_zone_product_prices')->where('id', $existing->id)->update([
+                    'price_millimes' => (int) $data['price_millimes'], 'updated_at' => $now,
+                ]);
+            } else {
+                DB::table('table_zone_product_prices')->insert([
+                    'zone_id' => $zoneId, 'product_id' => $productId,
+                    'price_millimes' => (int) $data['price_millimes'], 'created_at' => $now, 'updated_at' => $now,
+                ]);
+            }
         });
 
         return response()->noContent();

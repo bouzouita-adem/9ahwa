@@ -5,6 +5,7 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use App\Support\CashLedger;
@@ -211,8 +212,11 @@ class RestoFlowOperationsController extends Controller
     public function operations(Request $request)
     {
         [$restaurant, $user] = $this->identity($request);
+        $tableColumns = ['id', 'name', 'branch_id', 'visit_id', 'visit_expires_at'];
+        $tableColumns[] = Schema::hasColumn('dining_tables', 'zone_id')
+            ? 'zone_id' : DB::raw('NULL as zone_id');
         $tables = DB::table('dining_tables')->where('restaurant_id', $restaurant)
-            ->select('id', 'name', 'visit_id', 'visit_expires_at')->orderBy('id')->get();
+            ->select($tableColumns)->orderBy('id')->get();
         $bills = [];
         if (in_array($user->role, ['owner', 'cashier', 'waiter'], true)) {
             foreach ($tables as $table) {
@@ -254,7 +258,11 @@ class RestoFlowOperationsController extends Controller
                 ? DB::table('cash_drawers')->where('restaurant_id', $restaurant)->where('active', true)
                     ->select('id', 'name', 'is_default')->orderByDesc('is_default')->orderBy('id')->get()
                 : [], 'restaurant' => DB::table('restaurants')->where('id', $restaurant)->value('name'),
-            'orders' => $orders, 'requests' => $requests, 'bills' => $bills];
+            'orders' => $orders, 'requests' => $requests, 'bills' => $bills,
+            'tables' => in_array($user->role, ['owner', 'waiter'], true) ? $tables : [],
+            'table_session_mutations_enabled' => Schema::hasTable('table_session_operations')
+                && Schema::hasTable('table_zone_product_prices') && Schema::hasTable('financial_audit_events')
+                && Schema::hasColumn('dining_tables', 'zone_id')];
     }
 
     public function transition(Request $request, int $id)
@@ -423,6 +431,23 @@ class RestoFlowOperationsController extends Controller
                 ->lockForUpdate()->find($user->id);
             abort_unless($actor && $actor->is_active
                 && in_array($actor->role, ['owner', 'cashier'], true), 403);
+
+            // Check idempotency before requiring an open table. A successful payment
+            // remains replay-safe if its session is later transferred, merged, or closed.
+            $existing = DB::table('table_payments')->where('restaurant_id', $restaurant)
+                ->where('request_id', $data['request_id'])->first();
+            if ($existing) {
+                abort_unless((int) $existing->amount_millimes === (int) $data['amount_millimes']
+                    && $existing->method === $data['method']
+                    && (!array_key_exists('cash_drawer_id', $data)
+                        || (int) ($existing->cash_drawer_id ?? 0) === (int) $data['cash_drawer_id']), 409);
+                $retryAllowed = $this->paymentRetryMatchesTable($restaurant, $tableId, $existing);
+                abort_unless($retryAllowed, 409,
+                    'Cette clé de paiement appartient à une autre table.');
+                $billTable = (object) ['id' => (int) $existing->table_id, 'visit_id' => $existing->visit_id];
+                return ['id' => $existing->id, 'duplicate' => true] + $this->bill($restaurant, $billTable);
+            }
+
             $drawerId = null;
             if ($data['method'] === 'cash') {
                 $default = CashLedger::ensureDefaultDrawer($restaurant);
@@ -435,16 +460,6 @@ class RestoFlowOperationsController extends Controller
                     'Un paiement TPE ne peut pas être affecté à une caisse espèces.');
             }
             $table = $this->getOpenTable($restaurant, $tableId, true);
-            // A repeated request must be identical: no double payment on retries.
-            $existing = DB::table('table_payments')->where('restaurant_id', $restaurant)
-                ->where('request_id', $data['request_id'])->first();
-            if ($existing) {
-                abort_unless((int) $existing->table_id === $tableId && $existing->visit_id === $table->visit_id
-                    && (int) $existing->amount_millimes === $data['amount_millimes']
-                    && $existing->method === $data['method']
-                    && (int) ($existing->cash_drawer_id ?? 0) === (int) ($drawerId ?? 0), 409);
-                return ['id' => $existing->id, 'duplicate' => true] + $this->bill($restaurant, $table);
-            }
             // Cashier must not accept money against pending/unfinished orders.
             $unfinished = DB::table('restaurant_orders')->where('restaurant_id', $restaurant)
                 ->where('table_id', $tableId)->where('visit_id', $table->visit_id)
@@ -477,5 +492,31 @@ class RestoFlowOperationsController extends Controller
             });
             return ['id' => $paymentId, 'duplicate' => false] + $this->bill($restaurant, $table);
         });
+    }
+
+    private function paymentRetryMatchesTable(int $restaurantId, int $requestedTableId, object $payment): bool
+    {
+        if ((int) $payment->table_id === $requestedTableId) return true;
+        if (!Schema::hasTable('table_session_operations')) return false;
+
+        $frontier = [[(int) $payment->table_id, (string) $payment->visit_id]];
+        $seen = [];
+        while ($frontier !== []) {
+            [$tableId, $visitId] = array_pop($frontier);
+            $key = $tableId.':'.$visitId;
+            if (isset($seen[$key])) continue;
+            $seen[$key] = true;
+            $operation = DB::table('table_session_operations')->where('restaurant_id', $restaurantId)
+                ->where('destination_table_id', $tableId)->where('result_visit_id', $visitId)->first();
+            if (!$operation) continue;
+            if ((int) $operation->source_table_id === $requestedTableId
+                || (int) $operation->destination_table_id === $requestedTableId) return true;
+            $frontier[] = [(int) $operation->source_table_id, (string) $operation->source_visit_id];
+            if ($operation->destination_prior_visit_id !== null) {
+                $frontier[] = [(int) $operation->destination_table_id,
+                    (string) $operation->destination_prior_visit_id];
+            }
+        }
+        return false;
     }
 }

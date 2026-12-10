@@ -5,10 +5,11 @@ import {useBusinessLocale} from './locale-context'
 type Branch={id:number;name:string}
 type Zone={id:number;branch_id:number|null;name:string;color:string;sort_order:number}
 type Table={id:number;name:string;branch_id:number|null;zone_id:number|null;layout_x:number|null;layout_y:number|null;visit_id:string|null}
+type Product={id:number;name:string;price_millimes:number}
 type Draft={zoneId:string;x:string;y:string}
-type Props={enabled:boolean;tables:Table[];zones:Zone[];branches:Branch[];onAction:(path:string,method:string,payload?:unknown)=>Promise<boolean>}
+type Props={enabled:boolean;zonePricingEnabled:boolean;tables:Table[];zones:(Zone&{price_overrides?:Record<number,number>})[];branches:Branch[];products:Product[];onAction:(path:string,method:string,payload?:unknown)=>Promise<boolean>}
 
-export default function FloorLayout({enabled,tables,zones,branches,onAction}:Props){
+export default function FloorLayout({enabled,zonePricingEnabled,tables,zones,branches,products,onAction}:Props){
  const {t}=useBusinessLocale()
  const [zoneName,setZoneName]=useState('');const [zoneBranch,setZoneBranch]=useState('');const [zoneColor,setZoneColor]=useState('#176b58')
  const [drafts,setDrafts]=useState<Record<number,Draft>>({});const [zoneDrafts,setZoneDrafts]=useState<Record<number,{name:string;color:string;sort_order:string}>>({})
@@ -18,6 +19,7 @@ export default function FloorLayout({enabled,tables,zones,branches,onAction}:Pro
  async function createZone(event:FormEvent<HTMLFormElement>){event.preventDefault();const ok=await onAction('/business/floor-zones','POST',{name:zoneName,branch_id:zoneBranch?Number(zoneBranch):null,color:zoneColor});if(ok){setZoneName('');setZoneBranch('')}}
  async function saveTable(table:Table){const draft=draftFor(table);const zoneId=draft.zoneId?Number(draft.zoneId):null;const ok=await onAction(`/business/tables/${table.id}/layout`,'PUT',{zone_id:zoneId,layout_x:zoneId?Number(draft.x):null,layout_y:zoneId?Number(draft.y):null});if(ok)setDrafts(current=>{const next={...current};delete next[table.id];return next})}
  async function saveZone(zone:Zone){const draft=zoneDrafts[zone.id]??{name:zone.name,color:zone.color,sort_order:String(zone.sort_order)};const ok=await onAction(`/business/floor-zones/${zone.id}`,'PATCH',{name:draft.name,color:draft.color,sort_order:Number(draft.sort_order)});if(ok)setZoneDrafts(current=>{const next={...current};delete next[zone.id];return next})}
+ async function saveZonePrice(event:FormEvent<HTMLFormElement>,zone:Zone,product:Product){event.preventDefault();const value=new FormData(event.currentTarget).get('price_dt');await onAction(`/business/floor-zones/${zone.id}/prices/${product.id}`,'PATCH',{price_millimes:value===''?null:Math.round(Number(value)*1000)})}
  if(!enabled)return <section className="panel"><h2>{t('floorPlan')}</h2><p>{t('floorInstall')}</p></section>
  return <section className="panel stack" aria-labelledby="floor-plan-title">
   <div><h2 id="floor-plan-title">{t('floorPlan')}</h2><p>{t('floorIntro')}</p></div>
@@ -45,6 +47,18 @@ export default function FloorLayout({enabled,tables,zones,branches,onAction}:Pro
       {placed.map(table=><div key={table.id} style={{gridColumn:table.layout_x!+1,gridRow:table.layout_y!+1,minWidth:0,background:zone.color,color:'#fff',borderRadius:'.5rem',padding:'.6rem',textAlign:'center',zIndex:1}} title={table.visit_id?t('activeSession'):''}>{table.name}{table.visit_id?' · active':''}</div>)}
      </div>
      <small>{placed.length} {t('positioned')} {tables.filter(table=>table.zone_id===zone.id).length} {t('assigned')}</small>
+     <details className="stack"><summary>{t('zonePrices')}</summary><p>{zonePricingEnabled?t('zonePriceHelp'):t('zonePriceInstall')}</p>
+      {zonePricingEnabled&&
+      <div className="grid">{products.map(product=>{
+       const configured=zone.price_overrides?.[product.id]
+       return <form className="row" key={`${zone.id}-${product.id}-${configured??'inherit'}`} onSubmit={event=>void saveZonePrice(event,zone,product)}>
+        <strong>{product.name}</strong><label>{t('zonePrice')}<input name="price_dt" type="number" min="0" max="10000" step="0.001" required defaultValue={configured===undefined?'':(configured/1000).toFixed(3)}/></label>
+        <button>{t('saveZonePrice')}</button>
+        {configured!==undefined&&<button type="button" className="secondary" onClick={()=>void onAction(`/business/floor-zones/${zone.id}/prices/${product.id}`,'PATCH',{price_millimes:null})}>{t('resetZonePrice')}</button>}
+       </form>
+      })}</div>
+      }
+     </details>
     </article>
    })}
   </div>}

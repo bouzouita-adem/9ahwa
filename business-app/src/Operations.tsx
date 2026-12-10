@@ -4,12 +4,14 @@ import {api,errorText,money,secureUuidV4,statusLabel} from './api'
 import CashLedgerView from './CashLedgerView'
 import TakeawayView from './TakeawayView'
 import {useBusinessLocale} from './locale-context'
+import TableSessionActions from './TableSessionActions'
 
 type Item={id:number;name:string;quantity:number;station:'bar'|'kitchen';prep_status:string;selected_options:{name:string;group_name?:string|null;price_delta_millimes:number}[]}
 type Order={id:number;table_name:string;status:string;total_millimes:number;items:Item[]}
 type Bill={id:number;name:string;total_millimes:number;paid_millimes:number;due_millimes:number}
 type ServiceRequest={id:number;type:'call_server'|'request_bill';table_name:string;created_at:string}
-type Snapshot={role:string;restaurant:string;orders:Order[];requests:ServiceRequest[];bills:Bill[];cash_drawers:{id:number;name:string;is_default:boolean}[]}
+type Table={id:number;name:string;branch_id:number|null;zone_id:number|null;visit_id:string|null;visit_expires_at:string|null}
+type Snapshot={role:string;restaurant:string;orders:Order[];requests:ServiceRequest[];bills:Bill[];tables:Table[];table_session_mutations_enabled:boolean;cash_drawers:{id:number;name:string;is_default:boolean}[]}
 type Employee={id:number;name:string;email:string;role:string;is_active:boolean|number}
 type ManagerInvitation={id:number;user_id:number;name:string;email:string;status:'pending'|'accepted'|'expired'|'revoked';expires_at:string;created_at:string}
 type Props={token:string;role:string;onLogout?:()=>void;mode?:'all'|'service'|'cashier'|'employees'}
@@ -133,6 +135,7 @@ export default function Operations({token,role,onLogout,mode='all'}:Props){
     <div className="grid">{data.requests.map(r=><div className="panel" key={r.id}><div className="eyebrow">{r.table_name}</div><h3>{roleLabel(r.type)}</h3><p><time dateTime={r.created_at} title={dateLabel(r.created_at)}>{requestAge(r.created_at)}</time></p><button disabled={busy} onClick={()=>void perform(`/business/operations/requests/${r.id}/resolve`,'POST')}>{t('ops_mark_resolved')}</button></div>)}</div>
     {!data.requests.length&&<p>{t('ops_no_requests')}</p>}
    </section>}
+   {canWaiter&&data.tables.length>0&&<TableSessionActions tables={data.tables} token={token} enabled={data.table_session_mutations_enabled} onComplete={refresh}/>}
    {(canWaiter||canPrepare)&&<section className="panel"><div className="row"><h2>{t('ops_service_kitchen')}</h2><small>{t('ops_refresh_4s')}</small></div>
     <div className="grid">{data.orders.filter(o=>!['served','rejected'].includes(o.status)).map(o=><article className="panel stack" key={o.id}>
      <div className="row"><h3>{o.table_name} · #{o.id}</h3><span className="pill">{orderStatusKeys[o.status]?t(orderStatusKeys[o.status]):statusLabel[o.status]??o.status}</span></div>
