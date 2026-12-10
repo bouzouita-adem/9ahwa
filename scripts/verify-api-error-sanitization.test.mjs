@@ -104,6 +104,58 @@ test('localizes exact fixed API errors and preserves unknown 4xx detail', () => 
   }
 })
 
+test('localizes exact financial, reservation, and order workflow errors', () => {
+  const cases = [
+    [422, 'La succursale sélectionnée est inactive.', 'branchInactive'],
+    [409, 'La succursale de cette table est inactive.', 'tableBranchInactive'],
+    [422, 'Un produit n’est pas disponible dans cette succursale.', 'branchProductUnavailable'],
+    [422, 'Le total dépasse la limite autorisée.', 'totalLimitExceeded'],
+    [409, 'Numérotation de retrait indisponible.', 'pickupNumberUnavailable'],
+    [409, 'Le paiement intégral est requis avant la remise au client.', 'paymentBeforeHandover'],
+    [409, 'Une commande partiellement ou totalement payée ne peut pas être annulée ici. Utilisez la procédure financière autorisée.', 'paidOrderCannotCancel'],
+    [409, 'Les lignes ne peuvent plus être modifiées à cette étape.', 'orderLinesLocked'],
+    [409, 'Une commande déjà encaissée ne peut pas être modifiée.', 'paidOrderCannotEdit'],
+    [409, 'Un article déjà préparé ne peut pas être modifié.', 'preparedItemCannotEdit'],
+    [422, 'Une commande doit conserver au moins un article.', 'orderMustKeepItem'],
+    [409, 'La commande doit être acceptée avant préparation.', 'orderMustBeAccepted'],
+    [409, 'L’article doit être en préparation avant d’être marqué prêt.', 'itemMustBePreparing'],
+    [409, 'Le paiement intégral est requis avant la préparation.', 'paymentBeforePreparation'],
+    [409, 'La commande doit être acceptée avant encaissement.', 'orderMustBeAcceptedBeforePayment'],
+    [422, 'Un paiement TPE ne peut pas être affecté à une caisse espèces.', 'cardPaymentCashDrawer'],
+    [422, 'Montant supérieur au reste dû.', 'amountExceedsDue'],
+    [422, 'Maximum de 20 caisses par établissement.', 'drawerLimitReached'],
+    [422, 'Caisses source/destination incompatibles avec cette opération.', 'incompatibleDrawers'],
+    [422, 'Catégorie obligatoire pour une dépense.', 'expenseCategoryRequired'],
+    [422, 'Catégorie réservée aux dépenses.', 'categoryOnlyForExpenses'],
+    [403, 'Approbation manager requise.', 'managerApprovalRequired'],
+    [403, 'Approbation manager refusée.', 'managerApprovalDenied'],
+    [404, 'Caisse introuvable ou inactive pour cet établissement.', 'drawerUnavailable'],
+    [422, 'Solde théorique insuffisant dans cette caisse.', 'insufficientDrawerBalance'],
+    [409, 'Une réservation existe déjà sur cette table pendant cette période.', 'reservationConflict'],
+    [409, 'Cette réservation ne peut plus être annulée.', 'reservationCannotCancel'],
+    [409, 'Horaire verrouillé après la première clôture.', 'scheduleLocked'],
+    [422, 'Mot de passe incorrect.', 'incorrectPassword'],
+    [409, 'Cette journée commerciale n’est pas terminée.', 'businessDayNotComplete'],
+    [409, 'La session de table est terminée.', 'tableSessionFinished'],
+    [409, 'Une session a expiré; aucune table n’a été modifiée.', 'expiredSessionNoTableChange'],
+    [409, 'La table de destination est réservée pendant cette session.', 'destinationTableReserved'],
+    [409, 'Identifiant de requête utilisé pour une autre opération.', 'requestIdConflict'],
+    [409, 'Identifiant de requête déjà utilisé avec un autre comptage.', 'countRequestIdConflict'],
+    [409, 'Journée déjà clôturée.', 'dayAlreadyClosed'],
+    [422, 'Un comptage est requis pour chaque caisse, sans caisse supplémentaire.', 'cashCountRequired'],
+    [422, 'Un produit est indisponible ou n’appartient pas à ce restaurant.', 'productUnavailable'],
+  ]
+
+  for (const [app, messages] of modules) {
+    for (const [status, source, key] of cases) {
+      for (const locale of ['fr', 'en', 'ar']) {
+        assert.equal(messages.safeApiErrorMessage(status, source, locale), messages.apiErrorMessages[locale][key], app)
+      }
+      assert.equal(messages.safeApiErrorMessage(status, `${source} Additional context.`, 'en'), `${source} Additional context.`, app)
+    }
+  }
+})
+
 test('uses the active document locale and falls back safely', () => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'document')
   try {
