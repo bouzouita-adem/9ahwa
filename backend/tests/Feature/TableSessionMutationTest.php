@@ -234,8 +234,32 @@ final class TableSessionMutationTest extends TestCase
         [, $destinationVisit] = $this->openSession((int) $destination->id, '654321');
         $sourceOrder = $this->order($restaurantId, (int) $source->id, $sourceVisit, 'served', 10000);
         $destinationOrder = $this->order($restaurantId, (int) $destination->id, $destinationVisit, 'preparing', 7000);
-        $sourcePayment = $this->payment($restaurantId, (int) $source->id, $sourceVisit, 4000);
-        $destinationPayment = $this->payment($restaurantId, (int) $destination->id, $destinationVisit, 2000);
+        $sourceRequestId = (string) Str::uuid();
+        $destinationRequestId = (string) Str::uuid();
+        $drawer = CashLedger::ensureDefaultDrawer($restaurantId);
+        $sourcePayment = $this->payment($restaurantId, (int) $source->id, $sourceVisit, 4000,
+            $sourceRequestId, 'cash', (int) $drawer->id);
+        $destinationPayment = $this->payment($restaurantId, (int) $destination->id, $destinationVisit, 2000,
+            $destinationRequestId);
+        foreach ([
+            [(int) $source->id, $sourceVisit, $sourceRequestId, 'cash', (int) $drawer->id, 4000],
+            [(int) $destination->id, $destinationVisit, $destinationRequestId, 'card_terminal', null, 2000],
+        ] as [$tableId, $visitId, $paymentRequestId, $method, $drawerId, $amount]) {
+            $payment = DB::table('table_payments')->where('request_id', $paymentRequestId)->firstOrFail();
+            FinancialAudit::record($restaurantId, $owner, 'payment_recorded', 'table_payment', (int) $payment->id,
+                requestId: $paymentRequestId, amountMillimes: $amount, details: [
+                    'method' => $method, 'table_id' => $tableId, 'visit_id' => $visitId,
+                    'cash_drawer_id' => $drawerId,
+                ]);
+        }
+        $sourceService = DB::table('service_requests')->insertGetId([
+            'restaurant_id' => $restaurantId, 'table_id' => $source->id, 'visit_id' => $sourceVisit,
+            'type' => 'call_server', 'status' => 'open', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $destinationService = DB::table('service_requests')->insertGetId([
+            'restaurant_id' => $restaurantId, 'table_id' => $destination->id, 'visit_id' => $destinationVisit,
+            'type' => 'request_bill', 'status' => 'resolved', 'created_at' => now(), 'updated_at' => now(),
+        ]);
         $request = ['destination_table_id' => (int) $destination->id, 'request_id' => (string) Str::uuid()];
 
         $result = $this->withToken($this->token($owner))->postJson(
@@ -249,12 +273,28 @@ final class TableSessionMutationTest extends TestCase
             ->where('visit_id', $newVisit)->count());
         $this->assertDatabaseHas('restaurant_orders', ['id' => $sourceOrder, 'status' => 'served', 'total_millimes' => 10000]);
         $this->assertDatabaseHas('restaurant_orders', ['id' => $destinationOrder, 'status' => 'preparing', 'total_millimes' => 7000]);
+        $this->assertSame(2, DB::table('restaurant_order_items')->whereIn('order_id', [$sourceOrder, $destinationOrder])
+            ->where('prep_status', 'queued')->count());
         $this->assertSame(2, DB::table('table_payments')->where('table_id', $destination->id)
             ->where('visit_id', $newVisit)->count());
         $this->assertSame(6000, (int) DB::table('table_payments')->where('visit_id', $newVisit)->sum('amount_millimes'));
+        $this->assertDatabaseHas('table_payments', ['request_id' => $sourcePayment, 'table_id' => $destination->id,
+            'visit_id' => $newVisit, 'amount_millimes' => 4000, 'cash_drawer_id' => $drawer->id,
+            'recorded_by' => $owner->id]);
+        $this->assertDatabaseHas('service_requests', ['id' => $sourceService, 'table_id' => $destination->id,
+            'visit_id' => $newVisit, 'type' => 'call_server', 'status' => 'open']);
+        $this->assertDatabaseHas('service_requests', ['id' => $destinationService, 'table_id' => $destination->id,
+            'visit_id' => $newVisit, 'type' => 'request_bill', 'status' => 'resolved']);
+        foreach ([[$sourcePayment, (int) $source->id, $sourceVisit],
+            [$destinationPayment, (int) $destination->id, $destinationVisit]] as [$paymentRequestId, $oldTableId, $oldVisitId]) {
+            $audit = DB::table('financial_audit_events')->where('request_id', $paymentRequestId)->firstOrFail();
+            $details = json_decode($audit->details, true, 512, JSON_THROW_ON_ERROR);
+            $this->assertSame($oldTableId, (int) $details['table_id']);
+            $this->assertSame($oldVisitId, $details['visit_id']);
+        }
 
         $this->withToken($this->token($owner))->postJson('/api/business/operations/tables/'.$source->id.'/payments', [
-            'request_id' => $sourcePayment, 'amount_millimes' => 4000, 'method' => 'card_terminal',
+            'request_id' => $sourcePayment, 'amount_millimes' => 4000, 'method' => 'cash',
         ])->assertOk()->assertJsonPath('duplicate', true)->assertJsonPath('due_millimes', 11000);
         DB::table('restaurant_orders')->where('id', $destinationOrder)->update(['status' => 'served']);
         $this->withToken($this->token($owner))->postJson('/api/business/operations/tables/'.$destination->id.'/payments', [
