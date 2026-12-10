@@ -88,7 +88,7 @@ Business, Client, and Admin production builds passed after the localization slic
 - Transfer and occupied-session merge are implemented in the current working tree, with exact optional zone prices falling back to branch pricing for new orders.
 - Parent before this slice: `e1eb389c454766c20a242f823ced69d2b60f53fe`; implementation commit: `e1696f818a14e9544dc1de84ed92bcc5e0fa490d`; branch: `feature/pack-10-advanced-restaurant-features`.
 - Two additive forward-only migrations are present but unapplied: `2026_12_10_050000_add_table_session_mutations` and `2026_12_10_060000_add_zone_product_prices`.
-- Six targeted feature tests cover transfer/merge, cash drawer and recorder reference preservation, reserved destinations, migration-backed behavior, authorization, and rollback. Laravel tests could not run with the known local PHP runtime blockers. No database was accessed or migrated. MariaDB concurrency and browser E2E remain unverified.
+- Six targeted feature tests cover transfer/merge, cash drawer and recorder reference preservation, reserved destinations, PIN ciphertext/replay and audit exclusion, migration-backed behavior, authorization, and rollback. Laravel tests could not run with the known local PHP runtime blockers. No database was accessed or migrated. MariaDB concurrency and browser E2E remain unverified.
 - Business ESLint/TypeScript/build, Client/Admin lint/build, changed-PHP syntax, and `git diff --check` are the available checks; see Implementation Status for exact results.
 - Keep `business-app/vite.demo.config.mts` excluded. Never include local databases, backups, credentials, real `.env` files, or generated dependencies.
 
