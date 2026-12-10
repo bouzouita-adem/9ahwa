@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
+import vm from 'node:vm'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
@@ -15,6 +16,71 @@ const compiled = ts.transpile(fs.readFileSync(localePath, 'utf8'), {
   target: ts.ScriptTarget.ES2023,
 })
 const localeModule = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
+const qrScriptPath = path.join(businessRoot, 'src', 'qr.ts')
+const qrScript = ts.transpile(fs.readFileSync(qrScriptPath, 'utf8'), {
+  module: ts.ModuleKind.CommonJS,
+  target: ts.ScriptTarget.ES2023,
+})
+
+function runQrPage({ locale = 'fr', token = 'A'.repeat(48), address = 'https://client.example/menu', contextAvailable = true, qrFails = false } = {}) {
+  let qrCreated = false
+  const handlers = {}
+  const drawingContext = { fillStyle: '', fillRect() {} }
+  const elements = {
+    form: { addEventListener: (name, callback) => { handlers[`form:${name}`] = callback } },
+    '#base': { value: address },
+    '#canvas': { hidden: true, width: 0, height: 0, getContext: () => contextAvailable ? drawingContext : null },
+    '#link': { textContent: '', dir: '' },
+    '#print': { disabled: true, textContent: '', addEventListener: (name, callback) => { handlers[`print:${name}`] = callback } },
+    '#heading': { textContent: '' },
+    '#address-label': { textContent: '' },
+    '#generate': { textContent: '' },
+  }
+  const document = {
+    documentElement: { lang: '', dir: '' },
+    title: '',
+    querySelector(selector) {
+      if (!elements[selector]) throw new Error(`Unexpected selector: ${selector}`)
+      return elements[selector]
+    },
+  }
+  const sandbox = {
+    exports: {},
+    require(modulePath) {
+      if (modulePath === './clientMenuUrl') {
+        return {
+          clientAppUrl: 'https://client.example/menu',
+          menuUrl(menuAddress, tableToken) {
+            const url = new URL(menuAddress)
+            if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('invalid')
+            url.searchParams.set('t', tableToken)
+            return url
+          },
+        }
+      }
+      if (modulePath === './qrPageLocale') {
+        return { detectLocale: () => locale, qrPageMessages: localeModule.qrPageMessages }
+      }
+      throw new Error(`Unexpected module: ${modulePath}`)
+    },
+    document,
+    location: { search: token === null ? '' : `?t=${token}` },
+    URL,
+    URLSearchParams,
+    window: { print() {} },
+    LocalQRError: { M: 0 },
+    LocalQRCode: class {
+      constructor() { qrCreated = true }
+      addData() {}
+      make() { if (qrFails) throw new Error('internal QR failure') }
+      getModuleCount() { return 2 }
+      isDark(row, column) { return row === column }
+    },
+  }
+
+  vm.runInNewContext(qrScript, sandbox)
+  return { document, elements, handlers, get qrCreated() { return qrCreated } }
+}
 
 function withBrowserEnvironment({ saved, language, storageDenied }, callback) {
   const priorStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
@@ -80,4 +146,34 @@ test('QR controls and local errors have French, English, and Arabic copy', () =>
     assert.notEqual(localeModule.qrPageMessages.fr[key], localeModule.qrPageMessages.en[key])
     assert.notEqual(localeModule.qrPageMessages.en[key], localeModule.qrPageMessages.ar[key])
   }
+})
+
+test('renders a valid QR URL and applies Arabic page direction', () => {
+  const page = runQrPage({ locale: 'ar' })
+  assert.equal(page.document.documentElement.lang, 'ar')
+  assert.equal(page.document.documentElement.dir, 'rtl')
+  assert.equal(page.elements['#link'].dir, 'ltr')
+  assert.match(page.elements['#link'].textContent, /https:\/\/client\.example\/menu\?t=A{48}/)
+  assert.equal(page.elements['#canvas'].hidden, false)
+  assert.equal(page.elements['#print'].disabled, false)
+  assert.equal(page.qrCreated, true)
+})
+
+test('shows a localized invalid-table message without creating a QR code', () => {
+  const page = runQrPage({ locale: 'en', token: 'bad' })
+  assert.equal(page.elements['#link'].textContent, localeModule.qrPageMessages.en.invalidTable)
+  assert.equal(page.qrCreated, false)
+})
+
+test('localizes invalid-address, drawing, and generation failures', () => {
+  const badAddress = runQrPage({ locale: 'fr' })
+  badAddress.elements['#base'].value = 'javascript:alert(1)'
+  badAddress.handlers['form:submit']({ preventDefault() {} })
+  assert.equal(badAddress.elements['#link'].textContent, localeModule.qrPageMessages.fr.invalidAddress)
+
+  const noCanvasContext = runQrPage({ locale: 'ar', contextAvailable: false })
+  assert.equal(noCanvasContext.elements['#link'].textContent, localeModule.qrPageMessages.ar.drawFailure)
+
+  const failedGeneration = runQrPage({ locale: 'en', qrFails: true })
+  assert.equal(failedGeneration.elements['#link'].textContent, localeModule.qrPageMessages.en.generateFailure)
 })
