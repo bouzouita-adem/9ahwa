@@ -40,6 +40,10 @@ test('does not accept an empty accessible name', () => {
   assert.equal(inspect('<textarea aria-label="" />').length, 1)
 })
 
+test('does not accept an empty linked label target', () => {
+  assert.equal(inspect('<><label htmlFor=""> </label><input id="" /></>').length, 1)
+})
+
 test('ignores hidden inputs', () => {
   assert.deepEqual(inspect('<input type="hidden" name="token" />'), [])
 })

@@ -34,7 +34,9 @@ export function inspectFormControlLabels(sourcePath, sourceText, ts) {
 
   function targetKey(item) {
     if (!item?.initializer) return null
-    if (ts.isStringLiteralLike(item.initializer)) return `static:${item.initializer.text}`
+    if (ts.isStringLiteralLike(item.initializer)) {
+      return item.initializer.text.trim() !== '' ? `static:${item.initializer.text}` : null
+    }
     if (ts.isJsxExpression(item.initializer) && item.initializer.expression) {
       return `expression:${item.initializer.expression.getText(source).trim()}`
     }
