@@ -60,7 +60,7 @@ export default function App(){
   <div className="hero"><div className="eyebrow">{t('ourMenu')}</div><h1>{t('heroTitle')}</h1><p>{t('orderIntro')}</p><small>{t('contentLanguageNotice')}</small></div>
   {err&&<div className="error" role="alert">{err}</div>}
   {!menu.table.open&&<div className="panel row"><p>{t('askStaffOpen')}</p><button className="secondary" onClick={()=>void load()}>{t('refresh')}</button></div>}
-  <div className="tabs"><button className={cat===0?'active':''} onClick={()=>setCat(0)}>{t('all')}</button>{menu.categories.map(category=><button key={category.id} className={cat===category.id?'active':''} onClick={()=>setCat(category.id)}>{category.name}</button>)}</div>
+  <div className="tabs"><button type="button" aria-pressed={cat===0} className={cat===0?'active':''} onClick={()=>setCat(0)}>{t('all')}</button>{menu.categories.map(category=><button type="button" aria-pressed={cat===category.id} key={category.id} className={cat===category.id?'active':''} onClick={()=>setCat(category.id)}>{category.name}</button>)}</div>
   <div className="grid">{menu.products.filter(product=>!cat||product.category_id===cat).map(product=><article className="panel stack" key={product.id}>
    <div className="eyebrow">{t('discover')}</div><h2>{product.name}</h2><p>{product.description||t('prepared')}</p>
    {(cart[product.id]??0)>0&&product.options.length>0&&<div className="stack">
