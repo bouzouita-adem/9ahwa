@@ -133,22 +133,22 @@ export default function CashLedgerView({token,role}:Props){
    <section className="panel">
     <h2>{t('newMovement')}</h2>
     <form className="stack" onSubmit={e=>void addMovement(e)}>
-     <label>{t('operationType')}</label>
-     <select value={kind} onChange={e=>{setKind(e.target.value);setSource('');setTarget('')}}>{['deposit','expense','withdrawal','transfer'].filter(value=>isOwner||value!=='deposit').map(value=><option key={value} value={value}>{t(value)}</option>)}</select>
-     {kind!=='deposit'&&<><label>{t('sourceDrawer')}</label><select value={src||''} onChange={e=>{setSource(e.target.value);setTarget('')}}>{drawers.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></>}
-     {['deposit','transfer'].includes(kind)&&<><label>{t('targetDrawer')}</label><select value={dst||''} onChange={e=>setTarget(e.target.value)}>{possibleTargets.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></>}
-     {kind==='expense'&&<><label>{t('category')}</label><select value={category} onChange={e=>setCategory(e.target.value)}>{Object.entries(categories).map(([value,key])=><option key={value} value={value}>{t(key)}</option>)}</select></>}
-     <label>{t('amount')}</label><input type="text" inputMode="decimal" placeholder="30,000" value={amount} onChange={e=>setAmount(e.target.value)} required maxLength={12}/>
-     <label>{t('reason')}</label><input value={reason} onChange={e=>setReason(e.target.value)} required minLength={3} maxLength={255} placeholder={t('reasonPlaceholder')}/>
-     {needsApproval&&<><label>{t('approver')}</label><select required value={approverId} onChange={e=>setApproverId(e.target.value)}><option value="">{t('chooseApprover')}</option>{(data?.approvers??[]).map(person=><option key={person.id} value={person.id}>{person.name}</option>)}</select>{!data?.approvers.length&&<div className="error">{t('noApprover')}</div>}<label>{t('managerPin')}</label><input type="password" inputMode="numeric" autoComplete="off" pattern="[0-9]{6}" maxLength={6} required value={approvalPin} onChange={e=>setApprovalPin(e.target.value)}/></>}
+     <label htmlFor="cash-operation-type">{t('operationType')}</label>
+     <select id="cash-operation-type" value={kind} onChange={e=>{setKind(e.target.value);setSource('');setTarget('')}}>{['deposit','expense','withdrawal','transfer'].filter(value=>isOwner||value!=='deposit').map(value=><option key={value} value={value}>{t(value)}</option>)}</select>
+     {kind!=='deposit'&&<><label htmlFor="cash-source-drawer">{t('sourceDrawer')}</label><select id="cash-source-drawer" value={src||''} onChange={e=>{setSource(e.target.value);setTarget('')}}>{drawers.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></>}
+     {['deposit','transfer'].includes(kind)&&<><label htmlFor="cash-target-drawer">{t('targetDrawer')}</label><select id="cash-target-drawer" value={dst||''} onChange={e=>setTarget(e.target.value)}>{possibleTargets.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}</select></>}
+     {kind==='expense'&&<><label htmlFor="cash-expense-category">{t('category')}</label><select id="cash-expense-category" value={category} onChange={e=>setCategory(e.target.value)}>{Object.entries(categories).map(([value,key])=><option key={value} value={value}>{t(key)}</option>)}</select></>}
+     <label htmlFor="cash-amount">{t('amount')}</label><input id="cash-amount" type="text" inputMode="decimal" placeholder="30,000" value={amount} onChange={e=>setAmount(e.target.value)} required maxLength={12}/>
+     <label htmlFor="cash-reason">{t('reason')}</label><input id="cash-reason" value={reason} onChange={e=>setReason(e.target.value)} required minLength={3} maxLength={255} placeholder={t('reasonPlaceholder')}/>
+     {needsApproval&&<><label htmlFor="cash-approver">{t('approver')}</label><select id="cash-approver" required value={approverId} onChange={e=>setApproverId(e.target.value)}><option value="">{t('chooseApprover')}</option>{(data?.approvers??[]).map(person=><option key={person.id} value={person.id}>{person.name}</option>)}</select>{!data?.approvers.length&&<div className="error">{t('noApprover')}</div>}<label htmlFor="cash-manager-pin">{t('managerPin')}</label><input id="cash-manager-pin" type="password" inputMode="numeric" autoComplete="off" pattern="[0-9]{6}" maxLength={6} required value={approvalPin} onChange={e=>setApprovalPin(e.target.value)}/></>}
      <button disabled={busy||!data||!drawers.length}>{t('saveMovement')}</button>
     </form>
     <p><small>{!data?.pack05_financial_active?t('pack04ActiveMessage'):data.approval_threshold_millimes===0?t('separateApproval'):t('thresholdApprovalMessage')}</small></p>
    </section>
    {isOwner&&<section className="panel"><h2>{t('newDrawer')}</h2>
     <form className="stack" onSubmit={e=>void addDrawer(e)}>
-     <label>{t('drawerName')}</label>
-     <input value={newDrawer} onChange={e=>setNewDrawer(e.target.value)} maxLength={80} required placeholder="Caisse Terrasse"/>
+     <label htmlFor="cash-new-drawer-name">{t('drawerName')}</label>
+     <input id="cash-new-drawer-name" value={newDrawer} onChange={e=>setNewDrawer(e.target.value)} maxLength={80} required placeholder="Caisse Terrasse"/>
      <button disabled={busy}>{t('createDrawer')}</button>
     </form>
     <p>{t('maxDrawers')}</p>

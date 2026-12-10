@@ -72,11 +72,11 @@ function AppContent(){
    <section className="panel">
     <div className="row"><h2>{edit?t('editProduct'):t('newProduct')}</h2>{edit&&<button className="secondary" onClick={()=>setEdit(null)}>{t('cancelEdit')}</button>}</div>
     <form key={edit?.id??'new'} className="stack" onSubmit={saveProduct}>
-     <label>{t('name')}</label><input name="name" required defaultValue={edit?.name}/>
-     <label>{t('category')}</label><select name="category_id" required defaultValue={edit?.category_id??''}><option value="" disabled>{t('choose')}</option>{data.categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>
-     <label>{t('priceDt')}</label><input name="price" type="number" min="0" max="10000" step="0.001" required defaultValue={edit?edit.price_millimes/1000:''}/>
-     <label>{t('prepStation')}</label><select name="station" defaultValue={edit?.station??'kitchen'}><option value="kitchen">{t('kitchen')}</option><option value="bar">{t('bar')}</option></select>
-     <label>{t('description')}</label><textarea name="description" defaultValue={edit?.description??''}/>
+     <label htmlFor="business-product-name">{t('name')}</label><input id="business-product-name" name="name" required defaultValue={edit?.name}/>
+     <label htmlFor="business-product-category">{t('category')}</label><select id="business-product-category" name="category_id" required defaultValue={edit?.category_id??''}><option value="" disabled>{t('choose')}</option>{data.categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>
+     <label htmlFor="business-product-price">{t('priceDt')}</label><input id="business-product-price" name="price" type="number" min="0" max="10000" step="0.001" required defaultValue={edit?edit.price_millimes/1000:''}/>
+     <label htmlFor="business-product-station">{t('prepStation')}</label><select id="business-product-station" name="station" defaultValue={edit?.station??'kitchen'}><option value="kitchen">{t('kitchen')}</option><option value="bar">{t('bar')}</option></select>
+     <label htmlFor="business-product-description">{t('description')}</label><textarea id="business-product-description" name="description" defaultValue={edit?.description??''}/>
      <label className="row">{t('available')}<input style={{width:'auto'}} type="checkbox" name="available" defaultChecked={edit?Boolean(edit.available):true}/></label>
      <button disabled={busy||!data.categories.length}>{t('save')}</button>
     </form>
@@ -96,8 +96,8 @@ function AppContent(){
   <section className="panel">
    <h2>{t('createTable')}</h2>
    <form className="row" onSubmit={e=>{e.preventDefault();const form=e.currentTarget;const f=new FormData(form);void act('/business/tables','POST',{name:f.get('name'),branch_id:f.get('branch_id')?Number(f.get('branch_id')):null}).then(ok=>{if(ok)form.reset()})}}>
-    <input required name="name" placeholder={t('tablePlaceholder')} maxLength={60}/>
-    <select name="branch_id"><option value="">{t('tableGlobal')}</option>{data.branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select>
+    <label htmlFor="business-new-table-name">{t('name')}</label><input id="business-new-table-name" required name="name" placeholder={t('tablePlaceholder')} maxLength={60}/>
+    <label htmlFor="business-new-table-branch">{t('branch')}</label><select id="business-new-table-branch" name="branch_id"><option value="">{t('tableGlobal')}</option>{data.branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select>
     <button disabled={busy}>{t('add')}</button>
    </form>
   </section>
@@ -111,8 +111,8 @@ function AppContent(){
   </article>})}</div>
  </>}
  {tab==='Paramètres'&&<section className="panel"><h2>{t('customization')}</h2><form className="stack" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);void act('/business/settings','PATCH',{name:f.get('name'),color:f.get('color'),auto_accept:f.get('auto')==='on'})}}>
-  <label>{t('restaurantName')}</label><input name="name" required defaultValue={data.restaurant.name}/>
-  <label>{t('primaryColor')}</label><input type="color" name="color" defaultValue={data.restaurant.color}/>
+  <label htmlFor="business-restaurant-name">{t('restaurantName')}</label><input id="business-restaurant-name" name="name" required defaultValue={data.restaurant.name}/>
+  <label htmlFor="business-restaurant-color">{t('primaryColor')}</label><input id="business-restaurant-color" type="color" name="color" defaultValue={data.restaurant.color}/>
   <label className="row">{t('autoAccept')}<input style={{width:'auto'}} type="checkbox" name="auto" defaultChecked={Boolean(data.restaurant.auto_accept)}/></label>
   <button disabled={busy}>{t('saveSettings')}</button>
  </form></section>}</>}</main>
