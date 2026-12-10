@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
-import { createRequire } from 'node:module'
+import { createRequire, Module } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -10,6 +10,7 @@ const require = createRequire(path.join(repositoryRoot, 'business-app', 'package
 const ts = require('typescript')
 const apps = ['business-app', 'client-app', 'admin-app']
 const modules = new Map()
+const apiClients = new Map()
 
 for (const app of apps) {
   const sourcePath = path.join(repositoryRoot, app, 'src', 'apiErrors.ts')
@@ -19,6 +20,24 @@ for (const app of apps) {
   })
   const imported = await import(`data:text/javascript;base64,${Buffer.from(javascript).toString('base64')}`)
   modules.set(app, imported)
+
+  const apiPath = path.join(repositoryRoot, app, 'src', 'api.ts')
+  const apiJavascript = ts.transpile(fs.readFileSync(apiPath, 'utf8'), {
+    module: ts.ModuleKind.CommonJS,
+    target: ts.ScriptTarget.ES2023,
+  })
+  const apiModule = new Module(apiPath)
+  apiModule.filename = apiPath
+  apiModule.paths = Module._nodeModulePaths(path.dirname(apiPath))
+  const originalRequire = apiModule.require.bind(apiModule)
+  apiModule.require = (specifier) => {
+    if (specifier === './apiErrors') return imported
+    if (specifier === './money') return { money: (amount) => amount }
+    if (specifier === './secureUuid') return { secureUuidV4: () => 'test-uuid' }
+    return originalRequire(specifier)
+  }
+  apiModule._compile(apiJavascript, apiPath)
+  apiClients.set(app, apiModule.exports)
 }
 
 test('sanitizes 5xx response details to localized generic text in all apps', () => {
@@ -51,6 +70,41 @@ test('uses the active document locale and falls back safely', () => {
     for (const [app, messages] of modules) assert.equal(messages.currentApiErrorLocale(), 'fr', app)
   } finally {
     if (previous) Object.defineProperty(globalThis, 'document', previous)
+    else delete globalThis.document
+  }
+})
+
+test('does not parse 5xx response bodies in any frontend API client', async () => {
+  const previousFetch = globalThis.fetch
+  const previousWindow = globalThis.window
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  try {
+    Object.defineProperty(globalThis, 'document', { configurable: true, value: { documentElement: { lang: 'en' } } })
+    globalThis.window = { setTimeout, clearTimeout }
+
+    for (const [app, client] of apiClients) {
+      let bodyRead = false
+      globalThis.fetch = async () => ({
+        ok: false,
+        status: 500,
+        json: async () => {
+          bodyRead = true
+          throw new Error('This body must not be read')
+        },
+      })
+
+      await assert.rejects(client.api('/failure'), (error) => {
+        assert.equal(error.message, modules.get(app).apiErrorMessages.en.serverFailure, app)
+        assert.equal(bodyRead, false, app)
+        if (error.status !== undefined) assert.equal(error.status, 500, app)
+        return true
+      })
+    }
+  } finally {
+    globalThis.fetch = previousFetch
+    if (previousWindow === undefined) delete globalThis.window
+    else globalThis.window = previousWindow
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument)
     else delete globalThis.document
   }
 })
