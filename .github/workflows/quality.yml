@@ -45,6 +45,11 @@ jobs:
         working-directory: backend
         run: composer install --no-interaction --prefer-dist --no-progress
 
+      - name: Audit locked PHP dependencies
+        if: matrix.php-version == '8.5'
+        working-directory: backend
+        run: composer audit --locked --no-interaction
+
       - name: Run Laravel suite with isolated SQLite memory database
         working-directory: backend
         run: php artisan test
