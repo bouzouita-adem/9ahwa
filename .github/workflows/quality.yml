@@ -182,6 +182,9 @@ jobs:
         working-directory: ${{ matrix.app }}
         run: npm ci
 
+      - name: Verify localized message key parity
+        run: node scripts/verify-locale-key-parity.mjs ${{ matrix.app }}
+
       - name: Lint
         working-directory: ${{ matrix.app }}
         run: npm run lint

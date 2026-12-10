@@ -31,7 +31,7 @@ export default function PrinterSettings({token}:Props){
   <header><div className="eyebrow">{t('printer_locale_setup')}</div><h2>{t('printer_title')}</h2><p>{t('printer_simulated_notice')}</p></header>
   {error&&<div className="error" role="alert">{error}</div>}{notice&&<div className="success" role="status">{notice}</div>}
   <section className="panel stack"><h3>{t('printer_branches')}</h3><p>{t('printer_global_scope')}</p>
-   <form className="row" onSubmit={e=>void form(e,'/business/printing/branches','POST',f=>({name:f.get('name')}))}><input name="name" placeholder={t('printer_branch_name')} required maxLength={100}/><button disabled={busy}>{t('printer_add')}</button></form>
+   <form className="row" onSubmit={e=>void form(e,'/business/printing/branches','POST',f=>({name:f.get('name')}))}><input aria-label={t('printer_branch_name')} name="name" placeholder={t('printer_branch_name')} required maxLength={100}/><button disabled={busy}>{t('printer_add')}</button></form>
    {!data?.branches.length&&<small>{t('printer_no_branches')}</small>}{data?.branches.map(branch=><div className="row line" key={branch.id}><strong>{branch.name}</strong><button className="secondary" disabled={busy} onClick={()=>void act(`/business/printing/branches/${branch.id}`,'PATCH',{active:!branch.active})}>{branch.active?t('printer_deactivate'):t('printer_reactivate')}</button></div>)}
   </section>
   <div className="split">

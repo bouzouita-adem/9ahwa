@@ -124,7 +124,7 @@ export default function TakeawayView({token,role}:Props){
   </header>
   {error&&<div className="error" role="alert">{error}</div>}{notice&&<div className="success" role="status">{notice}</div>}
   {isOwner&&snapshot&&<section className="panel stack"><h3>{t('takeaway_payment_mode_title')}</h3><p>{t('takeaway_existing_mode')}</p><form className="row" onSubmit={event=>{event.preventDefault();const form=new FormData(event.currentTarget);void perform('/business/takeaway/payment-mode','PATCH',{payment_mode:form.get('payment_mode')})}}>
-    <select name="payment_mode" defaultValue={snapshot.payment_mode}><option value="pay_before_preparation">{t('takeaway_pay_before')}</option><option value="pay_at_pickup">{t('takeaway_pay_at_pickup')}</option></select><button disabled={busy}>{t('takeaway_save_mode')}</button>
+    <select aria-label={t('takeaway_payment_mode_title')} name="payment_mode" defaultValue={snapshot.payment_mode}><option value="pay_before_preparation">{t('takeaway_pay_before')}</option><option value="pay_at_pickup">{t('takeaway_pay_at_pickup')}</option></select><button disabled={busy}>{t('takeaway_save_mode')}</button>
    </form></section>}
   {canCreate&&snapshot&&<details className="panel" open={filter==='active'}><summary><strong>{t('takeaway_create_order')}</strong></summary>
    <form className="stack" onSubmit={event=>void createOrder(event)}>

@@ -64,7 +64,7 @@ function AppContent(){
    <section className="panel">
     <h2>{t('categories')}</h2>
     <form className="row" onSubmit={simple('/business/categories')}>
-     <input name="name" placeholder={t('newCategory')} required maxLength={100}/>
+     <input aria-label={t('newCategory')} name="name" placeholder={t('newCategory')} required maxLength={100}/>
      <button disabled={busy}>{t('add')}</button>
     </form>
     <p>{data.categories.map(c=>c.name).join(' · ')}</p>
