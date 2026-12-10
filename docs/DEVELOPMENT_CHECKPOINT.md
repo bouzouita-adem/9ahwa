@@ -4,16 +4,16 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 
 ## Active checkpoint
 
-- **Objective:** Make Pack 07 MariaDB integration tests reject unscoped privileges before fixture writes.
+- **Objective:** Complete the locally executable Pack 11 release checklist without crossing protected infrastructure boundaries.
 - **Branch:** `feature/pack-11-release-readiness`
-- **HEAD before this work:** `ee9fea2` (count timed out printer jobs as failures).
+- **HEAD before this work:** `3466bc6` (require scoped grants for Pack 07 MariaDB tests).
 - **Pack 10 source checkpoint:** `b4aa7fd` on `feature/pack-10-advanced-restaurant-features`, adding merge audit actor, balance, and credential-exclusion coverage; QR credential and idempotency regressions are also covered.
 - **Latest committed Pack 11 baseline before this Pack 07 queue coverage checkpoint:** `c2e802e` (Pack 06C MariaDB option-group regression).
 - **Recent Pack 10 commits:** table transfer/merge `e1696f818a14e9544dc1de84ed92bcc5e0fa490d`; locked-user authorization correction `f3225f2961b12bf215a0d53f70430e373ee6beae`; isolated Windows SQLite runner `0c5ae7d4cddb012615e59c09e4d7ed710f00e226`; Business/QR currency localization `7197854` and `3960e08`; currency CI regression `943cad5`; roadmap correction `af26f04`; Admin currency localization `f96563a`; MariaDB fixture scoping `0582846`; MariaDB privilege guard `0d780de`.
 - **Code base before CI SQLite job-wide isolation:** `55e81e9` (`Warn about unencrypted LAN development traffic`), preserving Pack 09 and prior Pack 10 commits.
-- **Current work:** Queue UI/status mapping review found no discrepancy. Hardened the Pack 07 MariaDB preflight to require exact host/port/schema, matching configured/session/effective account identities, no URL/socket overrides, and only allowlisted schema grants before fixture writes. The standalone worker repeats the exact-schema, identity, and grant checks before processing. Syntax checks and the full isolated Laravel suite pass (143 discovered, 127 passed, 16 MariaDB-only skipped, 1,156 assertions); actual MariaDB execution remains unverified. No database connection or migration was made. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
+- **Current work:** The local release checklist passed: full isolated Laravel suite (143 discovered, 127 passed, 16 MariaDB-only skipped, 1,156 assertions); Business, Client, and Admin lint and production builds; browser storage, secure UUID, API cache, safe Composer setup, and locale currency guards; Composer validation; workflow YAML parsing; changed PHP syntax; and `git diff --check`. MariaDB execution, hosted GitHub Actions, PHP 8.5 runtime, authenticated browser, and physical-printer verification remain external/unverified gates. No database connection or migration was made. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
-- **Next task:** Run the remaining locally executable release checklist and frontend verification; report hosted CI, PHP 8.5, MariaDB, hardware, and authenticated browser checks as unverified when they cannot be exercised here.
+- **Next task:** Continue with independent local release-readiness work; stop at protected database/deployment actions and product-policy boundaries, and do not treat the remaining external checks as passed.
 
 ## Pack 07 progress
 
