@@ -76,6 +76,34 @@ test('preserves specific client validation and conflict messages', () => {
   }
 })
 
+test('localizes exact fixed API errors and preserves unknown 4xx detail', () => {
+  const cases = [
+    [422, 'Identifiants invalides.', 'invalidCredentials'],
+    [401, 'Unauthenticated.', 'sessionExpired'],
+    [403, 'This action is unauthorized.', 'notAuthorized'],
+    [403, 'Restaurant désactivé', 'restaurantDisabled'],
+    [403, 'Restaurant désactivé.', 'restaurantDisabled'],
+    [404, 'Invitation invalide ou expirée.', 'invitationUnavailable'],
+    [422, 'Invitez un manager et faites-lui activer son compte avec un PIN avant Pack 05.', 'managerRequired'],
+    [422, 'Produit indisponible.', 'productUnavailable'],
+    [409, 'Transition invalide.', 'invalidOrderTransition'],
+    [409, 'Aucune session active pour cette table.', 'tableSessionMissing'],
+    [403, 'Cette fonction n’est pas incluse dans l’abonnement attribué.', 'subscriptionFeatureUnavailable'],
+  ]
+  const baseline = modules.get('business-app').apiErrorMessages
+  for (const [app, messages] of modules) {
+    assert.deepEqual(messages.apiErrorMessages, baseline, app)
+    for (const [status, source, key] of cases) {
+      for (const locale of ['fr', 'en', 'ar']) {
+        assert.equal(messages.safeApiErrorMessage(status, source, locale), messages.apiErrorMessages[locale][key], app)
+      }
+    }
+    const unknown = 'Validation failed for custom restaurant field.'
+    assert.equal(messages.safeApiErrorMessage(422, unknown, 'ar'), unknown, app)
+    assert.equal(messages.safeApiErrorMessage(409, 'This operation was already recorded.', 'en'), 'This operation was already recorded.', app)
+  }
+})
+
 test('uses the active document locale and falls back safely', () => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'document')
   try {
@@ -148,6 +176,45 @@ test('preserves parsed 4xx validation details in any frontend API client', async
         assert.equal(error.message, 'Amount must be positive.', app)
         assert.equal(bodyRead, true, app)
         if (error.status !== undefined) assert.equal(error.status, 422, app)
+        return true
+      })
+    }
+  } finally {
+    globalThis.fetch = previousFetch
+    if (previousWindow === undefined) delete globalThis.window
+    else globalThis.window = previousWindow
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument)
+    else delete globalThis.document
+  }
+})
+
+test('API clients localize known fixed 4xx messages without discarding unknown detail', async () => {
+  const previousFetch = globalThis.fetch
+  const previousWindow = globalThis.window
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  try {
+    Object.defineProperty(globalThis, 'document', { configurable: true, value: { documentElement: { lang: 'en' } } })
+    globalThis.window = { setTimeout, clearTimeout }
+
+    for (const [app, client] of apiClients) {
+      globalThis.fetch = async () => ({
+        ok: false,
+        status: 422,
+        json: async () => ({ errors: { email: ['Identifiants invalides.'] } }),
+      })
+      await assert.rejects(client.api('/login'), (error) => {
+        assert.equal(error.message, modules.get(app).apiErrorMessages.en.invalidCredentials, app)
+        return true
+      })
+
+      const unknown = 'A custom tenant validation message.'
+      globalThis.fetch = async () => ({
+        ok: false,
+        status: 422,
+        json: async () => ({ errors: { custom: [unknown] } }),
+      })
+      await assert.rejects(client.api('/validation'), (error) => {
+        assert.equal(error.message, unknown, app)
         return true
       })
     }
