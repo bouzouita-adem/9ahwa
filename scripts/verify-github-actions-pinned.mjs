@@ -3,12 +3,40 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const workflowDirectory = '.github/workflows';
-const floatingReference = /^\s*(?:-\s*)?uses:\s*[^\s#]+@(?![0-9a-f]{40}(?:\s|$))\S+/i;
+const usesDirective = /^\s*(?:-\s*)?uses:\s*(?:"([^"]+)"|'([^']+)'|([^\s#]+))(?:\s+#\s*(.*))?\s*$/i;
+const versionTag = /^v?\d+(?:\.\d+){0,2}(?:[-+][0-9a-z.-]+)?$/i;
+const immutableDockerImage = /^docker:\/\/[^@\s]+@sha256:[0-9a-f]{64}$/i;
 
 export function findFloatingActionReferences(source, file = 'workflow.yml') {
-  return source.split(/\r?\n/).flatMap((line, index) =>
-    floatingReference.test(line) ? [`${file}:${index + 1}: action reference must use a full 40-character commit SHA`] : [],
-  );
+  const violations = [];
+
+  source.split(/\r?\n/).forEach((line, index) => {
+    const match = line.match(usesDirective);
+    if (!match) return;
+
+    const reference = match[1] ?? match[2] ?? match[3];
+    const comment = match[4];
+    if (reference.startsWith('./') || reference.startsWith('../')) return;
+
+    if (reference.startsWith('docker://')) {
+      if (!immutableDockerImage.test(reference)) {
+        violations.push(`${file}:${index + 1}: Docker actions must use an immutable sha256 image digest`);
+      }
+      return;
+    }
+
+    const separator = reference.lastIndexOf('@');
+    const commit = separator === -1 ? '' : reference.slice(separator + 1);
+    if (!/^[0-9a-f]{40}$/i.test(commit)) {
+      violations.push(`${file}:${index + 1}: action reference must use a full 40-character commit SHA`);
+      return;
+    }
+    if (!comment || !versionTag.test(comment.trim())) {
+      violations.push(`${file}:${index + 1}: SHA-pinned actions must include a same-line release tag comment for Dependabot`);
+    }
+  });
+
+  return violations;
 }
 
 function verifyWorkflows() {
