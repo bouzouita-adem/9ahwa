@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
-import { inspectFormControlLabels } from './form-control-labels.mjs'
+import { inspectFormControlLabels, inspectInteractiveNames } from './form-control-labels.mjs'
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const supportedApps = ['business-app', 'client-app', 'admin-app']
@@ -52,13 +52,17 @@ for (const app of apps) {
 
   const appFailures = files.flatMap(filename => {
     const relativePath = path.relative(repositoryRoot, filename).replaceAll(path.sep, '/')
-    return inspectFormControlLabels(relativePath, readFileSync(filename, 'utf8'), ts)
+    const source = readFileSync(filename, 'utf8')
+    return [
+      ...inspectFormControlLabels(relativePath, source, ts),
+      ...inspectInteractiveNames(relativePath, source, ts),
+    ]
   })
   if (appFailures.length) {
     failed = true
     for (const failure of appFailures) console.error(failure)
   } else {
-    console.log(`${app}: all form controls have associated labels or accessible names (${files.length} JSX files).`)
+    console.log(`${app}: form controls and action buttons/links have accessible names (${files.length} JSX files).`)
   }
 }
 

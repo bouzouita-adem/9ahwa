@@ -84,3 +84,117 @@ export function inspectFormControlLabels(sourcePath, sourceText, ts) {
 
   return failures
 }
+
+export function inspectInteractiveNames(sourcePath, sourceText, ts) {
+  const source = ts.createSourceFile(
+    sourcePath,
+    sourceText,
+    ts.ScriptTarget.Latest,
+    true,
+    sourcePath.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.JSX,
+  )
+  const failures = []
+
+  if (source.parseDiagnostics.length) {
+    for (const diagnostic of source.parseDiagnostics) {
+      const position = source.getLineAndCharacterOfPosition(diagnostic.start ?? 0)
+      const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')
+      failures.push(`Could not parse ${sourcePath}:${position.line + 1}:${position.character + 1} ${message}`)
+    }
+    return failures
+  }
+
+  const openingElement = node => ts.isJsxElement(node) ? node.openingElement : node
+  const tagName = node => {
+    const opening = openingElement(node)
+    return ts.isIdentifier(opening.tagName) ? opening.tagName.text.toLowerCase() : null
+  }
+  const attrs = node => openingElement(node).attributes.properties
+  const attribute = (node, name) => attrs(node).find(item =>
+    ts.isJsxAttribute(item) && item.name.getText(source) === name,
+  )
+  const hasValue = item => {
+    if (!item?.initializer) return false
+    if (ts.isStringLiteralLike(item.initializer)) return item.initializer.text.trim() !== ''
+    if (!ts.isJsxExpression(item.initializer) || !item.initializer.expression) return false
+    const expression = item.initializer.expression
+    if (expression.kind === ts.SyntaxKind.NullKeyword || expression.kind === ts.SyntaxKind.FalseKeyword) return false
+    if (ts.isStringLiteralLike(expression)) return expression.text.trim() !== ''
+    return true
+  }
+  const isHidden = node => {
+    const item = attribute(node, 'aria-hidden')
+    if (!item) return false
+    if (!item.initializer) return true
+    if (ts.isStringLiteralLike(item.initializer)) return item.initializer.text.toLowerCase() === 'true'
+    if (ts.isJsxExpression(item.initializer) && item.initializer.expression) {
+      return item.initializer.expression.kind === ts.SyntaxKind.TrueKeyword
+        || (ts.isStringLiteralLike(item.initializer.expression)
+          && item.initializer.expression.text.toLowerCase() === 'true')
+    }
+    return false
+  }
+
+  function hasText(node) {
+    if (!node) return false
+    if (ts.isJsxText(node)) return node.text.trim() !== ''
+    if (ts.isStringLiteralLike(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text.trim() !== ''
+    if (ts.isNumericLiteral(node)) return true
+
+    if (ts.isJsxExpression(node)) return expressionHasText(node.expression)
+    if (ts.isJsxElement(node)) {
+      if (isHidden(node)) return false
+      return node.children.some(hasText)
+    }
+    if (ts.isJsxSelfClosingElement(node)) {
+      return tagName(node) === 'img' && hasValue(attribute(node, 'alt'))
+    }
+    return false
+  }
+
+  function expressionHasText(node) {
+    if (!node) return false
+    if (ts.isStringLiteralLike(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isNumericLiteral(node)) {
+      return String(node.text).trim() !== ''
+    }
+    if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)
+      || ts.isCallExpression(node) || ts.isTemplateExpression(node)) return true
+    if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)
+      || ts.isNonNullExpression(node) || ts.isSatisfiesExpression(node)) return expressionHasText(node.expression)
+    if (ts.isConditionalExpression(node)) return expressionHasText(node.whenTrue) || expressionHasText(node.whenFalse)
+    if (ts.isBinaryExpression(node)) {
+      if ([ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(node.operatorToken.kind)) {
+        return expressionHasText(node.right)
+      }
+      if ([ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.EqualsEqualsEqualsToken,
+        ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken,
+        ts.SyntaxKind.LessThanToken, ts.SyntaxKind.LessThanEqualsToken,
+        ts.SyntaxKind.GreaterThanToken, ts.SyntaxKind.GreaterThanEqualsToken].includes(node.operatorToken.kind)) return false
+      return true
+    }
+    if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxText(node)) return hasText(node)
+    return false
+  }
+
+  function visit(node) {
+    const isElement = ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)
+    if (isElement) {
+      const name = tagName(node)
+      const anchor = name === 'a' && hasValue(attribute(node, 'href'))
+      const button = name === 'button'
+      if (anchor || button) {
+        const ariaNamed = hasValue(attribute(node, 'aria-label')) || hasValue(attribute(node, 'aria-labelledby'))
+        const children = ts.isJsxElement(node) ? node.children : []
+        const namedByContent = children.some(hasText)
+        if (!ariaNamed && !namedByContent) {
+          const position = source.getLineAndCharacterOfPosition(node.getStart(source))
+          failures.push(`Interactive <${name}> in ${sourcePath}:${position.line + 1} has no accessible name.`)
+        }
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+
+  return failures
+}
