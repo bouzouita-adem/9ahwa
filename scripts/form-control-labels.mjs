@@ -31,6 +31,46 @@ export function inspectFormControlLabels(sourcePath, sourceText, ts) {
     if (ts.isStringLiteralLike(expression)) return expression.text.trim() !== ''
     return true
   }
+  const staticStringValue = item => {
+    if (item?.initializer && ts.isStringLiteralLike(item.initializer)) return item.initializer.text
+    if (item?.initializer && ts.isJsxExpression(item.initializer)
+      && item.initializer.expression && ts.isStringLiteralLike(item.initializer.expression)) {
+      return item.initializer.expression.text
+    }
+    return null
+  }
+  const isHidden = node => {
+    const item = attribute(node, 'aria-hidden')
+    if (!item) return false
+    if (!item.initializer) return true
+    if (ts.isStringLiteralLike(item.initializer)) return item.initializer.text.toLowerCase() === 'true'
+    if (ts.isJsxExpression(item.initializer) && item.initializer.expression) {
+      return item.initializer.expression.kind === ts.SyntaxKind.TrueKeyword
+        || (ts.isStringLiteralLike(item.initializer.expression)
+          && item.initializer.expression.text.toLowerCase() === 'true')
+    }
+    return false
+  }
+  function mayHaveText(node) {
+    if (!node) return false
+    if (ts.isJsxText(node)) return node.text.trim() !== ''
+    if (ts.isStringLiteralLike(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text.trim() !== ''
+    if (ts.isNumericLiteral(node)) return true
+    if (ts.isJsxExpression(node)) {
+      const expression = node.expression
+      if (!expression || expression.kind === ts.SyntaxKind.NullKeyword || expression.kind === ts.SyntaxKind.FalseKeyword
+        || expression.kind === ts.SyntaxKind.TrueKeyword) return false
+      if (ts.isStringLiteralLike(expression)) return expression.text.trim() !== ''
+      return true
+    }
+    if (ts.isJsxElement(node)) return !isHidden(node) && node.children.some(mayHaveText)
+    if (ts.isJsxSelfClosingElement(node)) {
+      const name = tagName(node)
+      return (name === 'img' && hasValue(attribute(node, 'alt')))
+        || hasValue(attribute(node, 'aria-label'))
+    }
+    return false
+  }
 
   function targetKey(item) {
     if (!item?.initializer) return null
@@ -53,6 +93,30 @@ export function inspectFormControlLabels(sourcePath, sourceText, ts) {
   }
   collectLabels(source)
 
+  const staticNamedIds = new Set()
+  function collectNamedIds(node) {
+    if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) {
+      const id = staticStringValue(attribute(node, 'id'))?.trim()
+      let hidden = false
+      for (let current = node; current; current = current.parent) {
+        if ((ts.isJsxElement(current) || ts.isJsxSelfClosingElement(current)) && isHidden(current)) {
+          hidden = true
+          break
+        }
+      }
+      if (id && !hidden && (mayHaveText(node) || hasValue(attribute(node, 'aria-label')))) staticNamedIds.add(id)
+    }
+    ts.forEachChild(node, collectNamedIds)
+  }
+  collectNamedIds(source)
+
+  function hasResolvedLabelledByName(item) {
+    if (!item?.initializer) return false
+    const value = staticStringValue(item)
+    if (value === null) return hasValue(item)
+    return value.trim().split(/\s+/).some(id => id && staticNamedIds.has(id))
+  }
+
   function hasLabelAncestor(node) {
     for (let parent = node.parent; parent; parent = parent.parent) {
       if (ts.isJsxElement(parent) && tagName(parent.openingElement) === 'label') return true
@@ -69,7 +133,8 @@ export function inspectFormControlLabels(sourcePath, sourceText, ts) {
         const type = attribute(node, 'type')
         const hidden = name === 'input' && type?.initializer && ts.isStringLiteralLike(type.initializer)
           && type.initializer.text.toLowerCase() === 'hidden'
-        const ariaNamed = hasValue(attribute(node, 'aria-label')) || hasValue(attribute(node, 'aria-labelledby'))
+        const ariaNamed = hasValue(attribute(node, 'aria-label'))
+          || hasResolvedLabelledByName(attribute(node, 'aria-labelledby'))
         const linkedLabel = labeledIds.has(targetKey(attribute(node, 'id')))
 
         if (!hidden && !ariaNamed && !linkedLabel && !hasLabelAncestor(node)) {

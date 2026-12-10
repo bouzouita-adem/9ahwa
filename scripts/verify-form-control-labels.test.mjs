@@ -23,7 +23,16 @@ test('accepts a control nested inside a visible label', () => {
 
 test('accepts a programmatically named control', () => {
   assert.deepEqual(inspect('<input aria-label={t("email")} />'), [])
-  assert.deepEqual(inspect('<select aria-labelledby="payment-mode-label" />'), [])
+  assert.deepEqual(inspect('<select aria-labelledby={paymentModeLabelId} />'), [])
+})
+
+test('accepts a control labelled by visible text in the same file', () => {
+  assert.deepEqual(inspect('<><span id="payment-mode-label">Payment mode</span><select aria-labelledby="payment-mode-label" /></>'), [])
+})
+
+test('rejects missing and hidden static aria-labelledby targets on controls', () => {
+  assert.equal(inspect('<input aria-labelledby="missing-label" />').length, 1)
+  assert.equal(inspect('<><span id="hidden-label" aria-hidden="true">Email</span><input aria-labelledby="hidden-label" /></>').length, 1)
 })
 
 test('accepts a control linked to a separate label', () => {
