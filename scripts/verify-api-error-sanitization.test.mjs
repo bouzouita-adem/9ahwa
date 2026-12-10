@@ -175,6 +175,20 @@ test('localizes exact financial, reservation, and order workflow errors', () => 
     [409, 'Seuls les tickets bloqués ou en échec peuvent être relancés.', 'printerJobNotRetryable'],
     [422, 'Sélectionnez une imprimante active.', 'activePrinterRequired'],
     [422, 'L’imprimante doit appartenir au même poste et périmètre.', 'printerScopeMismatch'],
+    [422, 'Choisissez deux tables différentes.', 'differentTablesRequired'],
+    [409, 'Cette clé de demande a déjà été utilisée pour une autre opération.', 'tableOperationRequestConflict'],
+    [409, 'Cette session a changé depuis l’opération initiale; le PIN précédent n’est plus valable.', 'tableSessionChanged'],
+    [409, 'Les tables doivent appartenir à la même succursale.', 'tablesMustShareBranch'],
+    [409, 'La zone de cette table est inactive ou incompatible avec sa succursale.', 'tableZoneBranchMismatch'],
+    [409, 'La table de destination est déjà occupée ou contient une session incohérente.', 'destinationSessionConflict'],
+    [409, 'Les deux sessions ont une clé de commande en conflit; aucune table n’a été modifiée.', 'mergedOrderKeyConflict'],
+    [409, 'Le solde de cette session est incohérent; aucune table n’a été modifiée.', 'inconsistentSessionBalance'],
+    [409, 'Les tables doivent avoir une session active et cohérente.', 'activeTableSessionRequired'],
+    [422, 'La réservation doit commencer dans le futur et finir après son début.', 'reservationTimeInvalid'],
+    [409, 'La succursale de cette table a changé; réessayez.', 'reservationBranchChanged'],
+    [409, 'Cette clé de demande a déjà été utilisée avec d’autres données.', 'reservationRequestConflict'],
+    [409, 'Fermez la session active avant de réserver cette table.', 'closeSessionBeforeReservation'],
+    [409, 'La table a une session active pendant cette période.', 'tableSessionConflictsWithReservation'],
   ]
 
   for (const [app, messages] of modules) {
