@@ -366,3 +366,11 @@ The guard also scans each app's root `index.html` and Business `qr.html` entrypo
 - **MariaDB opt-out path:** the same runner skipped all 4 tests in `MariaDbPack10TableSessionMutationIntegrationTest` (4 skipped, 0 assertions) while configured for SQLite memory; the flag-disabled path did not run MariaDB assertions.
 - **Limitations:** this does not verify MariaDB lock serialization or authenticated browser behavior; both remain open. Do not infer those checks from SQLite results.
 - **Next:** continue the Pack 11 local release-readiness work only where it does not require Laravel Boost, live MariaDB, hosted CI, or browser access. Preserve the Super Admin draft and keep `business-app/vite.demo.config.mts` excluded.
+
+## Pack 11 Business date locale fix (2026-12-10)
+
+- **Branch/HEAD at start:** `feature/pack-11-release-readiness`, `01b2ef7`.
+- Fixed the table transfer/merge result's expiry timestamp, which previously used the browser default locale instead of the selected Business App locale. Added `business-app/src/dateFormat.ts`, applied it in `TableSessionActions.tsx`, and added a regression test plus a Business-only CI step.
+- **Passed:** the full repository Node test set passed 64/64; Business App ESLint and production build passed; `git diff --check` passed. A scan found no other no-argument `toLocaleString`, `toLocaleDateString`, or `toLocaleTimeString` calls in the three app source trees.
+- No Laravel, database, real `.env`, credential, or protected restaurant data was used. This frontend-only change does not rerun the Laravel suite or verify browser rendering.
+- **Next:** continue only with a concrete local task that does not depend on blocked Laravel Boost setup, MariaDB, hosted CI, or authenticated browser access. Keep the unfinished Super Admin draft and `business-app/vite.demo.config.mts` out of this fix's commit.

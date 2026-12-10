@@ -220,6 +220,10 @@ jobs:
         if: matrix.app == 'business-app'
         run: node --test scripts/verify-qr-page-locale.test.mjs
 
+      - name: Test Business locale-aware date formatting
+        if: matrix.app == 'business-app'
+        run: node --experimental-strip-types --test scripts/verify-business-date-format.test.mjs
+
       - name: Test API error sanitization
         if: matrix.app == 'business-app'
         run: node --test scripts/verify-api-error-sanitization.test.mjs

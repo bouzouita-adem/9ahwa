@@ -1,6 +1,7 @@
 import {useRef,useState} from 'react'
 import type {FormEvent} from 'react'
 import {api,errorText,secureUuidV4} from './api'
+import {formatBusinessDateTime} from './dateFormat'
 import {useBusinessLocale} from './locale-context'
 
 type Table={id:number;name:string;branch_id:number|null;zone_id:number|null;visit_id:string|null;visit_expires_at?:string|null}
@@ -8,7 +9,7 @@ type Result={operation:'transfer'|'merge';source_table_id:number;destination_tab
 type Props={tables:Table[];token:string;enabled?:boolean;onComplete:()=>Promise<void>|void}
 
 export default function TableSessionActions({tables,token,enabled=true,onComplete}:Props){
- const {t}=useBusinessLocale()
+ const {t,locale}=useBusinessLocale()
  const [operation,setOperation]=useState<'transfer'|'merge'>('transfer')
  const [sourceId,setSourceId]=useState('')
  const [destinationId,setDestinationId]=useState('')
@@ -64,7 +65,7 @@ export default function TableSessionActions({tables,token,enabled=true,onComplet
    <strong>{result.duplicate?t('tableSessionDuplicate'):t('tableSessionSaved')}</strong>
    <p>{t('tableSessionNewPin')} <strong>{result.pin}</strong></p>
    <p>{t('tableSessionUseDestination')}</p>
-   <small>{t('tableSessionExpires')} {new Date(result.expires_at).toLocaleString()}</small>
+   <small>{t('tableSessionExpires')} {formatBusinessDateTime(result.expires_at,locale)}</small>
   </div>}
   </>}
  </section>
