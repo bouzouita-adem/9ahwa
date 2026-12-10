@@ -138,7 +138,7 @@ jobs:
           rm -f "$RUNNER_TEMP/restoflow-mariadb-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.env"
 
   request-id-generation:
-    name: Cryptographic request ID regression
+    name: Secure client-side persistence and request IDs
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -150,6 +150,9 @@ jobs:
 
       - name: Verify secure UUID helpers
         run: node --experimental-strip-types scripts/verify-secure-request-ids.mjs
+
+      - name: Verify browser storage policy
+        run: node scripts/verify-browser-storage-policy.mjs
 
   frontend:
     name: ${{ matrix.app }} lint and production build

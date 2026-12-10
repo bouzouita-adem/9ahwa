@@ -4,13 +4,13 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 
 ## Active checkpoint
 
-- **Objective:** Extend isolated Pack 11 MariaDB CI coverage for Pack 10 session transfer/merge; keep MariaDB, hosted CI, and authenticated browser results explicitly unverified until exercised.
+- **Objective:** Continue Pack 11 release-readiness checks; enforce browser storage policy and runnable request-ID regression while keeping hosted CI, MariaDB, and authenticated browser results explicitly unverified until exercised.
 - **Branch:** `feature/pack-11-release-readiness`
 - **Pack 10 source checkpoint:** `b4aa7fd` on `feature/pack-10-advanced-restaurant-features`, adding merge audit actor, balance, and credential-exclusion coverage; QR credential and idempotency regressions are also covered.
-- **Pack 11 base HEAD:** `819c415` on `feature/pack-11-release-readiness` (isolated SQLite/MariaDB CI harness committed). The current change set adds opt-in MariaDB coverage for transfer/merge and wires it into the disposable CI job.
+- **Pack 11 current base HEAD:** `5fd5b90d5d532860cf3996d79ee13a48f766618e` on `feature/pack-11-release-readiness` (isolated MariaDB Pack 10 transfer/merge regression coverage committed).
 - **Recent Pack 10 commits:** table transfer/merge `e1696f818a14e9544dc1de84ed92bcc5e0fa490d`; locked-user authorization correction `f3225f2961b12bf215a0d53f70430e373ee6beae`; isolated Windows SQLite runner `0c5ae7d4cddb012615e59c09e4d7ed710f00e226`; Business/QR currency localization `7197854` and `3960e08`; currency CI regression `943cad5`; roadmap correction `af26f04`; Admin currency localization `f96563a`; MariaDB fixture scoping `0582846`; MariaDB privilege guard `0d780de`.
 - **Code base before CI SQLite job-wide isolation:** `55e81e9` (`Warn about unencrypted LAN development traffic`), preserving Pack 09 and prior Pack 10 commits.
-- **Current work:** Pack 10 implementation is checkpointed; MariaDB migration/concurrency and authenticated browser E2E remain unverified. Pack 11's ephemeral MariaDB 11.4.10 job now includes synthetic transfer/merge and owner-deactivation lock serialization tests alongside the financial and product-option suites. The test class refuses non-MariaDB, non-loopback, non-disposable, root, or overprivileged connections before fixture writes and cleans only random-ID synthetic restaurant fixtures. No local MariaDB or protected database was accessed. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
+- **Current work:** Pack 11 adds a source guard that allows only three locale preferences in local storage and rejects session storage, IndexedDB, CacheStorage, cookies, and service-worker storage. UUID helpers are isolated in import-free TypeScript modules and the Node 24 runtime regression passes. All three frontend builds pass. The MariaDB CI job is still unrun locally and on GitHub; authenticated Pack 10 browser E2E remains unverified. No local MariaDB or protected database was accessed. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
 
 ## Pack 07 progress
@@ -119,10 +119,18 @@ Business, Client, and Admin production builds passed after the localization slic
 
 The QR Client mobile header wraps the table and language controls at narrow widths, and long restaurant names can wrap safely. Client build, TypeScript, ESLint, and `git diff --check` passed for that CSS-only change. The QR entry and service PIN labels now explicitly reference their controls; Client build and ESLint also pass for this accessibility change. API calls now have a 30-second abort deadline with localized uncertain-outcome guidance; tracking polling is serialized to avoid overlap, with no automatic retry. Category filter buttons announce their selected state and are explicit non-submit controls. Request IDs in all frontends now use a cryptographically secure RFC 4122 v4 helper compatible with trusted LAN HTTP. All app builds, ESLint scripts, and 1,000-ID format/uniqueness runtime checks passed. Network-fault and browser visual/accessibility/LAN checks remain unverified because no safe UI test session was available. Reservation timestamps now use the selected Business App locale; Business build and lint pass, while browser locale verification remains pending.
 
-1. Review and commit only the workflow, CI scripts, and current checkpoint docs after the final diff and checks pass.
+1. Review and locally commit only the workflow, storage-policy guard, UUID helper/test adjustment, and current checkpoint docs after the final diff and checks pass.
 2. The MariaDB CI job and its live migration/tests remain unverified until GitHub runs it; do not push or merge without approval.
-3. Continue Pack 11 with isolated regression coverage and documentation; preserve the Pack 10 browser/MariaDB checks as explicit release gates.
+3. Continue Pack 11 with independent safe regression checks while preserving the Pack 10 browser/MariaDB checks as release gates.
 4. Use `scripts/test-laravel-isolated.ps1` for SQLite tests; never use the original `restoflow_v3` for CI or development.
+
+## Pack 11 browser persistence guard (2026-12-10)
+
+- Added `scripts/verify-browser-storage-policy.mjs` and wired it into the Node 24 CI job. It scans Business, Client, and Admin source/public files, allows only reviewed locale preference persistence, and rejects session storage, IndexedDB, CacheStorage, cookies, and service-worker storage APIs.
+- Extracted the unchanged secure UUID v4 helper into standalone `secureUuid.ts` files in each app; `api.ts` continues to re-export the same API. This lets the Node runtime regression import only the helpers rather than resolving unrelated extensionless TypeScript imports.
+- **Passed locally:** browser persistence guard; 3,000 UUID format/uniqueness checks; all three TypeScript production builds; CI workflow YAML parse; `git diff --check`.
+- **Not run:** hosted GitHub Actions, MariaDB integration, browser E2E, and Laravel tests (no backend source changed).
+- No database, protected restaurant, real `.env`, credentials, or unrelated local demo file was accessed or changed.
 
 ## Pack 11 MariaDB CI harness (2026-12-10)
 

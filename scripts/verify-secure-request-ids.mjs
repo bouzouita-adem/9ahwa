@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { secureUuidV4 as businessUuid } from '../business-app/src/api.ts'
-import { secureUuidV4 as clientUuid } from '../client-app/src/api.ts'
-import { secureUuidV4 as adminUuid } from '../admin-app/src/api.ts'
+import { secureUuidV4 as businessUuid } from '../business-app/src/secureUuid.ts'
+import { secureUuidV4 as clientUuid } from '../client-app/src/secureUuid.ts'
+import { secureUuidV4 as adminUuid } from '../admin-app/src/secureUuid.ts'
 
 const uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const apps = [
