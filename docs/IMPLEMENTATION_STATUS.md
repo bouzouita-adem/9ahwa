@@ -3,7 +3,7 @@
 **Last updated:** 2026-12-10
 **Current branch:** `feature/pack-10-advanced-restaurant-features`
 **Code baseline before Client QR 404 handling:** `cdd4975` (Acknowledge existing waiter requests in QR menu)
-**Current HEAD:** `f3225f2` (locked-user authorization fix for table mutations). Pack 10 table transfer and merge implementation is in `e1696f8`. The current working tree adds a reusable isolated Windows PowerShell PHPUnit runner and related checkpoint documentation. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must stay uncommitted.
+**Latest feature commit:** `943cad5` (currency-format regression checks in CI). Pack 10 table transfer/merge is in `e1696f8`; its authorization correction is in `f3225f2`, and the isolated Windows SQLite runner is in `0c5ae7d`. Locale-aware currency changes are recorded in commits `7197854` and `3960e08`. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must stay uncommitted.
 Historical entries below that say a Laravel suite was unavailable describe the earlier checkpoint; the latest successful isolated SQLite suite is recorded under “Checks in this workspace.”
 
 ## Delivered foundation
