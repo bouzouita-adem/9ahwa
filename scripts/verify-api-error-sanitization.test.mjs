@@ -118,6 +118,51 @@ test('API error locale dictionaries expose the same non-empty keys', () => {
   }
 })
 
+test('localized fixed API details still exist in backend source', () => {
+  function collectPhpSources(directory) {
+    return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+      const filePath = path.join(directory, entry.name)
+      if (entry.isDirectory()) return collectPhpSources(filePath)
+      return entry.isFile() && path.extname(entry.name).toLowerCase() === '.php' ? [filePath] : []
+    })
+  }
+
+  function getKnownApiDetails(sourcePath) {
+    const source = ts.createSourceFile(sourcePath, fs.readFileSync(sourcePath, 'utf8'), ts.ScriptTarget.Latest, true)
+    let mapping
+    function visit(node) {
+      if (ts.isVariableDeclaration(node)
+        && ts.isIdentifier(node.name)
+        && node.name.text === 'knownApiDetails'
+        && node.initializer
+        && ts.isObjectLiteralExpression(node.initializer)) {
+        mapping = node.initializer.properties
+          .filter((property) => ts.isPropertyAssignment(property)
+            && ts.isStringLiteral(property.name)
+            && ts.isStringLiteral(property.initializer))
+          .map((property) => property.name.text)
+        return
+      }
+      if (!mapping) ts.forEachChild(node, visit)
+    }
+    visit(source)
+    assert.ok(mapping, path.relative(repositoryRoot, sourcePath))
+    return mapping
+  }
+
+  const appSources = apps.map((app) => getKnownApiDetails(path.join(repositoryRoot, app, 'src', 'apiErrors.ts')))
+  for (const mappings of appSources.slice(1)) assert.deepEqual(mappings, appSources[0])
+
+  const backendFiles = collectPhpSources(path.join(repositoryRoot, 'backend', 'app'))
+  const backendSource = backendFiles.map((filePath) => fs.readFileSync(filePath, 'utf8')).join('\n')
+  const frameworkMessages = new Set(['Unauthenticated.', 'This action is unauthorized.'])
+
+  for (const detail of appSources[0]) {
+    if (frameworkMessages.has(detail)) continue
+    assert.ok(backendSource.includes(detail), `No backend source contains localized API detail: ${detail}`)
+  }
+})
+
 test('localizes exact financial, reservation, and order workflow errors', () => {
   const cases = [
     [422, 'La succursale sélectionnée est inactive.', 'branchInactive'],
