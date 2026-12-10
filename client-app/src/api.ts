@@ -1,3 +1,5 @@
+import type {Locale} from './i18n'
+
 export class ApiError extends Error{
   readonly status:number
   constructor(message:string,status:number){super(message);this.name='ApiError';this.status=status}
@@ -20,6 +22,6 @@ export function secureUuidV4():string{
   const hex=Array.from(bytes,value=>value.toString(16).padStart(2,'0')).join('')
   return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`
 }
-export const money=(n:number)=>new Intl.NumberFormat('fr-TN',{minimumFractionDigits:3,maximumFractionDigits:3}).format(n/1000)+' DT'
+export const money=(n:number,locale:Locale='fr')=>`${new Intl.NumberFormat(locale==='ar'?'ar-TN':locale==='en'?'en-TN':'fr-TN',{minimumFractionDigits:3,maximumFractionDigits:3}).format(n/1000)} ${locale==='ar'?'د.ت':'DT'}`
 export const errorText=(e:unknown)=>e instanceof Error?e.message:String(e)
 export const statusLabel:Record<string,string>={pending:'En attente',accepted:'Acceptée',preparing:'En préparation',ready:'Prête',served:'Servie',rejected:'Refusée'}
