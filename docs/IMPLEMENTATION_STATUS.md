@@ -3,7 +3,7 @@
 **Last updated:** 2026-12-10
 **Current branch:** `feature/pack-10-advanced-restaurant-features`
 **Code baseline before Client QR 404 handling:** `cdd4975` (Acknowledge existing waiter requests in QR menu)
-**Current HEAD:** `3f0d91d` (restaurant-scoped reservation checks). Pack 10 table transfer and merge implementation is in commit `e1696f8`; current working tree contains a focused authorization fix and test-fixture corrections. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must stay uncommitted.
+**Current HEAD:** `f3225f2` (locked-user authorization fix for table mutations). Pack 10 table transfer and merge implementation is in `e1696f8`. The current working tree adds a reusable isolated Windows PowerShell PHPUnit runner and related checkpoint documentation. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must stay uncommitted.
 Historical entries below that say a Laravel suite was unavailable describe the earlier checkpoint; the latest successful isolated SQLite suite is recorded under “Checks in this workspace.”
 
 ## Delivered foundation
@@ -20,7 +20,7 @@ Historical entries below that say a Laravel suite was unavailable describe the e
 
 ## Checks in this workspace
 
-- **Latest full verification (2026-12-10):** Laravel PHPUnit suite passed on isolated in-memory SQLite: 121 discovered, 114 passed, 7 MariaDB opt-in tests skipped, 1,065 assertions. Business, Client, and Admin `npm run build` all passed. MariaDB remains unverified. PHP 8.4's `is_readable()` reports repository PHP files unreadable under the current Windows policy, so PHPUnit used a temporary `%TEMP%` bootstrap that requires the repository Composer autoloader; no repository cache or database files were used. PHP startup warns that GD, PDO MySQL, and ZIP are blocked/missing; those extensions were not needed for this SQLite run.
+- **Latest full verification (2026-12-10):** Laravel PHPUnit suite passed on isolated in-memory SQLite: 121 discovered, 114 passed, 7 MariaDB opt-in tests skipped, 1,065 assertions. Business, Client, and Admin `npm run build` and `npm run lint` all passed. MariaDB remains unverified. PHP 8.4's `is_readable()` reports repository PHP files unreadable under the current Windows policy, so PHPUnit uses a temporary `%TEMP%` bootstrap that requires the repository Composer autoloader; `scripts/test-laravel-isolated.ps1` now automates this safe setup and verifies the effective target before running tests. No repository cache or database files were used. PHP startup warns that GD, PDO MySQL, and ZIP are blocked/missing; those extensions were not needed for this SQLite run.
 
 - Connectivity-status localization slice: Business, Client, and Admin production builds passed; full ESLint passed in all three apps on 2026-12-10. The Business build includes `qr.html`. `git diff --check` is recorded after the final documentation update. No backend, database, or PHP code changed; Laravel tests were not run for this frontend-only slice. Browser behavior was not separately exercised.
 
@@ -54,7 +54,7 @@ Business, Client, and Admin now generate idempotency request IDs as RFC 4122 v4 
 
 The Business App reservation list formats timestamps using the selected French, English, or Arabic locale; stored UTC values and timezone conversion are unchanged. Business build and ESLint passed. Browser verification remains pending.
 
-`.github/workflows/quality.yml` now defines read-only CI for Laravel on in-memory SQLite, a Node 24 regression check for the three secure UUID helpers, and the three frontend lint/build checks. SQLite-only settings and the disabled MariaDB flag cover the entire Laravel job, including dependency installation. It contains no database credentials or production secrets. PyYAML parsing and the UUID test passed locally; GitHub execution remains pending. The local PHP environment still cannot run PHPUnit.
+`.github/workflows/quality.yml` defines read-only CI for Laravel on in-memory SQLite, a Node 24 regression check for the three secure UUID helpers, and the three frontend lint/build checks. SQLite-only settings and the disabled MariaDB flag cover the entire Laravel job, including dependency installation. It contains no database credentials or production secrets. PyYAML parsing and the UUID test passed locally; GitHub execution remains pending. For Windows local runs, `scripts/test-laravel-isolated.ps1` preflights the effective SQLite memory target and redirects PHPUnit bootstrap caches to `%TEMP%`.
 
 `LAN-DEVELOPMENT.md` now warns that its opt-in plain-HTTP workflow is development-only, unencrypted, and must use synthetic data; production traffic requires HTTPS.
 
