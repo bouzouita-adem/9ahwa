@@ -154,10 +154,12 @@ class MariaDbFinancialSecurityIntegrationTest extends TestCase
         $this->postJson('/api/business/cash/movements', $body)->assertOk()
             ->assertJsonPath('duplicate', true);
 
-        $this->assertDatabaseCount('cash_movements', 2);
-        $this->assertDatabaseCount('financial_audit_events', 2);
-        $movement = DB::table('cash_movements')->where('kind', 'expense')->first();
-        $event = DB::table('financial_audit_events')->where('subject_id', $movement->id)->first();
+        $this->assertSame(2, DB::table('cash_movements')->where('restaurant_id', $this->restaurantId)->count());
+        $this->assertSame(2, DB::table('financial_audit_events')->where('restaurant_id', $this->restaurantId)->count());
+        $movement = DB::table('cash_movements')->where('restaurant_id', $this->restaurantId)
+            ->where('kind', 'expense')->first();
+        $event = DB::table('financial_audit_events')->where('restaurant_id', $this->restaurantId)
+            ->where('subject_id', $movement->id)->first();
         $this->assertSame($this->owner->id, (int) $movement->recorded_by);
         $this->assertSame($this->manager->id, (int) $movement->approved_by);
         $this->assertSame($this->manager->id, (int) $event->approver_id);
@@ -251,8 +253,8 @@ class MariaDbFinancialSecurityIntegrationTest extends TestCase
             $this->actAsBusiness($this->owner);
             $this->postJson('/api/business/cash/movements', $this->movement($drawer, 'deposit'))
                 ->assertServerError();
-            $this->assertDatabaseCount('cash_movements', 0);
-            $this->assertDatabaseCount('financial_audit_events', 0);
+            $this->assertSame(0, DB::table('cash_movements')->where('restaurant_id', $this->restaurantId)->count());
+            $this->assertSame(0, DB::table('financial_audit_events')->where('restaurant_id', $this->restaurantId)->count());
         } finally {
             DB::unprepared("DROP TRIGGER IF EXISTS `{$trigger}`");
         }
@@ -262,8 +264,8 @@ class MariaDbFinancialSecurityIntegrationTest extends TestCase
             'cash_movement', 999999, requestId: $requestId, amountMillimes: 2500);
         $this->postJson('/api/business/cash/movements',
             $this->movement($drawer, 'deposit', $requestId))->assertServerError();
-        $this->assertDatabaseCount('cash_movements', 0);
-        $this->assertDatabaseCount('financial_audit_events', 1);
+        $this->assertSame(0, DB::table('cash_movements')->where('restaurant_id', $this->restaurantId)->count());
+        $this->assertSame(1, DB::table('financial_audit_events')->where('restaurant_id', $this->restaurantId)->count());
     }
 
     public function test_mariadb_cash_payment_total_and_audit_retry_are_consistent(): void
@@ -290,7 +292,7 @@ class MariaDbFinancialSecurityIntegrationTest extends TestCase
         $this->postJson($endpoint, $payload)->assertOk()->assertJsonPath('due_millimes', 5000);
         $this->postJson($endpoint, $payload)->assertOk()->assertJsonPath('duplicate', true);
         $this->assertSame(4000, \App\Support\CashLedger::balance($this->restaurantId, $drawer));
-        $this->assertSame(1, DB::table('financial_audit_events')
+        $this->assertSame(1, DB::table('financial_audit_events')->where('restaurant_id', $this->restaurantId)
             ->where('event_type', 'payment_recorded')->count());
     }
 
@@ -387,8 +389,15 @@ class MariaDbFinancialSecurityIntegrationTest extends TestCase
             $this->postJson('/api/business/cash/movements', $payload)->assertCreated();
 
             $worker = base_path('tests/Support/mariadb_financial_lock_worker.php');
-            $process = new Process([PHP_BINARY, '-c', getenv('PHPRC'), $worker,
+            $command = [PHP_BINARY];
+            $phpIni = getenv('PHPRC');
+            if (is_string($phpIni) && trim($phpIni) !== '') {
+                $command[] = '-c';
+                $command[] = $phpIni;
+            }
+            $command = array_merge($command, [$worker,
                 $mode, (string) $this->restaurantId, (string) $this->manager->id, $marker]);
+            $process = new Process($command);
             $process->start();
             $deadline = microtime(true) + 5;
             while (!file_exists($marker) && microtime(true) < $deadline) usleep(20000);

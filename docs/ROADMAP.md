@@ -21,7 +21,7 @@ The Pack 06A migration was applied only to `restoflow_v3_integration_test`; it h
 **Outstanding Pack 06A items:**
 
 - Required option groups and minimum/maximum selection rules were outside the original Pack 06A slice; Pack 06C later implemented configurable required/optional groups, selection modes, and min/max enforcement. Existing ungrouped add-ons remain optional.
-- The broader MariaDB financial integration run reported 3 passes, 2 failures, and 2 errors. No application defect was confirmed: one assertion counted pre-existing movements outside its fixture restaurant; the Windows concurrency worker did not start with `PHPRC` unset; and two audit-failure tests could not create their test triggers because the temporary schema-scoped account intentionally lacked `TRIGGER`. Scope the assertion to its fixture, set the PHP configuration for the worker, and grant `TRIGGER` only to a temporary test account when those trigger tests are run, then rerun the suite.
+- The broader MariaDB financial integration run reported 3 passes, 2 failures, and 2 errors. No application defect was confirmed. The previously global row-count assertions now scope to the synthetic restaurant, and the concurrency worker adds `-c` only when `PHPRC` is configured. These corrections have not been verified on MariaDB yet. Two audit-failure cases need `TRIGGER` on a temporary account scoped to the disposable integration schema; do not broaden production or global grants.
 
 ### Pack 06B — Takeaway
 
