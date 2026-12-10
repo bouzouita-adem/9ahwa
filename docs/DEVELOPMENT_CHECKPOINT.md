@@ -6,9 +6,9 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 
 - **Objective:** Continue the user-authorized autonomous roadmap toward a release candidate, preserving existing work and stopping at protected infrastructure or production boundaries.
 - **Branch:** `feature/pack-10-advanced-restaurant-features`
-- **Current HEAD:** `e1eb389c454766c20a242f823ced69d2b60f53fe` (`Scope CI Laravel steps to in-memory SQLite`); Pack 10 transfer/merge changes remain uncommitted.
+- **Pack 10 implementation commit:** `e1696f818a14e9544dc1de84ed92bcc5e0fa490d` (`Implement table session transfer and merge`).
 - **Code base before CI SQLite job-wide isolation:** `55e81e9` (`Warn about unencrypted LAN development traffic`), preserving Pack 09 and prior Pack 10 commits.
-- **Working tree after the current slice:** Pack 10 transfer/merge backend, Business UI, migrations, tests, and status/checkpoint documents are changed or new; the unrelated local `business-app/vite.demo.config.mts` must never be staged.
+- **Working tree after the implementation commit:** source, tests, migrations, and roadmap changes are committed; only the unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
 
 ## Pack 07 progress
@@ -86,7 +86,7 @@ Business, Client, and Admin production builds passed after the localization slic
 ### Table-session transfer and merge — active slice (2026-12-10)
 
 - Transfer and occupied-session merge are implemented in the current working tree, with exact optional zone prices falling back to branch pricing for new orders.
-- Current HEAD before this slice: `e1eb389c454766c20a242f823ced69d2b60f53fe`; branch: `feature/pack-10-advanced-restaurant-features`.
+- Parent before this slice: `e1eb389c454766c20a242f823ced69d2b60f53fe`; implementation commit: `e1696f818a14e9544dc1de84ed92bcc5e0fa490d`; branch: `feature/pack-10-advanced-restaurant-features`.
 - Two additive forward-only migrations are present but unapplied: `2026_12_10_050000_add_table_session_mutations` and `2026_12_10_060000_add_zone_product_prices`.
 - Six targeted feature tests cover transfer/merge, cash drawer and recorder reference preservation, reserved destinations, migration-backed behavior, authorization, and rollback. Laravel tests could not run with the known local PHP runtime blockers. No database was accessed or migrated. MariaDB concurrency and browser E2E remain unverified.
 - Business ESLint/TypeScript/build, Client/Admin lint/build, changed-PHP syntax, and `git diff --check` are the available checks; see Implementation Status for exact results.
