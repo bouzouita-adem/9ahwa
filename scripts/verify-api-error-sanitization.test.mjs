@@ -158,6 +158,23 @@ test('localizes exact financial, reservation, and order workflow errors', () => 
     [409, 'Journée déjà clôturée.', 'dayAlreadyClosed'],
     [422, 'Un comptage est requis pour chaque caisse, sans caisse supplémentaire.', 'cashCountRequired'],
     [422, 'Un produit est indisponible ou n’appartient pas à ce restaurant.', 'productUnavailable'],
+    [403, 'La succursale est inactive.', 'branchInactiveGeneric'],
+    [422, 'Aucun changement fourni.', 'floorPlanNoChanges'],
+    [422, 'Indiquez les deux coordonnées ou aucune.', 'floorPlanCoordinatesPair'],
+    [422, 'Une position doit appartenir à une zone.', 'floorPlanRequiresZone'],
+    [409, 'Fermez la session avant de modifier le plan.', 'floorPlanSessionOpen'],
+    [422, 'La zone et la table doivent appartenir au même périmètre de succursale.', 'floorPlanBranchMismatch'],
+    [409, 'Cet emplacement est déjà occupé dans la zone.', 'floorPlanPositionOccupied'],
+    [409, 'Une succursale utilisée ne peut pas être désactivée; préservez son historique et ses tables.', 'branchCannotDeactivate'],
+    [409, 'Traitez la file d’impression avant de désactiver la succursale.', 'branchPrintQueueNotEmpty'],
+    [422, 'Un routage de poste ne nécessite pas d’identifiant.', 'printerStationRouteNoId'],
+    [422, 'Un produit ou une catégorie doit être sélectionné.', 'printerRouteSelectionRequired'],
+    [422, 'Le poste du produit et celui de la règle doivent correspondre.', 'printerProductStationMismatch'],
+    [422, 'La catégorie ne contient aucun produit pour ce poste.', 'printerCategoryHasNoStationProducts'],
+    [422, 'Choisissez une imprimante simulée active du même établissement, poste et périmètre.', 'printerUnavailableForScope'],
+    [409, 'Seuls les tickets bloqués ou en échec peuvent être relancés.', 'printerJobNotRetryable'],
+    [422, 'Sélectionnez une imprimante active.', 'activePrinterRequired'],
+    [422, 'L’imprimante doit appartenir au même poste et périmètre.', 'printerScopeMismatch'],
   ]
 
   for (const [app, messages] of modules) {
