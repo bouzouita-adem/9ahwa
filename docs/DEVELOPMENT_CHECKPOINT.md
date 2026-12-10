@@ -8,7 +8,7 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 - **Branch:** `feature/pack-10-advanced-restaurant-features`
 - **Recent Pack 10 commits:** table transfer/merge `e1696f818a14e9544dc1de84ed92bcc5e0fa490d`; locked-user authorization correction `f3225f2961b12bf215a0d53f70430e373ee6beae`; isolated Windows SQLite runner `0c5ae7d4cddb012615e59c09e4d7ed710f00e226`; Business/QR currency localization `7197854` and `3960e08`; currency CI regression `943cad5`.
 - **Code base before CI SQLite job-wide isolation:** `55e81e9` (`Warn about unencrypted LAN development traffic`), preserving Pack 09 and prior Pack 10 commits.
-- **Current work:** Business App and QR Client monetary displays follow the selected French, English, or Arabic locale across their order/menu workflows. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
+- **Current work:** Business, QR Client, and Admin monetary displays follow the selected French, English, or Arabic locale. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
 
 ## Pack 07 progress
@@ -28,7 +28,7 @@ The migration is additive and forward-only: `2026_12_09_020000_add_printing_bran
 - MariaDB migration/concurrency and Pack 10 browser E2E remain **unverified**. No database was accessed or migrated during this verification.
 - Locale-aware Business App currency formatting passed a runtime check for French, English, Arabic, and the default locale. All three frontend production builds and Business App ESLint passed; browser visual verification remains pending.
 - The QR Client now uses its locale-aware currency helper for product/options, cart, and tracking totals; the former French-only API helper is now locale-aware. Runtime checks passed for all locales and the Arabic `د.ت` label; all three builds and lint scripts pass. Browser visual verification remains pending.
-- `scripts/verify-currency-format.mjs` now checks the actual Business and Client TypeScript formatters in CI for French, English, Arabic, and default-locale behavior after dependency installation. Both local checks and workflow YAML parsing passed; GitHub execution remains pending.
+- `scripts/verify-currency-format.mjs` now checks all three frontend TypeScript formatters in CI for French, English, Arabic, and default-locale behavior after dependency installation. Local checks and workflow YAML parsing passed; GitHub execution remains pending.
 
 - Business App `npm run build` (`tsc -b` and Vite): **PASS**, including production `qr.html` output.
 - Client App `npm run build`: **PASS**.

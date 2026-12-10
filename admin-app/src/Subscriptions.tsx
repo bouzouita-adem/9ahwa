@@ -55,7 +55,7 @@ function SubscriptionEditor({restaurant,plans,featureKeys,token,onSaved}:{restau
  async function loadEvents(){setError('');try{setEvents(await api<Event[]>(`/admin/saas/restaurants/${restaurant.id}/events`,'GET',undefined,token))}catch(e){setError(errorText(e))}}
  const currentPrice=restaurant.custom_price_millimes??restaurant.base_price_millimes
  return <details className="panel">
-  <summary className="row"><strong>{restaurant.name}</strong><span className="pill">{restaurant.subscription_status?t(statuses[restaurant.subscription_status]??restaurant.subscription_status):t('noSubscription')}</span><small>{restaurant.branch_count} · {restaurant.plan_name??t('noPlan')} · {currentPrice==null?t('basePriceBlank'):money(currentPrice)+t('monthly')}</small></summary>
+    <summary className="row"><strong>{restaurant.name}</strong><span className="pill">{restaurant.subscription_status?t(statuses[restaurant.subscription_status]??restaurant.subscription_status):t('noSubscription')}</span><small>{restaurant.branch_count} · {restaurant.plan_name??t('noPlan')} · {currentPrice==null?t('basePriceBlank'):money(currentPrice,locale)+t('monthly')}</small></summary>
   <form className="stack" onSubmit={save} style={{marginTop:16}}>
    <div className="two"><label>{t('plan')}<select value={planId} onChange={e=>setPlanId(e.target.value)}><option value="">{t('noPlan')}</option>{plans.filter(p=>Boolean(p.active)||p.id===Number(planId)).map(p=><option key={p.id} value={p.id}>{p.name} · {p.slug}</option>)}</select></label>
     <label>{t('status')}<select value={status} onChange={e=>setStatus(e.target.value)}>{Object.entries(statuses).map(([key,label])=><option key={key} value={key}>{t(label)}</option>)}</select></label></div>

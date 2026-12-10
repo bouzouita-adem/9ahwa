@@ -9,8 +9,9 @@ const appName=process.argv[2]
 const apps={
   'business-app':{source:'src/money.ts',suffix:()=> 'DT'},
   'client-app':{source:'src/api.ts',suffix:locale=>locale==='ar'?'د.ت':'DT'},
+  'admin-app':{source:'src/api.ts',suffix:()=> 'DT'},
 }
-assert.ok(Object.hasOwn(apps,appName),'Choose business-app or client-app.')
+assert.ok(Object.hasOwn(apps,appName),'Choose business-app, client-app, or admin-app.')
 
 const root=fileURLToPath(new URL('../',import.meta.url))
 const appRoot=resolve(root,appName)

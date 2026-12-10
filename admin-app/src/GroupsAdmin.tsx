@@ -12,7 +12,7 @@ type Report={group:{id:number;name:string;slug:string};from:string;to:string;bas
 const methodNames:Record<string,string>={cash:'cash',card_terminal:'terminal',other:'other'}
 
 function GroupCard({group,restaurants,token,onSaved}:{group:Group;restaurants:Restaurant[];token:string;onSaved:()=>void}){
- const {t}=useAdminLocale()
+ const {locale,t}=useAdminLocale()
  const [selected,setSelected]=useState<number[]>(group.members.map(member=>member.id))
  const [from,setFrom]=useState('');const [to,setTo]=useState('');const [report,setReport]=useState<Report|null>(null)
  const [error,setError]=useState('');const [busy,setBusy]=useState(false)
@@ -35,9 +35,9 @@ function GroupCard({group,restaurants,token,onSaved}:{group:Group;restaurants:Re
    <div className="two"><label>{t('from')}<input type="date" value={from} onChange={event=>setFrom(event.target.value)}/></label><label>{t('to')}<input type="date" value={to} onChange={event=>setTo(event.target.value)}/></label></div>
    <div><button className="secondary" disabled={busy} onClick={()=>void loadReport()}>{t('showReport')}</button></div>
    {report&&<div className="stack" aria-live="polite">
-    <div className="grid"><div className="panel"><small>{t('paymentsRecorded')}</small><div className="metric">{report.payment_count}</div></div><div className="panel"><small>{t('totalAmount')}</small><div className="metric">{money(report.amount_millimes)}</div></div></div>
-    {report.restaurants.map(row=><section className="line" key={row.id}><div className="row"><strong>{row.name}</strong><span>{row.payment_count} · {money(row.amount_millimes)}</span></div>
-     <ul>{Object.entries(row.methods).map(([method,total])=><li key={method}>{t(methodNames[method]??method)}: {total.payment_count} · {money(total.amount_millimes)}</li>)}</ul>
+    <div className="grid"><div className="panel"><small>{t('paymentsRecorded')}</small><div className="metric">{report.payment_count}</div></div><div className="panel"><small>{t('totalAmount')}</small><div className="metric">{money(report.amount_millimes,locale)}</div></div></div>
+    {report.restaurants.map(row=><section className="line" key={row.id}><div className="row"><strong>{row.name}</strong><span>{row.payment_count} · {money(row.amount_millimes,locale)}</span></div>
+     <ul>{Object.entries(row.methods).map(([method,total])=><li key={method}>{t(methodNames[method]??method)}: {total.payment_count} · {money(total.amount_millimes,locale)}</li>)}</ul>
     </section>)}
    </div>}
   </section>

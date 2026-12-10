@@ -81,7 +81,9 @@ Business App monetary values now follow the selected French, English, or Arabic 
 
 The QR Client now routes product, option, cart, and tracking amounts through its locale-aware formatter, and its former French-only API helper now accepts the selected locale. Arabic keeps the `د.ت` label and all locales retain three-decimal millime formatting. Runtime checks and all three frontend builds/lint scripts passed; browser visual verification remains pending.
 
-The read-only frontend CI matrix now runs `scripts/verify-currency-format.mjs` for Business and Client, exercising each TypeScript implementation against French, English, Arabic, and default formatting after `npm ci`. Local runs and YAML parsing pass; GitHub execution remains pending.
+Admin group-payment summaries and displayed subscription prices now follow the selected French, English, or Arabic number format. Configured subscription prices remain integer millimes, and displayed values keep three decimals and the `DT` suffix.
+
+The read-only frontend CI matrix now runs `scripts/verify-currency-format.mjs` in all three app jobs, exercising each TypeScript implementation against French, English, Arabic, and default formatting after `npm ci`. Local runs and YAML parsing pass; GitHub execution remains pending.
 
 ### Table session transfer and merge — current implementation
 

@@ -86,7 +86,6 @@ jobs:
         run: npm run lint
 
       - name: Verify localized currency formatting
-        if: matrix.app == 'business-app' || matrix.app == 'client-app'
         run: node scripts/verify-currency-format.mjs ${{ matrix.app }}
 
       - name: Build production bundle
