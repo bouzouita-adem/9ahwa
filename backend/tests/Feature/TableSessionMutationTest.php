@@ -273,6 +273,18 @@ final class TableSessionMutationTest extends TestCase
         $this->assertDatabaseCount('table_session_operations', 1);
         $this->assertSame(1, DB::table('financial_audit_events')
             ->where('event_type', 'table_sessions_merged')->count());
+        $mergeAudit = DB::table('financial_audit_events')
+            ->where('event_type', 'table_sessions_merged')->firstOrFail();
+        $this->assertSame((int) $owner->id, (int) $mergeAudit->actor_id);
+        $this->assertSame((int) $destination->id, (int) $mergeAudit->subject_id);
+        $mergeDetails = json_decode($mergeAudit->details, true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame(2, (int) $mergeDetails['affected_orders']);
+        $this->assertSame(2, (int) $mergeDetails['affected_payments']);
+        $this->assertSame(2, (int) $mergeDetails['affected_service_requests']);
+        $this->assertSame(11000, (int) $mergeDetails['outstanding_millimes']);
+        $this->assertStringNotContainsString($newPin, $mergeAudit->details);
+        $this->assertStringNotContainsString($sourceVisit, $mergeAudit->details);
+        $this->assertStringNotContainsString($destinationVisit, $mergeAudit->details);
         $newVisit = DB::table('dining_tables')->where('id', $destination->id)->value('visit_id');
         $this->assertNotSame($sourceVisit, $newVisit);
         $this->assertNotSame($destinationVisit, $newVisit);
