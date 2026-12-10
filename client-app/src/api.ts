@@ -8,7 +8,7 @@ export async function api<T>(path:string, method='GET', data?:unknown, token?:st
   const controller=new AbortController()
   const timeout=window.setTimeout(()=>controller.abort(),30000)
   try{
-    const res=await fetch('/api'+path,{method,signal:controller.signal,headers:{Accept:'application/json','Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(data!==undefined?{body:JSON.stringify(data)}:{})})
+    const res=await fetch('/api'+path,{method,cache:'no-store',signal:controller.signal,headers:{Accept:'application/json','Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(data!==undefined?{body:JSON.stringify(data)}:{})})
     if(!res.ok){let body:{message?:string;errors?:Record<string,string[]>}={};try{body=await res.json()}catch{/* non-JSON */}throw new ApiError(Object.values(body.errors??{}).flat().join(' · ')||body.message||`Erreur HTTP ${res.status}`,res.status)}
     return (res.status===204?undefined:await res.json()) as T
   }catch(error){if(controller.signal.aborted)throw new ApiError('request-timeout',0);throw error}

@@ -4,6 +4,7 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use App\Http\Middleware\PreventApiResponseCaching;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -13,6 +14,8 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->api(append: [PreventApiResponseCaching::class]);
+
         // API clients may omit Accept. Do not send unauthenticated API requests
         // to Laravel's default login route, which is not registered in this API.
         $middleware->redirectGuestsTo(fn (Request $request) =>
@@ -23,4 +26,9 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
+        $exceptions->respond(function (\Symfony\Component\HttpFoundation\Response $response, \Throwable $exception, Request $request) {
+            return $request->is('api/*')
+                ? PreventApiResponseCaching::apply($response)
+                : $response;
+        });
     })->create();

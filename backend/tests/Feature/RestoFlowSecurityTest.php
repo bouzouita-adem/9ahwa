@@ -79,9 +79,23 @@ class RestoFlowSecurityTest extends TestCase
 
     public function test_unauthenticated_api_request_without_accept_header_returns_json_401(): void
     {
-        $this->call('GET', '/api/business/pack05/readiness')
+        $response = $this->call('GET', '/api/business/pack05/readiness')
             ->assertUnauthorized()
             ->assertExactJson(['message' => 'Unauthenticated.']);
+
+        $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
+        $this->assertSame('no-cache', $response->headers->get('Pragma'));
+        $this->assertSame('0', $response->headers->get('Expires'));
+    }
+
+    public function test_api_health_response_is_not_cacheable(): void
+    {
+        $response = $this->getJson('/api/health')
+            ->assertOk()
+            ->assertHeader('Pragma', 'no-cache')
+            ->assertHeader('Expires', '0');
+
+        $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
     }
 
     /**

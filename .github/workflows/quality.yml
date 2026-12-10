@@ -154,6 +154,9 @@ jobs:
       - name: Verify browser storage policy
         run: node scripts/verify-browser-storage-policy.mjs
 
+      - name: Verify API HTTP cache policy
+        run: node scripts/verify-api-cache-policy.mjs
+
   frontend:
     name: ${{ matrix.app }} lint and production build
     runs-on: ubuntu-latest

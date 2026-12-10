@@ -13,6 +13,7 @@ Use this checklist for a release candidate. Passing it does not authorize deploy
 - [ ] Full Laravel suite passes using an isolated SQLite test database.
 - [ ] All Business, Client, and Admin production builds pass.
 - [ ] PHP syntax, TypeScript checks, and `git diff --check` pass.
+- [ ] Shared API requests bypass the browser HTTP cache, and API success/error responses send `Cache-Control: no-store`.
 - [ ] Critical tenant isolation, role authorization, idempotency, transaction integrity, and financial reconciliation tests pass.
 - [ ] Critical browser E2E flows pass with synthetic accounts; manual and automated evidence are labeled accurately.
 - [ ] If Pack 07 is included, demonstrate routing, blocked jobs, preparation/cancellation/modification tickets, optional receipts, and retries; mark all output as simulated until a real printer adapter is tested.
