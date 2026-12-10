@@ -271,8 +271,10 @@ class RestoFlowOperationsController extends Controller
         $data = $request->validate(['status' => ['required', Rule::in(['accepted', 'rejected', 'served'])]]);
         DB::transaction(function () use ($restaurant, $authenticated, $id, $data) {
             $actor = User::query()->where('restaurant_id', $restaurant)->lockForUpdate()->find($authenticated->id);
-            abort_unless($actor && $actor->is_active && in_array($actor->role, ['owner', 'waiter'], true)
-                && $actor->tokenCan('business'), 403);
+            // Token ability was checked on the authenticated request user by
+            // identity(). This locked database row is used to verify current
+            // active status and role; it does not carry Sanctum's token object.
+            abort_unless($actor && $actor->is_active && in_array($actor->role, ['owner', 'waiter'], true), 403);
             $query = DB::table('restaurant_orders')->where('restaurant_id', $restaurant)->where('id', $id);
             $order = $query->lockForUpdate()->first();
             abort_unless($order, 404);

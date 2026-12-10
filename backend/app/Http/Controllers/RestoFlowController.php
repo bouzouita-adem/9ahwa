@@ -620,7 +620,10 @@ class RestoFlowController extends Controller {
         DB::transaction(function () use ($r, $tenant, $id, $data): void {
             $actor = User::query()->where('restaurant_id', $tenant)->where('role', 'owner')
                 ->lockForUpdate()->find($r->user()->id);
-            abort_unless($actor && $actor->is_active && $actor->tokenCan('business'), 403);
+            // The authenticated request token was checked by tenant(). The
+            // locked row confirms current owner status without assuming it
+            // carries Sanctum's request token relation.
+            abort_unless($actor && $actor->is_active, 403);
             $query = DB::table('restaurant_orders')->where('restaurant_id', $tenant)->where('id', $id);
             $order = $query->lockForUpdate()->first();
             abort_unless($order, 404);

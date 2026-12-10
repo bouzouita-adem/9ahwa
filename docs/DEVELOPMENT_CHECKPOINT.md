@@ -6,9 +6,9 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 
 - **Objective:** Continue the user-authorized autonomous roadmap toward a release candidate, preserving existing work and stopping at protected infrastructure or production boundaries.
 - **Branch:** `feature/pack-10-advanced-restaurant-features`
-- **Pack 10 implementation commit:** `e1696f818a14e9544dc1de84ed92bcc5e0fa490d` (`Implement table session transfer and merge`).
+- **Pack 10 implementation commit:** `e1696f818a14e9544dc1de84ed92bcc5e0fa490d` (`Implement table session transfer and merge`); latest HEAD before this uncommitted fix was `3f0d91d`.
 - **Code base before CI SQLite job-wide isolation:** `55e81e9` (`Warn about unencrypted LAN development traffic`), preserving Pack 09 and prior Pack 10 commits.
-- **Working tree after the implementation commit:** source, tests, migrations, and roadmap changes are committed; only the unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
+- **Current working tree:** three controller files, three feature-test files, and three status documents are modified for a verified authorization/test-fixture correction. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
 
 ## Pack 07 progress
@@ -21,19 +21,24 @@ The migration is additive and forward-only: `2026_12_09_020000_add_printing_bran
 
 ## Verification evidence
 
+- **Latest full Laravel suite:** **PASS** on process-isolated SQLite `:memory:`; 121 tests discovered, 114 passed, 7 opt-in MariaDB integration tests skipped, 1,065 assertions. The MariaDB flag was explicitly disabled and the effective connection was verified before PHPUnit started.
+- **Latest PHP and frontend checks:** changed PHP source/tests pass `C:\php84\php.exe -n -l`; Business, Client, and Admin `npm run build` and `npm run lint` pass. `git diff --check` passes.
+- PHPUnit required a temporary `%TEMP%` bootstrap because PHP 8.4's `is_readable()` returned false for the repository bootstrap under the current Windows policy, although PHP can `require` it. The temporary shim only requires `backend/vendor/autoload.php`; temporary app cache files and test configuration were cleaned up. PHP 8.4 startup still warns that GD, PDO MySQL, and ZIP extensions are blocked or unavailable; SQLite tests did not need them.
+- MariaDB migration/concurrency and Pack 10 browser E2E remain **unverified**. No database was accessed or migrated during this verification.
+
 - Business App `npm run build` (`tsc -b` and Vite): **PASS**, including production `qr.html` output.
 - Client App `npm run build`: **PASS**.
 - Admin App `npm run build`: **PASS**.
 - PHP syntax checks for all Pack 07 PHP files with `C:\php84\php.exe -n -l`: **PASS**.
 - `git diff --check`: **PASS** after the final documentation and branch-lock edits on 2026-12-09.
-- Laravel tests, including `Pack07PrintingTest`: **NOT RUN**. The prior supported-runtime attempts were blocked by Windows Application Control for XAMPP PHP 8.5.5 and missing/blocked PHPUnit extensions in PHP 8.4. Do not repeatedly retry the same blocked runtime.
+- Historical note: Pack 07 tests were not run at the time of the earlier verification; they are now included in the latest passing full SQLite suite above.
 - MariaDB migration/concurrency checks: **NOT RUN**. The execution sandbox cannot reach XAMPP MariaDB; use only a specifically approved disposable schema from Windows if later authorized.
 - Pack 07 browser E2E: **NOT RUN**.
 
 ## Prior pack limitations still open
 
 - Pack 06B MariaDB migration/concurrency verification is outstanding and is a release blocker.
-- Pack 06C backend runtime, browser, and isolated MariaDB migration verification is outstanding.
+- Pack 06C MariaDB migration and browser verification are outstanding; its backend tests are included in the latest passing SQLite suite.
 - The broader MariaDB financial regression suite has prior environment/assertion limitations described in `ROADMAP.md`.
 - Never infer MariaDB compatibility from SQLite or a production build.
 
@@ -83,21 +88,24 @@ Business locale changes add `business-app/src/i18n.tsx` and `business-app/src/lo
 
 Business, Client, and Admin production builds passed after the localization slices. Client build and full ESLint passed after the QR 404 handling. Business and Admin builds passed in the prior checkpoint and those apps were unchanged. The Business relative-age slice also passed Business build and full ESLint. No backend code changed; browser verification and a Client App UI test suite are unavailable in this workspace. `git diff --check` is run for the current checkpoint; Laravel tests, MariaDB, and browser verification are not applicable or were not run. Earlier PHP runtime limitations remain documented above. No protected database or production-like restaurant records were accessed.
 
-### Table-session transfer and merge — active slice (2026-12-10)
+### Table-session transfer and merge — verified local slice (2026-12-10)
 
-- Transfer and occupied-session merge are implemented in the current working tree, with exact optional zone prices falling back to branch pricing for new orders.
+- Transfer and occupied-session merge are implemented; exact optional zone prices fall back to branch pricing for new orders.
 - Parent before this slice: `e1eb389c454766c20a242f823ced69d2b60f53fe`; implementation commit: `e1696f818a14e9544dc1de84ed92bcc5e0fa490d`; branch: `feature/pack-10-advanced-restaurant-features`.
 - Two additive forward-only migrations are present but unapplied: `2026_12_10_050000_add_table_session_mutations` and `2026_12_10_060000_add_zone_product_prices`.
-- Six targeted feature tests cover transfer/merge, cash drawer and recorder reference preservation, reserved destinations, PIN ciphertext/replay and audit exclusion, migration-backed behavior, authorization, and rollback. Laravel tests could not run with the known local PHP runtime blockers. No database was accessed or migrated. MariaDB concurrency and browser E2E remain unverified.
-- Business ESLint/TypeScript/build, Client/Admin lint/build, changed-PHP syntax, and `git diff --check` are the available checks; see Implementation Status for exact results.
+- Six targeted feature tests cover transfer/merge, cash drawer and recorder reference preservation, reserved destinations, PIN ciphertext/replay and audit exclusion, migration-backed behavior, authorization, and rollback. The full SQLite Laravel suite passed: 121 discovered, 114 passed, 7 opt-in MariaDB tests skipped, 1,065 assertions. All three production builds passed. No database was accessed or migrated. MariaDB concurrency and browser E2E remain unverified.
+- Focused authorization fixes remove `tokenCan()` checks from freshly reloaded locked models after verifying abilities on the authenticated request token; active status and role are still rechecked on the locked row. Test fixtures persist roles and switch Laravel auth guards explicitly where identities change.
+- PHPUnit required a temporary `%TEMP%` bootstrap because PHP 8.4 reports `is_readable()` false for repository PHP files under the current Windows policy. The shim requires the normal repository Composer autoloader. The tests used an explicitly preflighted in-memory SQLite connection; MariaDB integration flag remained disabled.
+- Business ESLint/TypeScript/build, Client/Admin builds, changed-PHP syntax, and `git diff --check` pass; see Implementation Status for exact results.
 - Keep `business-app/vite.demo.config.mts` excluded. Never include local databases, backups, credentials, real `.env` files, or generated dependencies.
 
 ## Next concrete actions
 
 The QR Client mobile header wraps the table and language controls at narrow widths, and long restaurant names can wrap safely. Client build, TypeScript, ESLint, and `git diff --check` passed for that CSS-only change. The QR entry and service PIN labels now explicitly reference their controls; Client build and ESLint also pass for this accessibility change. API calls now have a 30-second abort deadline with localized uncertain-outcome guidance; tracking polling is serialized to avoid overlap, with no automatic retry. Category filter buttons announce their selected state and are explicit non-submit controls. Request IDs in all frontends now use a cryptographically secure RFC 4122 v4 helper compatible with trusted LAN HTTP. All app builds, ESLint scripts, and 1,000-ID format/uniqueness runtime checks passed. Network-fault and browser visual/accessibility/LAN checks remain unverified because no safe UI test session was available. Reservation timestamps now use the selected Business App locale; Business build and lint pass, while browser locale verification remains pending.
 
-1. Resume by reviewing the changed tests and running `TableSessionMutationTest` plus the full Laravel suite once a supported PHP/PHPUnit runtime is available.
-2. Request/verify a disposable MariaDB target before any migration or concurrency test; never use `restoflow_v3`.
+1. Review the focused authorization/test-fixture diff; keep it separate from the unrelated untracked Vite demo config.
+2. If MariaDB validation is later requested, verify and use only an explicitly approved disposable schema; never use `restoflow_v3`.
+3. Run browser acceptance for Pack 10 transfer, merge, and zone pricing before any rollout. The local migrations remain unapplied.
 
 ## Resume rules
 

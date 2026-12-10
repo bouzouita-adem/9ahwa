@@ -73,7 +73,12 @@ final class TableSessionController extends Controller
             abort_unless($restaurant && $restaurant->active, 403, 'Restaurant désactivé.');
             $actor = User::query()->where('restaurant_id', $restaurantId)
                 ->lockForUpdate()->find($authenticated->id);
-            abort_unless($actor && $actor->is_active && $actor->tokenCan('business')
+            // The request's authenticated token ability was checked before the
+            // transaction. A freshly loaded User row has no Sanctum token
+            // relation, so tokenCan() on this locked model would reject every
+            // otherwise-authorized mutation. Recheck mutable authorization
+            // state on the locked row instead.
+            abort_unless($actor && $actor->is_active
                 && in_array($actor->role, ['owner', 'waiter'], true), 403);
 
             $existing = DB::table('table_session_operations')->where('restaurant_id', $restaurantId)

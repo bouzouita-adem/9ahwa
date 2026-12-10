@@ -222,7 +222,7 @@ class TakeawayWorkflowTest extends TestCase
             'amount_millimes' => (int) $created->json('total_millimes'), 'method' => 'cash'];
         $url = '/api/business/takeaway/orders/'.$orderId.'/payments';
         $this->auth($cashier)->postJson($url, $body)->assertOk()->assertJsonPath('duplicate', false);
-        $this->postJson($url, $body)->assertOk()->assertJsonPath('duplicate', true);
+        $this->auth($cashier)->postJson($url, $body)->assertOk()->assertJsonPath('duplicate', true);
         $this->assertDatabaseCount('table_payments', 1);
         $this->assertDatabaseCount('financial_audit_events', 1);
         $this->auth($owner)->patchJson('/api/business/takeaway/orders/'.$orderId, ['status' => 'cancelled'])
@@ -238,7 +238,7 @@ class TakeawayWorkflowTest extends TestCase
             ->assertNoContent();
 
         // The same payment request must remain a harmless duplicate after lifecycle completion.
-        $this->postJson($url, $body)->assertOk()->assertJsonPath('duplicate', true);
+        $this->auth($cashier)->postJson($url, $body)->assertOk()->assertJsonPath('duplicate', true);
         $this->assertDatabaseCount('table_payments', 1);
         $this->assertDatabaseCount('financial_audit_events', 1);
     }

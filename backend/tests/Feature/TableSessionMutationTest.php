@@ -7,6 +7,7 @@ use App\Support\CashLedger;
 use App\Support\FinancialAudit;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -38,7 +39,22 @@ final class TableSessionMutationTest extends TestCase
 
     private function token(User $user): string
     {
+        Auth::forgetGuards();
         return $user->createToken('table-session-test', ['business'])->plainTextToken;
+    }
+
+    private function employee(string $name, string $email, string $role, int $restaurantId): User
+    {
+        $user = new User();
+        $user->name = $name;
+        $user->email = $email;
+        $user->password = Hash::make(Str::random(32));
+        $user->role = $role;
+        $user->restaurant_id = $restaurantId;
+        $user->is_active = true;
+        $user->save();
+
+        return $user;
     }
 
     /** @return array{0:object,1:string} */
@@ -196,7 +212,7 @@ final class TableSessionMutationTest extends TestCase
         $menu = $this->getJson('/api/menu/'.$third->qr_token)->assertOk();
         $effectiveProduct = collect($menu->json('products'))->firstWhere('id', (int) $product->id);
         $this->assertSame(12345, (int) $effectiveProduct['price_millimes']);
-        $this->postJson('/api/menu/'.$destination->qr_token.'/orders', [
+        $this->postJson('/api/menu/'.$third->qr_token.'/orders', [
             'pin' => (string) $secondResult->json('pin'), 'request_id' => (string) Str::uuid(), 'tracking_token' => bin2hex(random_bytes(32)),
             'items' => [['product_id' => $product->id, 'quantity' => 1]],
         ])->assertCreated()->assertJsonPath('total_millimes', 12345);
@@ -256,16 +272,13 @@ final class TableSessionMutationTest extends TestCase
         $owner = $this->owner($restaurantId);
         $tables = DB::table('dining_tables')->where('restaurant_id', $restaurantId)->orderBy('id')->limit(2)->get();
         [$source] = $this->openSession((int) $tables[0]->id, '123456');
-        $waiter = User::create(['name' => 'Table Waiter', 'email' => 'table-waiter@example.test',
-            'password' => Hash::make(Str::random(32)), 'role' => 'waiter', 'restaurant_id' => $restaurantId]);
+        $waiter = $this->employee('Table Waiter', 'table-waiter@example.test', 'waiter', $restaurantId);
         $this->withToken($this->token($waiter))->postJson('/api/business/tables/'.$source->id.'/transfer', [
             'destination_table_id' => (int) $tables[1]->id, 'request_id' => (string) Str::uuid(),
         ])->assertOk();
 
-        $cashier = User::create(['name' => 'Table Cashier', 'email' => 'table-cashier@example.test',
-            'password' => Hash::make(Str::random(32)), 'role' => 'cashier', 'restaurant_id' => $restaurantId]);
-        $kitchen = User::create(['name' => 'Table Kitchen', 'email' => 'table-kitchen@example.test',
-            'password' => Hash::make(Str::random(32)), 'role' => 'kitchen', 'restaurant_id' => $restaurantId]);
+        $cashier = $this->employee('Table Cashier', 'table-cashier@example.test', 'cashier', $restaurantId);
+        $kitchen = $this->employee('Table Kitchen', 'table-kitchen@example.test', 'kitchen', $restaurantId);
         $moved = DB::table('dining_tables')->where('id', $tables[1]->id)->firstOrFail();
         $empty = DB::table('dining_tables')->where('restaurant_id', $restaurantId)
             ->where('id', '!=', $tables[0]->id)->where('id', '!=', $tables[1]->id)->firstOrFail();

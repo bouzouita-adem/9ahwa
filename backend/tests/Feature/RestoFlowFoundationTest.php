@@ -2,6 +2,7 @@
 namespace Tests\Feature;
 use App\Models\User;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -121,6 +122,7 @@ class RestoFlowFoundationTest extends TestCase {
             'created_at' => now(), 'updated_at' => now(),
         ]);
         $table = DB::table('dining_tables')->where('restaurant_id', $restaurantId)->orderBy('id')->first();
+        Auth::forgetGuards();
         $this->withToken($ownerToken)->patchJson('/api/business/tables/'.$table->id.'/branch', [
             'branch_id' => $branchId,
         ])->assertNoContent();
@@ -205,9 +207,11 @@ class RestoFlowFoundationTest extends TestCase {
         $waiter->role = 'waiter';
         $waiter->save();
         $waiterToken = $waiter->createToken('reservation-role-test', ['business'])->plainTextToken;
+        Auth::forgetGuards();
         $this->withToken($waiterToken)->postJson('/api/business/reservations', $payload)->assertForbidden();
 
         $this->travelTo($start->copy()->addSeconds(1));
+        Auth::forgetGuards();
         $this->withToken($ownerToken)->postJson('/api/business/tables/'.$table->id.'/open')->assertStatus(409);
     }
 
@@ -248,6 +252,7 @@ class RestoFlowFoundationTest extends TestCase {
             ->assertJsonPath('distribution.0.count', 1);
         $otherOwner = User::where('email', 'roma@restoflow.test')->firstOrFail();
         $otherToken = $otherOwner->createToken('other-feedback-summary-test', ['business'])->plainTextToken;
+        Auth::forgetGuards();
         $this->withToken($otherToken)->getJson('/api/business/feedback')->assertOk()->assertJsonPath('total', 0);
     }
 }
