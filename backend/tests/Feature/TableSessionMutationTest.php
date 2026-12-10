@@ -426,6 +426,36 @@ final class TableSessionMutationTest extends TestCase
         $this->assertDatabaseCount('table_session_operations', 0);
     }
 
+    public function test_transfer_preserves_expiry_and_excludes_rejected_orders_from_outstanding_balance(): void
+    {
+        $restaurantId = $this->restaurant('moka');
+        $owner = $this->owner($restaurantId);
+        $tables = DB::table('dining_tables')->where('restaurant_id', $restaurantId)->orderBy('id')->limit(2)->get();
+        [$source, $sourceVisit] = $this->openSession((int) $tables[0]->id, '123456');
+        $sourceExpiry = (string) $source->visit_expires_at;
+        $rejectedOrder = $this->order($restaurantId, (int) $source->id, $sourceVisit, 'rejected', 55000);
+        $servedOrder = $this->order($restaurantId, (int) $source->id, $sourceVisit, 'served', 5000);
+        $paymentRequestId = $this->payment($restaurantId, (int) $source->id, $sourceVisit, 2000);
+        $requestId = (string) Str::uuid();
+
+        $this->withToken($this->token($owner))->postJson('/api/business/tables/'.$source->id.'/transfer', [
+            'destination_table_id' => (int) $tables[1]->id, 'request_id' => $requestId,
+        ])->assertOk()->assertJsonPath('duplicate', false);
+
+        $destination = DB::table('dining_tables')->where('id', $tables[1]->id)->firstOrFail();
+        $this->assertSame($sourceExpiry, (string) $destination->visit_expires_at);
+        $this->assertNull(DB::table('dining_tables')->where('id', $source->id)->value('visit_id'));
+        $this->assertDatabaseHas('restaurant_orders', ['id' => $rejectedOrder, 'table_id' => $destination->id,
+            'visit_id' => $destination->visit_id, 'status' => 'rejected', 'total_millimes' => 55000]);
+        $this->assertDatabaseHas('restaurant_orders', ['id' => $servedOrder, 'table_id' => $destination->id,
+            'visit_id' => $destination->visit_id, 'status' => 'served', 'total_millimes' => 5000]);
+        $this->assertDatabaseHas('table_payments', ['request_id' => $paymentRequestId,
+            'table_id' => $destination->id, 'visit_id' => $destination->visit_id, 'amount_millimes' => 2000]);
+        $audit = DB::table('financial_audit_events')->where('request_id', $requestId)->firstOrFail();
+        $details = json_decode($audit->details, true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame(3000, (int) $details['outstanding_millimes']);
+    }
+
     public function test_transfer_rejects_a_reserved_destination_without_changing_either_session(): void
     {
         $restaurantId = $this->restaurant('moka');
