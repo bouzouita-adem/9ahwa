@@ -8,6 +8,7 @@ Use this checklist for a release candidate. Passing it does not authorize deploy
 - [ ] Confirm only intended roadmap scope is included; exclude temporary Vite configs, local databases, backups, generated dependencies, credentials, and real `.env` files.
 - [ ] Review additive migrations, indexes, foreign keys, forward/rollback behavior, and compatibility against supported MySQL/MariaDB versions.
 - [ ] Confirm `composer setup` is limited to dependency installation and build steps; review `docs/DEPLOYMENT_RUNBOOK.md` for the exact environment and migration procedure.
+- [ ] Review the installation and administrator guides against current setup commands, role behavior, and documented bootstrap limitations.
 
 ## Verification
 

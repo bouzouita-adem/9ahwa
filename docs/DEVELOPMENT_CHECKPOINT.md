@@ -4,17 +4,17 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 
 ## Active checkpoint
 
-- **Objective:** Continue Pack 11 release-readiness work after checkpointing the Pack 10 table-session safety regression.
+- **Objective:** Add verified installation and administrator guides as a Pack 11 documentation milestone.
 - **Branch:** `feature/pack-11-release-readiness`
-- **HEAD at resume:** `5825280` (refresh Pack 10 verification checkpoint).
+- **HEAD at resume:** `8e41279` (align Pack 10 roadmap verification status).
 - **Pack 10 source checkpoint:** `b4aa7fd` on `feature/pack-10-advanced-restaurant-features`, adding merge audit actor, balance, and credential-exclusion coverage; QR credential and idempotency regressions are also covered.
 - **Latest committed Pack 11 baseline before this Pack 07 queue coverage checkpoint:** `c2e802e` (Pack 06C MariaDB option-group regression).
 - **Recent Pack 10 commits:** table transfer/merge `e1696f818a14e9544dc1de84ed92bcc5e0fa490d`; locked-user authorization correction `f3225f2961b12bf215a0d53f70430e373ee6beae`; isolated Windows SQLite runner `0c5ae7d4cddb012615e59c09e4d7ed710f00e226`; Business/QR currency localization `7197854` and `3960e08`; currency CI regression `943cad5`; roadmap correction `af26f04`; Admin currency localization `f96563a`; MariaDB fixture scoping `0582846`; MariaDB privilege guard `0d780de`.
 - **Code base before CI SQLite job-wide isolation:** `55e81e9` (`Warn about unencrypted LAN development traffic`), preserving Pack 09 and prior Pack 10 commits.
-- **Latest completed scope:** Commit `106415b` adds occupied-destination transfer rejection regressions to SQLite and opt-in MariaDB suites, plus roadmap/status updates. The API returns 409 without changing either session, order, operation history, or audit history. Full isolated Laravel suite passed (145 discovered, 128 passed, 17 MariaDB-only skipped, 1,165 assertions); both changed PHP test files pass syntax checks and `git diff --check` passes. No database connection or migration was made.
-- **Current blockers:** Live MariaDB execution, authenticated browser E2E, PHP 8.5 runtime, hosted GitHub Actions, and physical printer behavior remain unverified. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
+- **Latest completed scope:** Commit `106415b` adds occupied-destination transfer rejection regressions to SQLite and opt-in MariaDB suites; `5825280` and `8e41279` synchronize verification docs. The API returns 409 without changing either session, order, operation history, or audit history. Full isolated Laravel suite passed (145 discovered, 128 passed, 17 MariaDB-only skipped, 1,165 assertions); all three app lint/build checks and repository guards passed in the latest local rerun. No database connection or migration was made.
+- **Current blockers:** Live MariaDB execution, authenticated browser E2E, PHP 8.5 runtime, hosted GitHub Actions, and physical printer behavior remain unverified. Production Super Admin bootstrap is not currently provided; keep that limitation explicit. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
-- **Next task:** Continue source-only Pack 11 quality work using local synthetic tests and available toolchains; record MariaDB, hosted CI, browser, and hardware checks as unverified until those environments are available.
+- **Next task:** Continue with locally verifiable Pack 11 release documentation and safety checks; stop before protected infrastructure, product policy, or production administrator provisioning.
 
 ## Pack 07 progress
 
