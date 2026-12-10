@@ -48,6 +48,10 @@ test('sanitizes 5xx response details to localized generic text in all apps', () 
     assert.equal(localized.includes('secret-value'), false, app)
     assert.equal(messages.safeApiErrorMessage(503, sensitiveBody, 'ar'), messages.apiErrorMessages.ar.serverFailure, app)
     assert.equal(messages.safeApiErrorMessage(599, sensitiveBody, 'fr'), messages.apiErrorMessages.fr.serverFailure, app)
+    for (const locale of ['fr', 'en', 'ar']) {
+      assert.equal(messages.safeApiNetworkFailureMessage(locale), messages.apiErrorMessages[locale].networkFailure, app)
+    }
+    assert.equal(messages.safeApiNetworkFailureMessage('unsupported'), messages.apiErrorMessages.fr.networkFailure, app)
   }
 })
 
@@ -132,6 +136,37 @@ test('preserves parsed 4xx validation details in any frontend API client', async
         assert.equal(error.message, 'Amount must be positive.', app)
         assert.equal(bodyRead, true, app)
         if (error.status !== undefined) assert.equal(error.status, 422, app)
+        return true
+      })
+    }
+  } finally {
+    globalThis.fetch = previousFetch
+    if (previousWindow === undefined) delete globalThis.window
+    else globalThis.window = previousWindow
+    if (previousDocument) Object.defineProperty(globalThis, 'document', previousDocument)
+    else delete globalThis.document
+  }
+})
+
+test('normalizes fetch transport failures without exposing browser error text', async () => {
+  const previousFetch = globalThis.fetch
+  const previousWindow = globalThis.window
+  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  try {
+    Object.defineProperty(globalThis, 'document', { configurable: true, value: { documentElement: { lang: 'en' } } })
+    globalThis.window = { setTimeout, clearTimeout }
+    globalThis.fetch = async () => { throw new TypeError('Failed to fetch; secret-token-value') }
+
+    for (const [app, client] of apiClients) {
+      await assert.rejects(client.api('/unreachable'), (error) => {
+        assert.equal(error.message.includes('secret-token-value'), false, app)
+        if (app === 'client-app') {
+          assert.equal(error.message, 'request-network-failure', app)
+          assert.equal(error.status, 0, app)
+          assert.equal(modules.get(app).apiErrorMessages.en.networkFailure.includes('secret-token-value'), false, app)
+        } else {
+          assert.equal(error.message, modules.get(app).apiErrorMessages.en.networkFailure, app)
+        }
         return true
       })
     }

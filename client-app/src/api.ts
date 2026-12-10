@@ -6,10 +6,18 @@ export class ApiError extends Error{
   constructor(message:string,status:number){super(message);this.name='ApiError';this.status=status}
 }
 export async function api<T>(path:string, method='GET', data?:unknown, token?:string):Promise<T>{
+  const body=data!==undefined?JSON.stringify(data):undefined
   const controller=new AbortController()
   const timeout=window.setTimeout(()=>controller.abort(),30000)
   try{
-    const res=await fetch('/api'+path,{method,cache:'no-store',signal:controller.signal,headers:{Accept:'application/json','Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(data!==undefined?{body:JSON.stringify(data)}:{})})
+    let res:Response
+    try{
+      res=await fetch('/api'+path,{method,cache:'no-store',signal:controller.signal,headers:{Accept:'application/json','Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(body!==undefined?{body}:{})})
+    }catch(error){
+      if(controller.signal.aborted)throw new ApiError('request-timeout',0)
+      if(error instanceof TypeError)throw new ApiError('request-network-failure',0)
+      throw error
+    }
     if(!res.ok){
       if(res.status>=500&&res.status<=599)throw new ApiError(safeApiErrorMessage(res.status,'',currentApiErrorLocale()),res.status)
       let body:{message?:string;errors?:Record<string,string[]>}={};try{body=await res.json()}catch{/* non-JSON */}

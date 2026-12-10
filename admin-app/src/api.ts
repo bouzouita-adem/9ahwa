@@ -1,8 +1,14 @@
 import type {AdminLocale} from './admin-locale'
-import {currentApiErrorLocale,safeApiErrorMessage} from './apiErrors'
+import {currentApiErrorLocale,safeApiErrorMessage,safeApiNetworkFailureMessage} from './apiErrors'
 
 export async function api<T>(path:string, method='GET', data?:unknown, token?:string):Promise<T>{
-  const res=await fetch('/api'+path,{method,cache:'no-store',headers:{Accept:'application/json','Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(data!==undefined?{body:JSON.stringify(data)}:{})})
+  const body=data!==undefined?JSON.stringify(data):undefined
+  let res:Response
+  try{
+    res=await fetch('/api'+path,{method,cache:'no-store',headers:{Accept:'application/json','Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(body!==undefined?{body}:{})})
+  }catch{
+    throw new Error(safeApiNetworkFailureMessage(currentApiErrorLocale()))
+  }
   if(!res.ok){
     if(res.status>=500&&res.status<=599)throw new Error(safeApiErrorMessage(res.status,'',currentApiErrorLocale()))
     let body:{message?:string;errors?:Record<string,string[]>}={};try{body=await res.json()}catch{/* non-JSON */}

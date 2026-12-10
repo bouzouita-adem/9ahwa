@@ -1,6 +1,7 @@
 import {useCallback,useEffect,useRef,useState} from 'react'
 import type {CSSProperties} from 'react'
 import {api,ApiError,errorText,money,secureUuidV4} from './api'
+import {apiErrorMessages} from './apiErrors'
 import {initialLocale,translate} from './i18n'
 import type {Locale} from './i18n'
 
@@ -28,7 +29,7 @@ export default function App(){
  const [busy,setBusy]=useState(false);const attempt=useRef<{id:string;token:string}|null>(null)
  const direction=locale==='ar'?'rtl':'ltr'
  const t=(key:string,values:Record<string,string|number>={})=>translate(locale,key,values)
- const errorMessage=useCallback((error:unknown)=>error instanceof ApiError&&error.status===0?translate(locale,'requestOutcomeUncertain'):errorText(error),[locale])
+ const errorMessage=useCallback((error:unknown)=>error instanceof ApiError&&error.status===0?(error.message==='request-network-failure'?apiErrorMessages[locale].networkFailure:translate(locale,'requestOutcomeUncertain')):errorText(error),[locale])
  const languagePicker=<label className="language-picker" dir={direction}>{t('language')}<select aria-label={t('language')} value={locale} onChange={event=>setLocale(event.target.value as Locale)}><option value="fr">{t('french')}</option><option value="en">{t('english')}</option><option value="ar">{t('arabic')}</option></select></label>
 
  useEffect(()=>{document.documentElement.lang=locale;document.documentElement.dir=direction;try{localStorage.setItem('restoflow-client-locale',locale)}catch{/* Locale is still available for this page. */}},[locale,direction])
