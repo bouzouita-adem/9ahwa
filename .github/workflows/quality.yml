@@ -193,6 +193,13 @@ jobs:
       - name: Verify localized message key parity
         run: node scripts/verify-locale-key-parity.mjs ${{ matrix.app }}
 
+      - name: Test form control label guard
+        if: matrix.app == 'business-app'
+        run: node --test scripts/verify-form-control-labels.test.mjs
+
+      - name: Verify form control labels
+        run: node scripts/verify-form-control-labels.mjs ${{ matrix.app }}
+
       - name: Lint
         working-directory: ${{ matrix.app }}
         run: npm run lint

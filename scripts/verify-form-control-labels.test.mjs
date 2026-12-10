@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import test from 'node:test'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
+import { inspectFormControlLabels } from './form-control-labels.mjs'
+
+const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const require = createRequire(path.join(repositoryRoot, 'business-app', 'package.json'))
+const ts = require('typescript')
+
+function inspect(source) {
+  return inspectFormControlLabels('fixture.tsx', source, ts)
+}
+
+test('accepts a control nested inside a visible label', () => {
+  assert.deepEqual(inspect('<label>Email <input type="email" /></label>'), [])
+})
+
+test('accepts a programmatically named control', () => {
+  assert.deepEqual(inspect('<input aria-label={t("email")} />'), [])
+  assert.deepEqual(inspect('<select aria-labelledby="payment-mode-label" />'), [])
+})
+
+test('accepts a control linked to a separate label', () => {
+  assert.deepEqual(inspect('<><label htmlFor="email">Email</label><input id="email" /></>'), [])
+})
+
+test('matches equivalent dynamic id and label expressions', () => {
+  assert.deepEqual(inspect('<><label htmlFor={`payment-${id}`}>Payment</label><select id={`payment-${id}`} /></>'), [])
+})
+
+test('reports a visible control without an accessible name', () => {
+  const failures = inspect('<div><input type="text" /></div>')
+  assert.equal(failures.length, 1)
+  assert.match(failures[0], /Form control <input> in fixture\.tsx:1/)
+})
+
+test('does not accept an empty accessible name', () => {
+  assert.equal(inspect('<textarea aria-label="" />').length, 1)
+})
+
+test('ignores hidden inputs', () => {
+  assert.deepEqual(inspect('<input type="hidden" name="token" />'), [])
+})
+
+test('reports TSX parse errors', () => {
+  assert.ok(inspect('<input type="text"').some(failure => failure.includes('Could not parse fixture.tsx')))
+})
