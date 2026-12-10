@@ -163,6 +163,23 @@ test('localized fixed API details still exist in backend source', () => {
   }
 })
 
+test('preserves dynamic domain details and sanitizes setup failures', () => {
+  const dynamicMessages = [
+    [409, 'Clôture refusée : 2 commande(s) non terminée(s)'],
+    [422, 'Sélection invalide pour le groupe « Boissons ».'],
+  ]
+  const setupFailure = 'Le plan de salle n’est pas encore installé.'
+
+  for (const [app, messages] of modules) {
+    for (const [status, detail] of dynamicMessages) {
+      assert.equal(messages.safeApiErrorMessage(status, detail, 'en'), detail, app)
+    }
+    for (const locale of ['fr', 'en', 'ar']) {
+      assert.equal(messages.safeApiErrorMessage(503, setupFailure, locale), messages.apiErrorMessages[locale].serverFailure, app)
+    }
+  }
+})
+
 test('localizes exact financial, reservation, and order workflow errors', () => {
   const cases = [
     [422, 'La succursale sélectionnée est inactive.', 'branchInactive'],
