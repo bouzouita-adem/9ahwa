@@ -7,10 +7,10 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 - **Objective:** Continue Pack 11 release-readiness checks; prevent browser and intermediary HTTP caching of API responses, including authentication errors.
 - **Branch:** `feature/pack-11-release-readiness`
 - **Pack 10 source checkpoint:** `b4aa7fd` on `feature/pack-10-advanced-restaurant-features`, adding merge audit actor, balance, and credential-exclusion coverage; QR credential and idempotency regressions are also covered.
-- **Pack 11 current base HEAD before this cache-policy checkpoint:** `8502b79` on `feature/pack-11-release-readiness` (HTML entrypoints included in the persistence scan).
+- **Latest verified code commit:** `07e6aeb` on `feature/pack-11-release-readiness` (API no-store response/request policy).
 - **Recent Pack 10 commits:** table transfer/merge `e1696f818a14e9544dc1de84ed92bcc5e0fa490d`; locked-user authorization correction `f3225f2961b12bf215a0d53f70430e373ee6beae`; isolated Windows SQLite runner `0c5ae7d4cddb012615e59c09e4d7ed710f00e226`; Business/QR currency localization `7197854` and `3960e08`; currency CI regression `943cad5`; roadmap correction `af26f04`; Admin currency localization `f96563a`; MariaDB fixture scoping `0582846`; MariaDB privilege guard `0d780de`.
 - **Code base before CI SQLite job-wide isolation:** `55e81e9` (`Warn about unencrypted LAN development traffic`), preserving Pack 09 and prior Pack 10 commits.
-- **Current work:** Extended the Pack 11 security checks to browser HTTP caching. The three shared API clients bypass the browser HTTP cache; Laravel applies no-store headers to normal API responses and exception-rendered API responses. The storage allowlist and API cache policy are CI-guarded. Focused security tests pass; the full isolated SQLite suite reports 134 discovered, 124 passed, 10 MariaDB-only skipped, and 1,125 assertions. All three frontend builds/lints, PHP syntax, and diff checks pass. Hosted Actions, live MariaDB, and authenticated browser E2E remain unverified. No local or protected database was accessed. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
+- **Current work:** Extended Pack 11 security checks to browser HTTP caching. The three shared API clients bypass the browser HTTP cache; Laravel applies no-store headers to normal API responses and exception-rendered API responses. The storage allowlist and API cache policy are CI-guarded. Source review found two application log events, each limited to a fixed printer failure message and restaurant ID; Laravel's default exception context contains the authenticated user ID and exception, not request bodies or headers. Focused security tests pass; the full isolated SQLite suite reports 134 discovered, 124 passed, 10 MariaDB-only skipped, and 1,125 assertions. All three frontend builds/lints, PHP syntax, and diff checks pass. Hosted Actions, live MariaDB, and authenticated browser E2E remain unverified. No local or protected database was accessed. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
 
 ## Pack 07 progress
@@ -117,12 +117,10 @@ Business, Client, and Admin production builds passed after the localization slic
 
 ## Next concrete actions
 
-The QR Client mobile header wraps the table and language controls at narrow widths, and long restaurant names can wrap safely. Client build, TypeScript, ESLint, and `git diff --check` passed for that CSS-only change. The QR entry and service PIN labels now explicitly reference their controls; Client build and ESLint also pass for this accessibility change. API calls now have a 30-second abort deadline with localized uncertain-outcome guidance; tracking polling is serialized to avoid overlap, with no automatic retry. Category filter buttons announce their selected state and are explicit non-submit controls. Request IDs in all frontends now use a cryptographically secure RFC 4122 v4 helper compatible with trusted LAN HTTP. All app builds, ESLint scripts, and 1,000-ID format/uniqueness runtime checks passed. Network-fault and browser visual/accessibility/LAN checks remain unverified because no safe UI test session was available. Reservation timestamps now use the selected Business App locale; Business build and lint pass, while browser locale verification remains pending.
-
-1. Run storage/UUID guards, all frontend builds, YAML parse, and diff checks; then commit only the reviewed scanner and checkpoint updates.
-2. The MariaDB CI job and its live migration/tests remain unverified until GitHub runs it; do not push or merge without approval.
-3. Continue Pack 11 with independent safe regression checks while preserving the Pack 10 browser/MariaDB checks as release gates.
-4. Use `scripts/test-laravel-isolated.ps1` for SQLite tests; never use the original `restoflow_v3` for CI or development.
+1. Continue source-only Pack 11 hardening and isolated SQLite regression work; before each checkpoint, inspect branch, HEAD, and status and keep `business-app/vite.demo.config.mts` unstaged.
+2. Hosted PHP-matrix/MariaDB CI is unverified and requires an authorized GitHub workflow run; do not push or merge without separate approval.
+3. Live MariaDB migration/concurrency and authenticated Pack 10 browser E2E are unverified; run them only from an explicitly authorized disposable schema and synthetic browser accounts.
+4. Use `scripts/test-laravel-isolated.ps1` for local Laravel tests; never use the original `restoflow_v3`, Moka, or Roma for development verification.
 
 ## Pack 11 browser persistence guard (2026-12-10)
 
