@@ -60,6 +60,15 @@ test('accepts action buttons and links with visible text or ARIA names', () => {
   assert.deepEqual(inspectActions('<><button>Save</button><button>{t("refresh")}</button><a href="/help">Help</a><a href="/settings" aria-label={t("settings")} /></>'), [])
 })
 
+test('accepts a button labelled by visible text in the same file', () => {
+  assert.deepEqual(inspectActions('<><span id="save-label">Save</span><button aria-labelledby="save-label" /></>'), [])
+})
+
+test('rejects a missing or hidden static aria-labelledby target', () => {
+  assert.equal(inspectActions('<button aria-labelledby="missing-label" />').length, 1)
+  assert.equal(inspectActions('<><span id="hidden-label" aria-hidden="true">Save</span><button aria-labelledby="hidden-label" /></>').length, 1)
+})
+
 test('rejects icon-only action buttons and links', () => {
   assert.equal(inspectActions('<><button><svg aria-hidden="true" /></button><a href="/help"><svg aria-hidden="true" /></a></>').length, 2)
 })

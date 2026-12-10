@@ -176,6 +176,40 @@ export function inspectInteractiveNames(sourcePath, sourceText, ts) {
     return false
   }
 
+  const staticNamedIds = new Set()
+  function staticStringValue(item) {
+    if (item?.initializer && ts.isStringLiteralLike(item.initializer)) return item.initializer.text
+    if (item?.initializer && ts.isJsxExpression(item.initializer)
+      && item.initializer.expression && ts.isStringLiteralLike(item.initializer.expression)) {
+      return item.initializer.expression.text
+    }
+    return null
+  }
+  function isHiddenByAncestor(node) {
+    for (let current = node; current; current = current.parent) {
+      if ((ts.isJsxElement(current) || ts.isJsxSelfClosingElement(current)) && isHidden(current)) return true
+    }
+    return false
+  }
+  function collectStaticNames(node) {
+    if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) {
+      const id = staticStringValue(attribute(node, 'id'))?.trim()
+      if (id && !isHiddenByAncestor(node)
+        && (hasText(node) || hasValue(attribute(node, 'aria-label')))) {
+        staticNamedIds.add(id)
+      }
+    }
+    ts.forEachChild(node, collectStaticNames)
+  }
+  collectStaticNames(source)
+
+  function hasResolvedLabelledByName(item) {
+    if (!item?.initializer) return false
+    const value = staticStringValue(item)
+    if (value === null) return hasValue(item)
+    return value.trim().split(/\s+/).some(id => id && staticNamedIds.has(id))
+  }
+
   function visit(node) {
     const isElement = ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)
     if (isElement) {
@@ -183,7 +217,8 @@ export function inspectInteractiveNames(sourcePath, sourceText, ts) {
       const anchor = name === 'a' && hasValue(attribute(node, 'href'))
       const button = name === 'button'
       if (anchor || button) {
-        const ariaNamed = hasValue(attribute(node, 'aria-label')) || hasValue(attribute(node, 'aria-labelledby'))
+        const ariaNamed = hasValue(attribute(node, 'aria-label'))
+          || hasResolvedLabelledByName(attribute(node, 'aria-labelledby'))
         const children = ts.isJsxElement(node) ? node.children : []
         const namedByContent = children.some(hasText)
         if (!ariaNamed && !namedByContent) {
