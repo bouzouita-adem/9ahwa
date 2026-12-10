@@ -266,6 +266,13 @@ final class TableSessionMutationTest extends TestCase
             '/api/business/tables/'.$source->id.'/merge', $request
         )->assertOk()->assertJsonPath('duplicate', false);
         $newPin = (string) $result->json('pin');
+        $retry = $this->withToken($this->token($owner))->postJson(
+            '/api/business/tables/'.$source->id.'/merge', $request
+        )->assertOk()->assertJsonPath('duplicate', true);
+        $this->assertSame($newPin, $retry->json('pin'));
+        $this->assertDatabaseCount('table_session_operations', 1);
+        $this->assertSame(1, DB::table('financial_audit_events')
+            ->where('event_type', 'table_sessions_merged')->count());
         $newVisit = DB::table('dining_tables')->where('id', $destination->id)->value('visit_id');
         $this->assertNotSame($sourceVisit, $newVisit);
         $this->assertNotSame($destinationVisit, $newVisit);
