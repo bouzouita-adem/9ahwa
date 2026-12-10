@@ -6,8 +6,8 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 
 - **Objective:** Continue the user-authorized autonomous roadmap toward a release candidate, preserving existing work and stopping at protected infrastructure or production boundaries.
 - **Branch:** `feature/pack-10-advanced-restaurant-features`
-- **Code base before QR category-filter accessibility:** `61b9935` (`Bound QR requests and serialize status polling`), preserving Pack 09 and prior Pack 10 commits.
-- **Working tree after the current slice:** QR category filter state semantics and roadmap/checkpoint records are modified; the unrelated local `business-app/vite.demo.config.mts` must never be staged.
+- **Code base before LAN-compatible request IDs:** `62dd23b` (`Expose selected QR menu category state`), preserving Pack 09 and prior Pack 10 commits.
+- **Working tree after the current slice:** frontend API request-ID generation and roadmap/checkpoint records are modified; the unrelated local `business-app/vite.demo.config.mts` must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
 
 ## Pack 07 progress
@@ -84,7 +84,7 @@ Business, Client, and Admin production builds passed after the localization slic
 
 ## Next concrete actions
 
-The QR Client mobile header wraps the table and language controls at narrow widths, and long restaurant names can wrap safely. Client build, TypeScript, ESLint, and `git diff --check` passed for that CSS-only change. The QR entry and service PIN labels now explicitly reference their controls; Client build and ESLint also pass for this accessibility change. API calls now have a 30-second abort deadline with localized uncertain-outcome guidance; tracking polling is serialized to avoid overlap, with no automatic retry. Category filter buttons announce their selected state and are explicit non-submit controls. Client build, TypeScript, lint, and diff checks pass. Network-fault and browser visual/accessibility checks remain unverified because no safe UI test session was available.
+The QR Client mobile header wraps the table and language controls at narrow widths, and long restaurant names can wrap safely. Client build, TypeScript, ESLint, and `git diff --check` passed for that CSS-only change. The QR entry and service PIN labels now explicitly reference their controls; Client build and ESLint also pass for this accessibility change. API calls now have a 30-second abort deadline with localized uncertain-outcome guidance; tracking polling is serialized to avoid overlap, with no automatic retry. Category filter buttons announce their selected state and are explicit non-submit controls. Request IDs in all frontends now use a cryptographically secure RFC 4122 v4 helper compatible with trusted LAN HTTP. All app builds, ESLint scripts, and 1,000-ID format/uniqueness runtime checks passed. Network-fault and browser visual/accessibility/LAN checks remain unverified because no safe UI test session was available.
 
 1. Continue with an independent, policy-neutral Pack 10 slice while documenting product-policy blockers.
 2. Keep all new migrations unapplied and do not access protected databases.

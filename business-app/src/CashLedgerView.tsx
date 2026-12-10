@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useRef,useState} from 'react'
 import type {FormEvent} from 'react'
-import {api,errorText,money} from './api'
+import {api,errorText,money,secureUuidV4} from './api'
 import {useBusinessLocale} from './locale-context'
 
 type Drawer={id:number;name:string;is_default:boolean|number;active:boolean|number;balance_millimes:number}
@@ -85,7 +85,7 @@ export default function CashLedgerView({token,role}:Props){
   }
   if(kind==='transfer'&&src===dst){setError(t('distinctDrawers'));return}
   const fingerprint=JSON.stringify(payload)
-  if(!pending.current||pending.current.fingerprint!==fingerprint)pending.current={fingerprint,id:crypto.randomUUID()}
+  if(!pending.current||pending.current.fingerprint!==fingerprint)pending.current={fingerprint,id:secureUuidV4()}
   setBusy(true);setError('');setNotice('')
   try{
    const result=await api<{duplicate:boolean}>('/business/cash/movements','POST',{...payload,request_id:pending.current.id},token)

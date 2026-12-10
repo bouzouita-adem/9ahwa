@@ -1,6 +1,6 @@
 import {useEffect, useState, useRef} from 'react'
 import type {FormEvent} from 'react'
-import {api, errorText, money} from './api'
+import {api, errorText, money, secureUuidV4} from './api'
 import {useAdminLocale} from './locale-context'
 
 type Flags = Record<string, boolean>
@@ -47,7 +47,7 @@ function SubscriptionEditor({restaurant,plans,featureKeys,token,onSaved}:{restau
   const feature_overrides=Object.fromEntries(Object.entries(overrides).filter(([,value])=>value!=='inherit').map(([key,value])=>[key,value==='enabled']))
   const payload={plan_id:planId?Number(planId):null,custom_price_millimes:customPrice===''?null:Number(customPrice),feature_overrides,status,
    trial_ends_at:trialEnd||null,period_starts_at:periodStart||null,period_ends_at:periodEnd||null}
-  const fingerprint=JSON.stringify(payload);const requestId=pending.current?.fingerprint===fingerprint?pending.current.requestId:crypto.randomUUID()
+  const fingerprint=JSON.stringify(payload);const requestId=pending.current?.fingerprint===fingerprint?pending.current.requestId:secureUuidV4()
   pending.current={fingerprint,requestId}
   try{const result=await api<{duplicate:boolean}>(`/admin/saas/restaurants/${restaurant.id}/subscription`,'PUT',{...payload,request_id:requestId},token);pending.current=null;setNotice(result.duplicate?t('alreadyRecorded'):t('subscriptionSaved'));onSaved()}
   catch(e){setError(errorText(e))}finally{setBusy(false)}

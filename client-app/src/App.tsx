@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useRef,useState} from 'react'
 import type {CSSProperties} from 'react'
-import {api,ApiError,errorText} from './api'
+import {api,ApiError,errorText,secureUuidV4} from './api'
 import {initialLocale,translate} from './i18n'
 import type {Locale} from './i18n'
 
@@ -48,7 +48,7 @@ export default function App(){
   setChosen(current=>({...current,[product.id]:selected.includes(optionId)?selected.filter(id=>id!==optionId):[...selected,optionId]}))
  }
  const clearGroup=(product:Product,group:OptionGroup)=>{attempt.current=null;setChosen(current=>({...current,[product.id]:(current[product.id]??[]).filter(id=>!group.options.some(option=>option.id===id))}))}
- async function send(){if(!menu)return;if(selectionProblem){setErr(optionIssue(selectionProblem,chosen[selectionProblem.id]??[],locale));return}setBusy(true);setErr('');try{if(!attempt.current)attempt.current={id:crypto.randomUUID(),token:Array.from(crypto.getRandomValues(new Uint8Array(32)),value=>value.toString(16).padStart(2,'0')).join('')};const current=attempt.current;const result=await api<Order>('/menu/'+encodeURIComponent(qr)+'/orders','POST',{pin,request_id:current.id,tracking_token:current.token,items:Object.entries(cart).filter(([,quantity])=>quantity>0).map(([id,quantity])=>({product_id:Number(id),quantity,option_ids:chosen[Number(id)]??[]}))});setTracking(current.token);setOrder(result);setFeedbackRating(null);setFeedbackSubmitted(false);setCart({});setChosen({});attempt.current=null}catch(error){setErr(errorMessage(error))}finally{setBusy(false)}}
+ async function send(){if(!menu)return;if(selectionProblem){setErr(optionIssue(selectionProblem,chosen[selectionProblem.id]??[],locale));return}setBusy(true);setErr('');try{if(!attempt.current)attempt.current={id:secureUuidV4(),token:Array.from(crypto.getRandomValues(new Uint8Array(32)),value=>value.toString(16).padStart(2,'0')).join('')};const current=attempt.current;const result=await api<Order>('/menu/'+encodeURIComponent(qr)+'/orders','POST',{pin,request_id:current.id,tracking_token:current.token,items:Object.entries(cart).filter(([,quantity])=>quantity>0).map(([id,quantity])=>({product_id:Number(id),quantity,option_ids:chosen[Number(id)]??[]}))});setTracking(current.token);setOrder(result);setFeedbackRating(null);setFeedbackSubmitted(false);setCart({});setChosen({});attempt.current=null}catch(error){setErr(errorMessage(error))}finally{setBusy(false)}}
  async function requestService(type:'call_server'|'request_bill'){setBusy(true);setErr('');setServiceInfo('');try{await api('/menu/'+encodeURIComponent(qr)+'/service','POST',{pin,type});setServiceInfo(type==='call_server'?t('waiterNotified'):t('billRequested'))}catch(error){if(error instanceof ApiError&&error.status===409)setServiceInfo(t('serviceAlreadyOpen'));else setErr(errorMessage(error))}finally{setBusy(false)}}
  async function submitFeedback(){if(!tracking||!feedbackRating)return;setBusy(true);setErr('');try{const result=await api<{submitted:boolean;rating:number}>('/tracking/feedback','POST',{token:tracking,rating:feedbackRating});setFeedbackRating(result.rating);setFeedbackSubmitted(result.submitted)}catch(error){setErr(errorMessage(error))}finally{setBusy(false)}}
 

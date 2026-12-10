@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useRef,useState} from 'react'
 import type {FormEvent} from 'react'
-import {api,errorText,money} from './api'
+import {api,errorText,money,secureUuidV4} from './api'
 import {useBusinessLocale} from './locale-context'
 
 type Drawer={id:number;name:string;active:boolean;opening_millimes:number;cash_received_millimes:number;deposits_millimes:number;expenses_millimes:number;withdrawals_millimes:number;transfers_in_millimes:number;transfers_out_millimes:number;expected_millimes:number}
@@ -80,7 +80,7 @@ export default function ClosingView({token}:{token:string}){
   for(const drawer of result.report.drawers){const val=parseMillimes(counts[String(drawer.id)]??'');if(val===null){setError(t('invalidCount',{drawer:drawer.name}));return}verified[String(drawer.id)]=val}
   const payload={business_date:result.report.business_date,cash_counts:verified,discrepancy_reason:reason.trim()||null,manager_password:password}
   const fingerprint=JSON.stringify(payload)
-  if(!pending.current||pending.current.fingerprint!==fingerprint)pending.current={fingerprint,id:crypto.randomUUID()}
+  if(!pending.current||pending.current.fingerprint!==fingerprint)pending.current={fingerprint,id:secureUuidV4()}
   setBusy(true);setError('');setNotice('')
   try{
    const response=await api<Result>('/business/closing','POST',{...payload,request_id:pending.current.id},token)

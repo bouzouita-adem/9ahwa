@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useRef,useState} from 'react'
 import type {FormEvent} from 'react'
-import {api,errorText,money,statusLabel} from './api'
+import {api,errorText,money,secureUuidV4,statusLabel} from './api'
 import CashLedgerView from './CashLedgerView'
 import TakeawayView from './TakeawayView'
 import {useBusinessLocale} from './locale-context'
@@ -84,7 +84,7 @@ export default function Operations({token,role,onLogout,mode='all'}:Props){
    ...((methods[bill.id]??'cash')==='cash' ? {cash_drawer_id:drawers[bill.id]??data?.cash_drawers?.[0]?.id} : {})}
   const fingerprint=JSON.stringify(payload)
   if(pendingPayments.current[bill.id]?.fingerprint!==fingerprint){
-   pendingPayments.current[bill.id]={fingerprint,requestId:crypto.randomUUID()}
+   pendingPayments.current[bill.id]={fingerprint,requestId:secureUuidV4()}
   }
   const ok=await perform(`/business/operations/tables/${bill.id}/payments`,'POST',{
    ...payload,request_id:pendingPayments.current[bill.id].requestId

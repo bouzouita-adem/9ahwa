@@ -71,6 +71,8 @@ QR Client API requests now abort locally after 30 seconds and display a localize
 
 QR menu category filters expose their selected state through `aria-pressed` and use explicit non-submit button types. Client build and ESLint passed; screen-reader verification remains pending.
 
+All frontend request IDs use an RFC 4122 v4 UUID generated from `crypto.getRandomValues()`, preserving secure idempotency IDs over trusted LAN HTTP where `crypto.randomUUID()` may be unavailable. No insecure fallback is used. All three builds and ESLint scripts passed; 1,000 generated IDs per app passed format and uniqueness checks. Smartphone/browser LAN verification remains pending.
+
 ## Pack 11 — Quality, security, and release preparation
 
 **Status: planned.** Complete regression/browser/MariaDB compatibility and concurrency, authorization/tenant isolation, performance/reliability, reconciliation, backup/restore, printer simulation, offline recovery, installation/admin documentation, and release-candidate checks. Existing environment blockers must be resolved before making a release-candidate verification claim.

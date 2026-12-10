@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react'
 import type {FormEvent} from 'react'
-import {api,errorText} from './api'
+import {api,errorText,secureUuidV4} from './api'
 import {useBusinessLocale} from './locale-context'
 
 type Table={id:number;name:string}
@@ -10,10 +10,10 @@ const displayDate=(value:string)=>new Intl.DateTimeFormat(undefined,{dateStyle:'
 
 export default function ReservationsView({token,tables}:Props){
  const {t}=useBusinessLocale()
- const [reservations,setReservations]=useState<Reservation[]>([]);const [loading,setLoading]=useState(true);const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [notice,setNotice]=useState('');const [requestId,setRequestId]=useState(()=>crypto.randomUUID())
+ const [reservations,setReservations]=useState<Reservation[]>([]);const [loading,setLoading]=useState(true);const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [notice,setNotice]=useState('');const [requestId,setRequestId]=useState(()=>secureUuidV4())
  async function refresh(){setError('');try{const result=await api<{reservations:Reservation[]}>('/business/reservations','GET',undefined,token);setReservations(result.reservations)}catch(e){setError(errorText(e))}finally{setLoading(false)}}
  useEffect(()=>{let active=true;api<{reservations:Reservation[]}>('/business/reservations','GET',undefined,token).then(result=>{if(active)setReservations(result.reservations)}).catch(e=>{if(active)setError(errorText(e))}).finally(()=>{if(active)setLoading(false)});return()=>{active=false}},[token])
- async function create(event:FormEvent<HTMLFormElement>){event.preventDefault();const form=event.currentTarget;const values=new FormData(form);const start=new Date(String(values.get('starts_at')));const end=new Date(String(values.get('ends_at')));if(!Number.isFinite(start.getTime())||!Number.isFinite(end.getTime())||end<=start){setError(t('endAfterStart'));return}setBusy(true);setError('');setNotice('');try{await api('/business/reservations','POST',{table_id:Number(values.get('table_id')),starts_at:start.toISOString(),ends_at:end.toISOString(),party_size:Number(values.get('party_size')),request_id:requestId},token);form.reset();setRequestId(crypto.randomUUID());setNotice(t('reservationSaved'));await refresh()}catch(e){setError(errorText(e))}finally{setBusy(false)}}
+ async function create(event:FormEvent<HTMLFormElement>){event.preventDefault();const form=event.currentTarget;const values=new FormData(form);const start=new Date(String(values.get('starts_at')));const end=new Date(String(values.get('ends_at')));if(!Number.isFinite(start.getTime())||!Number.isFinite(end.getTime())||end<=start){setError(t('endAfterStart'));return}setBusy(true);setError('');setNotice('');try{await api('/business/reservations','POST',{table_id:Number(values.get('table_id')),starts_at:start.toISOString(),ends_at:end.toISOString(),party_size:Number(values.get('party_size')),request_id:requestId},token);form.reset();setRequestId(secureUuidV4());setNotice(t('reservationSaved'));await refresh()}catch(e){setError(errorText(e))}finally{setBusy(false)}}
  async function cancel(reservation:Reservation){if(!window.confirm(t('cancelReservationConfirm',{table:reservation.table_name})))return;setBusy(true);setError('');setNotice('');try{await api(`/business/reservations/${reservation.id}/cancel`,'POST',undefined,token);setNotice(t('reservationCancelled'));await refresh()}catch(e){setError(errorText(e))}finally{setBusy(false)}}
  return <div className="stack">
   <section className="panel stack"><h2>{t('newReservation')}</h2><p>{t('reservationIntro')}</p>

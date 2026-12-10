@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useRef,useState} from 'react'
 import type {FormEvent} from 'react'
-import {api,errorText,money} from './api'
+import {api,errorText,money,secureUuidV4} from './api'
 import {useBusinessLocale} from './locale-context'
 
 type Option={id:number;group_id:number|null;group_name?:string|null;name:string;price_delta_millimes:number}
@@ -90,7 +90,7 @@ export default function TakeawayView({token,role}:Props){
   }
   const items=Object.entries(selection).map(([productId,value])=>({product_id:Number(productId),quantity:Number(value.quantity),option_ids:value.optionIds}))
   const payload={items,branch_id:branchId?Number(branchId):null};const fingerprint=JSON.stringify(payload)
-  if(createRequest.current?.fingerprint!==fingerprint)createRequest.current={fingerprint,requestId:crypto.randomUUID()}
+  if(createRequest.current?.fingerprint!==fingerprint)createRequest.current={fingerprint,requestId:secureUuidV4()}
   setBusy(true);setError('');setNotice('')
   try{
    const result=await api<{pickup_number:number}>('/business/takeaway/orders','POST',{...payload,request_id:createRequest.current.requestId},token)
@@ -103,7 +103,7 @@ export default function TakeawayView({token,role}:Props){
   if(!Number.isSafeInteger(amount)||amount<1||amount>order.payments.due_millimes){setError(t('takeaway_invalid_amount'));return}
   const payload={amount_millimes:amount,method,...(method==='cash'?{cash_drawer_id:drawers[order.id]??snapshot?.cash_drawers[0]?.id}: {})}
   const fingerprint=JSON.stringify(payload)
-  if(paymentRequests.current[order.id]?.fingerprint!==fingerprint)paymentRequests.current[order.id]={fingerprint,requestId:crypto.randomUUID()}
+  if(paymentRequests.current[order.id]?.fingerprint!==fingerprint)paymentRequests.current[order.id]={fingerprint,requestId:secureUuidV4()}
   setBusy(true);setError('');setNotice('')
   try{
    await api(`/business/takeaway/orders/${order.id}/payments`,'POST',{...payload,request_id:paymentRequests.current[order.id].requestId},token)
