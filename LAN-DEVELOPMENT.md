@@ -4,6 +4,12 @@ The Vite apps bind to `127.0.0.1` by default. API requests use relative
 `/api` URLs and each app proxies them to Laravel on the same development
 computer. Keep this default for local testing.
 
+**Development-only security warning:** The LAN commands below use plain HTTP.
+Wi-Fi trust does not encrypt passwords, PINs, session tokens, or API traffic.
+Use synthetic accounts and data only; never enter real restaurant credentials
+or customer/financial information over this connection. Production access
+requires HTTPS with a valid certificate.
+
 For a phone on a trusted Wi-Fi network, bind the development servers to that
 computer's Wi-Fi IPv4 address. This limits the listeners to that interface.
 Do not use `0.0.0.0`, add Vite `allowedHosts` entries, or change Windows
