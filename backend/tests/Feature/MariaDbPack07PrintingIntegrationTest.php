@@ -187,7 +187,7 @@ class MariaDbPack07PrintingIntegrationTest extends TestCase
                 if (is_string($phpIni) && trim($phpIni) !== '') $command = array_merge($command, ['-c', $phpIni]);
                 $command[] = $worker;
                 $command[] = $marker;
-                $process = new Process($command, base_path());
+                $process = new Process($command, base_path(), ['RESTOFLOW_MYSQL_INTEGRATION' => '1']);
                 $process->setTimeout(20);
                 $process->start();
                 $processes[] = $process;

@@ -4,12 +4,17 @@ use App\Support\PrintQueueProcessor;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
 
+if (getenv('RESTOFLOW_MYSQL_INTEGRATION') !== '1') {
+    fwrite(STDERR, "worker_opt_in_required\n");
+    exit(2);
+}
+
 $marker = $argv[1] ?? '';
 $temporaryRoot = realpath(sys_get_temp_dir());
 $markerDirectory = $marker === '' ? false : realpath(dirname($marker));
 if (!$temporaryRoot || $markerDirectory !== $temporaryRoot) {
     fwrite(STDERR, "worker_marker_rejected\n");
-    exit(2);
+    exit(3);
 }
 
 // Fix the process-local target before bootstrapping Laravel or opening a DB connection.
@@ -40,13 +45,13 @@ try {
         || ($mysql['database'] ?? null) !== 'restoflow_v3_integration_test'
         || !empty($mysql['url']) || !empty($mysql['unix_socket'])) {
         fwrite(STDERR, "worker_database_target_rejected\n");
-        exit(3);
+        exit(4);
     }
     $configuredUser = strtolower((string) ($mysql['username'] ?? ''));
     if ($configuredUser === '' || $configuredUser === 'root'
         || getenv('DB_URL') || getenv('DATABASE_URL') || getenv('DB_SOCKET')) {
         fwrite(STDERR, "worker_database_identity_rejected\n");
-        exit(4);
+        exit(5);
     }
     $identity = DB::connection('mysql')->selectOne(
         'SELECT DATABASE() AS schema_name, @@port AS server_port, CURRENT_USER() AS effective_user'
@@ -63,5 +68,5 @@ try {
     fwrite(STDOUT, json_encode($result, JSON_THROW_ON_ERROR)."\n");
 } catch (Throwable) {
     fwrite(STDERR, "worker_processing_failed\n");
-    exit(5);
+    exit(6);
 }
