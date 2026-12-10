@@ -183,6 +183,9 @@ jobs:
       - name: Test workflow token and trigger policy
         run: node --test scripts/verify-github-workflow-policy.test.mjs
 
+      - name: Test disposable MariaDB workflow safety
+        run: node --test scripts/verify-mariadb-workflow-safety.test.mjs
+
   frontend:
     name: ${{ matrix.app }} lint and production build
     runs-on: ubuntu-latest
