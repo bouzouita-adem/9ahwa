@@ -26,10 +26,10 @@ jobs:
       DB_URL: ""
       RESTOFLOW_MYSQL_INTEGRATION: "0"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up PHP ${{ matrix.php-version }}
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
         with:
           php-version: ${{ matrix.php-version }}
           extensions: mbstring, dom, fileinfo, pdo_sqlite, sqlite3, bcmath, intl, curl, xml, zip
@@ -67,10 +67,10 @@ jobs:
       MAIL_MAILER: array
       RESTOFLOW_MYSQL_INTEGRATION: "0"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up PHP 8.4 with MariaDB PDO
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
         with:
           php-version: "8.4"
           extensions: mbstring, dom, fileinfo, pdo_mysql, pdo_sqlite, sqlite3, bcmath, intl, curl, xml, zip
@@ -141,10 +141,10 @@ jobs:
     name: Secure client-side persistence and request IDs
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
 
@@ -160,6 +160,12 @@ jobs:
       - name: Verify safe Composer setup policy
         run: node scripts/verify-safe-composer-setup.mjs
 
+      - name: Verify GitHub Actions use immutable references
+        run: node scripts/verify-github-actions-pinned.mjs
+
+      - name: Test GitHub Actions pin guard
+        run: node --test scripts/verify-github-actions-pinned.test.mjs
+
   frontend:
     name: ${{ matrix.app }} lint and production build
     runs-on: ubuntu-latest
@@ -171,10 +177,10 @@ jobs:
           - client-app
           - admin-app
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
 
