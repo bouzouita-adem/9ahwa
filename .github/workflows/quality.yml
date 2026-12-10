@@ -1,0 +1,75 @@
+name: Repository quality
+
+on:
+  pull_request: {}
+  push:
+    branches:
+      - main
+      - "feature/**"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  laravel-tests:
+    name: Laravel tests (PHP 8.4, SQLite memory)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up PHP 8.4
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.4"
+          extensions: mbstring, dom, fileinfo, pdo_sqlite, sqlite3, bcmath, intl, curl, xml, zip
+          coverage: none
+          tools: composer:v2
+
+      - name: Create an ephemeral test-only application key
+        working-directory: backend
+        run: |
+          php -r '$key = "base64:" . base64_encode(random_bytes(32)); file_put_contents(getenv("GITHUB_ENV"), "APP_KEY=" . $key . PHP_EOL, FILE_APPEND);'
+
+      - name: Install PHP dependencies
+        working-directory: backend
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Run Laravel suite with isolated SQLite memory database
+        working-directory: backend
+        env:
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ":memory:"
+          DB_URL: ""
+          RESTOFLOW_MYSQL_INTEGRATION: "0"
+        run: php artisan test
+
+  frontend:
+    name: ${{ matrix.app }} lint and production build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app:
+          - business-app
+          - client-app
+          - admin-app
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install frontend dependencies
+        working-directory: ${{ matrix.app }}
+        run: npm ci
+
+      - name: Lint
+        working-directory: ${{ matrix.app }}
+        run: npm run lint
+
+      - name: Build production bundle
+        working-directory: ${{ matrix.app }}
+        run: npm run build

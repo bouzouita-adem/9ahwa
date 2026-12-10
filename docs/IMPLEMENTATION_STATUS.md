@@ -50,3 +50,5 @@ Business App localization covers shell/navigation, order states, floor, reservat
 Business, Client, and Admin now generate idempotency request IDs as RFC 4122 v4 UUIDs from crypto.getRandomValues(), avoiding crypto.randomUUID()'s secure-context requirement on trusted LAN HTTP. No insecure fallback is provided. All three frontend builds and ESLint scripts passed, and a Node runtime check generated 1,000 unique, valid v4 UUIDs per app. Real smartphone/LAN browser verification remains pending.
 
 The Business App reservation list formats timestamps using the selected French, English, or Arabic locale; stored UTC values and timezone conversion are unchanged. Business build and ESLint passed. Browser verification remains pending.
+
+`.github/workflows/quality.yml` now defines read-only CI for Laravel on in-memory SQLite and the three frontend lint/build checks. It contains no database credentials or production secrets and does not enable opt-in MariaDB tests. PyYAML parsing passed locally; GitHub execution remains pending. The local PHP environment still cannot run PHPUnit.
