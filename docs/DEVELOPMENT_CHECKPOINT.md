@@ -6,7 +6,7 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 
 - **Objective:** Continue Pack 11 release-readiness work after checkpointing the Pack 10 table-session safety regression.
 - **Branch:** `feature/pack-11-release-readiness`
-- **HEAD at resume:** `106415b` (test occupied table transfer rejection).
+- **HEAD at resume:** `5825280` (refresh Pack 10 verification checkpoint).
 - **Pack 10 source checkpoint:** `b4aa7fd` on `feature/pack-10-advanced-restaurant-features`, adding merge audit actor, balance, and credential-exclusion coverage; QR credential and idempotency regressions are also covered.
 - **Latest committed Pack 11 baseline before this Pack 07 queue coverage checkpoint:** `c2e802e` (Pack 06C MariaDB option-group regression).
 - **Recent Pack 10 commits:** table transfer/merge `e1696f818a14e9544dc1de84ed92bcc5e0fa490d`; locked-user authorization correction `f3225f2961b12bf215a0d53f70430e373ee6beae`; isolated Windows SQLite runner `0c5ae7d4cddb012615e59c09e4d7ed710f00e226`; Business/QR currency localization `7197854` and `3960e08`; currency CI regression `943cad5`; roadmap correction `af26f04`; Admin currency localization `f96563a`; MariaDB fixture scoping `0582846`; MariaDB privilege guard `0d780de`.
