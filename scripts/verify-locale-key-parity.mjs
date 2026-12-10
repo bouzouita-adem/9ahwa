@@ -5,9 +5,9 @@ import { fileURLToPath } from 'node:url'
 import { inspectLocaleSource } from './locale-key-parity.mjs'
 
 const appSources = {
-  'business-app': 'src/i18n.tsx',
-  'client-app': 'src/i18n.ts',
-  'admin-app': 'src/admin-locale.ts',
+  'business-app': ['src/i18n.tsx', 'src/qrPageLocale.ts'],
+  'client-app': ['src/i18n.ts'],
+  'admin-app': ['src/admin-locale.ts'],
 }
 const appName = process.argv[2]
 
@@ -18,10 +18,14 @@ if (!Object.hasOwn(appSources, appName)) {
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const appRoot = path.join(repositoryRoot, appName)
-const sourcePath = path.join(appRoot, appSources[appName])
+const sourcePaths = appSources[appName].map(source => path.join(appRoot, source))
 const require = createRequire(path.join(appRoot, 'package.json'))
 const ts = require('typescript')
-const { dictionaryNames, failures } = inspectLocaleSource(sourcePath, fs.readFileSync(sourcePath, 'utf8'), ts)
+const results = sourcePaths.map(sourcePath =>
+  inspectLocaleSource(sourcePath, fs.readFileSync(sourcePath, 'utf8'), ts),
+)
+const dictionaryNames = results.flatMap(result => result.dictionaryNames)
+const failures = results.flatMap(result => result.failures)
 
 if (failures.length) {
   console.error(`Locale key parity failed for ${appName}:`)

@@ -1,4 +1,5 @@
 import { clientAppUrl, menuUrl } from './clientMenuUrl'
+import { detectLocale, qrPageMessages } from './qrPageLocale'
 
 declare class LocalQRCode {
   constructor(type: number, errorCorrectionLevel: number)
@@ -15,14 +16,37 @@ const canvas = document.querySelector<HTMLCanvasElement>('#canvas')!
 const link = document.querySelector<HTMLParagraphElement>('#link')!
 const print = document.querySelector<HTMLButtonElement>('#print')!
 const tableToken = new URLSearchParams(location.search).get('t')
+const locale = detectLocale()
+const copy = qrPageMessages[locale]
+
+document.documentElement.lang = locale
+document.documentElement.dir = locale === 'ar' ? 'rtl' : 'ltr'
+document.title = copy.pageTitle
+document.querySelector<HTMLHeadingElement>('#heading')!.textContent = copy.heading
+document.querySelector<HTMLSpanElement>('#address-label')!.textContent = copy.menuAddress
+document.querySelector<HTMLButtonElement>('#generate')!.textContent = copy.generate
+print.textContent = copy.print
+link.dir = 'ltr'
 
 function render(event?: SubmitEvent) {
   event?.preventDefault()
   canvas.hidden = true
   print.disabled = true
+  link.textContent = ''
+  if (!tableToken || !/^[A-Za-z0-9]{48}$/.test(tableToken)) {
+    link.textContent = copy.invalidTable
+    return
+  }
+
+  let url: URL
   try {
-    if (!tableToken || !/^[A-Za-z0-9]{48}$/.test(tableToken)) throw new Error('Code table invalide.')
-    const url = menuUrl(address.value, tableToken)
+    url = menuUrl(address.value, tableToken)
+  } catch {
+    link.textContent = copy.invalidAddress
+    return
+  }
+
+  try {
     const qr = new LocalQRCode(-1, LocalQRError.M)
     qr.addData(url.href)
     qr.make()
@@ -31,7 +55,10 @@ function render(event?: SubmitEvent) {
     const scale = 5
     const margin = 4
     const context = canvas.getContext('2d')
-    if (!context) throw new Error('Impossible de dessiner le QR code.')
+    if (!context) {
+      link.textContent = copy.drawFailure
+      return
+    }
     canvas.width = canvas.height = (size + margin * 2) * scale
     context.fillStyle = 'white'
     context.fillRect(0, 0, canvas.width, canvas.height)
@@ -45,8 +72,8 @@ function render(event?: SubmitEvent) {
     link.textContent = url.href
     canvas.hidden = false
     print.disabled = false
-  } catch (error) {
-    link.textContent = error instanceof Error ? error.message : 'Impossible de générer le QR code.'
+  } catch {
+    link.textContent = copy.generateFailure
   }
 }
 

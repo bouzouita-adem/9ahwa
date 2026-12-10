@@ -16,10 +16,10 @@
     </style>
   </head>
   <body>
-    <h1>RestoFlow · Menu</h1>
+    <h1 id="heading">RestoFlow · Menu</h1>
     <form>
-      <label>Adresse du menu<br><input id="base" type="url" required></label>
-      <button>Générer</button>
+      <label><span id="address-label">Adresse du menu</span><br><input id="base" type="url" required></label>
+      <button id="generate">Générer</button>
     </form>
     <canvas id="canvas" hidden></canvas>
     <p id="link" aria-live="polite"></p>

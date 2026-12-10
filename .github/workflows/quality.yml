@@ -190,6 +190,10 @@ jobs:
         if: matrix.app == 'business-app'
         run: node --test scripts/verify-locale-key-parity.test.mjs
 
+      - name: Test Business QR page locale resolver
+        if: matrix.app == 'business-app'
+        run: node --test scripts/verify-qr-page-locale.test.mjs
+
       - name: Verify localized message key parity
         run: node scripts/verify-locale-key-parity.mjs ${{ matrix.app }}
 
