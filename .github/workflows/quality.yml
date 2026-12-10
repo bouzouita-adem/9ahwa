@@ -194,6 +194,10 @@ jobs:
         if: matrix.app == 'business-app'
         run: node --test scripts/verify-qr-page-locale.test.mjs
 
+      - name: Test API error sanitization
+        if: matrix.app == 'business-app'
+        run: node --test scripts/verify-api-error-sanitization.test.mjs
+
       - name: Verify localized message key parity
         run: node scripts/verify-locale-key-parity.mjs ${{ matrix.app }}
 

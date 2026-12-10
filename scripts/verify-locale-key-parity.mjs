@@ -5,9 +5,9 @@ import { fileURLToPath } from 'node:url'
 import { inspectLocaleSource } from './locale-key-parity.mjs'
 
 const appSources = {
-  'business-app': ['src/i18n.tsx', 'src/qrPageLocale.ts'],
-  'client-app': ['src/i18n.ts'],
-  'admin-app': ['src/admin-locale.ts'],
+  'business-app': ['src/i18n.tsx', 'src/qrPageLocale.ts', 'src/apiErrors.ts'],
+  'client-app': ['src/i18n.ts', 'src/apiErrors.ts'],
+  'admin-app': ['src/admin-locale.ts', 'src/apiErrors.ts'],
 }
 const appName = process.argv[2]
 

@@ -1,8 +1,14 @@
 export {money} from './money'
+import {currentApiErrorLocale,safeApiErrorMessage} from './apiErrors'
 
 export async function api<T>(path:string, method='GET', data?:unknown, token?:string):Promise<T>{
   const res=await fetch('/api'+path,{method,cache:'no-store',headers:{Accept:'application/json','Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(data!==undefined?{body:JSON.stringify(data)}:{})})
-  if(!res.ok){let body:{message?:string;errors?:Record<string,string[]>}={};try{body=await res.json()}catch{/* non-JSON */}throw new Error(Object.values(body.errors??{}).flat().join(' · ')||body.message||`Erreur HTTP ${res.status}`)}
+  if(!res.ok){
+    if(res.status>=500&&res.status<=599)throw new Error(safeApiErrorMessage(res.status,'',currentApiErrorLocale()))
+    let body:{message?:string;errors?:Record<string,string[]>}={};try{body=await res.json()}catch{/* non-JSON */}
+    const detail=Object.values(body.errors??{}).flat().join(' · ')||body.message||`Erreur HTTP ${res.status}`
+    throw new Error(safeApiErrorMessage(res.status,detail,currentApiErrorLocale()))
+  }
   return (res.status===204?undefined:await res.json()) as T
 }
 export { secureUuidV4 } from './secureUuid'
