@@ -4,12 +4,12 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 
 ## Active checkpoint
 
-- **Objective:** Continue the user-authorized autonomous roadmap toward a release candidate, preserving existing work and stopping at protected infrastructure or production boundaries.
+- **Objective:** Close Pack 10 as an implementation checkpoint and continue isolated Pack 11 release-readiness work; do not claim release readiness until MariaDB and authenticated browser verification are complete.
 - **Branch:** `feature/pack-10-advanced-restaurant-features`
 - **Latest local code checkpoint:** `b4aa7fd` on `feature/pack-10-advanced-restaurant-features`, adding merge audit actor, balance, and credential-exclusion coverage; QR credential and idempotency regressions are also covered.
 - **Recent Pack 10 commits:** table transfer/merge `e1696f818a14e9544dc1de84ed92bcc5e0fa490d`; locked-user authorization correction `f3225f2961b12bf215a0d53f70430e373ee6beae`; isolated Windows SQLite runner `0c5ae7d4cddb012615e59c09e4d7ed710f00e226`; Business/QR currency localization `7197854` and `3960e08`; currency CI regression `943cad5`; roadmap correction `af26f04`; Admin currency localization `f96563a`; MariaDB fixture scoping `0582846`; MariaDB privilege guard `0d780de`.
 - **Code base before CI SQLite job-wide isolation:** `55e81e9` (`Warn about unencrypted LAN development traffic`), preserving Pack 09 and prior Pack 10 commits.
-- **Current work:** Pack 10 table transfer/merge and exact zone pricing are implemented. MariaDB integration privilege checks now fail closed before fixture writes; latest local test-support commit is `0d780de`. The local accessibility checkpoint associates labels with controls across Business/Admin login, restaurant/product/table/settings forms, cash movements, payments, and employee management. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
+- **Current work:** Pack 10 implementation is checkpointed. The full SQLite suite, targeted table-session suite, fresh SQLite migration chain, and frontend lint/build are recorded as passing. MariaDB migration/concurrency and authenticated browser E2E remain unverified because the safe environments are unavailable here; do not retry known environment failures. Continue with independent, isolated Pack 11 tasks. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
 
 ## Pack 07 progress
@@ -116,9 +116,10 @@ Business, Client, and Admin production builds passed after the localization slic
 
 The QR Client mobile header wraps the table and language controls at narrow widths, and long restaurant names can wrap safely. Client build, TypeScript, ESLint, and `git diff --check` passed for that CSS-only change. The QR entry and service PIN labels now explicitly reference their controls; Client build and ESLint also pass for this accessibility change. API calls now have a 30-second abort deadline with localized uncertain-outcome guidance; tracking polling is serialized to avoid overlap, with no automatic retry. Category filter buttons announce their selected state and are explicit non-submit controls. Request IDs in all frontends now use a cryptographically secure RFC 4122 v4 helper compatible with trusted LAN HTTP. All app builds, ESLint scripts, and 1,000-ID format/uniqueness runtime checks passed. Network-fault and browser visual/accessibility/LAN checks remain unverified because no safe UI test session was available. Reservation timestamps now use the selected Business App locale; Business build and lint pass, while browser locale verification remains pending.
 
-1. Complete browser acceptance for Pack 10 transfer, merge, and zone pricing in a safe local browser window; do not use production data.
-2. When the approved disposable MariaDB service/account is available, verify the Pack 10 migrations and locking/concurrency behavior there; never use `restoflow_v3`.
-3. Continue the isolated Windows SQLite suite with `scripts/test-laravel-isolated.ps1`; it keeps MariaDB integration opt-in disabled.
+1. Proceed with isolated Pack 11 release-readiness work on a new local branch after this Pack 10 status is recorded.
+2. If a safe local browser session becomes available, complete Pack 10 transfer, merge, and zone-pricing acceptance using synthetic data only.
+3. If an approved disposable MariaDB connection becomes available, verify Pack 10 migrations and locking/concurrency there; never use `restoflow_v3`.
+4. Use `scripts/test-laravel-isolated.ps1` for Laravel SQLite tests; it verifies `:memory:` and keeps MariaDB integration opt-in disabled.
 
 ## Resume rules
 
