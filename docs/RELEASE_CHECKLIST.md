@@ -30,7 +30,9 @@ Use this checklist for a release candidate. Passing it does not authorize deploy
 
 ## Current known blockers
 
-- Pack 06B MariaDB migration/concurrency verification remains outstanding.
-- Pack 06C option-group implementation is checkpointed, but backend runtime tests, browser verification, and isolated MariaDB validation remain outstanding.
-- Pack 07 simulated printing is implemented but needs Laravel test execution, isolated MariaDB migration/queue verification, and browser demonstration. No hardware output is enabled.
-- Pack 08–11 work remains. See `ROADMAP.md` and `DEVELOPMENT_CHECKPOINT.md` for the active next task and known blockers.
+- Pack 06B's reported SQLite tests, builds, and manual synthetic browser workflow pass. Its migration and concurrency behavior have not been verified on MariaDB.
+- Pack 06C's SQLite backend regression suite and frontend builds pass. Browser workflow and isolated MariaDB migration compatibility remain unverified.
+- Pack 07's SQLite Laravel suite and frontend builds pass. Isolated MariaDB migration/queue behavior and browser demonstration remain unverified. The adapter is simulated; no physical printer output is enabled.
+- Pack 10's transfer/merge SQLite tests pass, and an opt-in MariaDB regression class is included in CI. Live MariaDB execution and authenticated browser E2E remain unverified.
+- Pack 11's PHP matrix and isolated MariaDB workflow have not run on hosted GitHub Actions. Static/local guards pass, but no release-candidate claim is supported until hosted CI and the remaining environment-specific gates complete.
+- Pack 08 cloud/offline synchronization is not implemented. See `ROADMAP.md` for the safety foundation and unimplemented protocol/policy decisions.
