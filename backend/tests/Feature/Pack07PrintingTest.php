@@ -323,6 +323,40 @@ class Pack07PrintingTest extends TestCase
         $this->assertSame(3, $adapter->calls);
     }
 
+    public function test_stale_print_claim_at_attempt_limit_is_reported_as_failed(): void
+    {
+        $restaurant = $this->restaurant('moka');
+        $jobId = (int) DB::table('print_jobs')->insertGetId([
+            'restaurant_id' => $restaurant,
+            'branch_id' => null,
+            'printer_id' => null,
+            'actor_id' => null,
+            'source_type' => 'system',
+            'source_id' => null,
+            'ticket_type' => 'test',
+            'station' => 'kitchen',
+            'operation_key' => (string) Str::uuid(),
+            'status' => 'printing',
+            'payload' => json_encode(['title' => 'Timed out synthetic ticket', 'lines' => []], JSON_THROW_ON_ERROR),
+            'attempt_count' => 3,
+            'max_attempts' => 3,
+            'processing_at' => now()->subMinutes(3),
+            'next_attempt_at' => null,
+            'last_error' => null,
+            'created_at' => now()->subMinutes(3),
+            'updated_at' => now()->subMinutes(3),
+        ]);
+
+        $counts = app(PrintQueueProcessor::class)->processPending(1);
+
+        $this->assertSame(['printed' => 0, 'failed' => 1, 'blocked' => 0, 'retried' => 0], $counts);
+        $job = DB::table('print_jobs')->where('id', $jobId)->firstOrFail();
+        $this->assertSame('failed', $job->status);
+        $this->assertSame('PRINT_WORKER_TIMEOUT', $job->last_error);
+        $this->assertNull($job->processing_at);
+        $this->assertSame(3, (int) $job->attempt_count);
+    }
+
     public function test_optional_receipt_queue_failure_does_not_rollback_payment_or_financial_audit(): void
     {
         $restaurant = $this->restaurant('moka');

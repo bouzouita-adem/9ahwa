@@ -13,7 +13,7 @@ final class PrintQueueProcessor
     {
         $result = ['printed' => 0, 'failed' => 0, 'blocked' => 0, 'retried' => 0];
         $limit = max(1, min(500, $limit));
-        DB::table('print_jobs')->where('status', 'printing')->where('processing_at', '<', now()->subMinutes(2))
+        $result['failed'] += DB::table('print_jobs')->where('status', 'printing')->where('processing_at', '<', now()->subMinutes(2))
             ->whereColumn('attempt_count', '>=', 'max_attempts')
             ->update(['status' => 'failed', 'processing_at' => null, 'last_error' => 'PRINT_WORKER_TIMEOUT', 'updated_at' => now()]);
         DB::table('print_jobs')->where('status', 'printing')->where('processing_at', '<', now()->subMinutes(2))
