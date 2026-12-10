@@ -4,14 +4,14 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 
 ## Active checkpoint
 
-- **Objective:** Extend isolated MariaDB CI coverage to Pack 07’s simulated print-queue retry persistence; keep physical printers disabled.
+- **Objective:** Repair and rerun the Pack 11 localized currency-format verification guard.
 - **Branch:** `feature/pack-11-release-readiness`
-- **HEAD before this work:** `c2e802e` (Pack 06C MariaDB option-group regression).
+- **HEAD before this work:** `e859696` (Pack 07 simulated queue MariaDB regression).
 - **Pack 10 source checkpoint:** `b4aa7fd` on `feature/pack-10-advanced-restaurant-features`, adding merge audit actor, balance, and credential-exclusion coverage; QR credential and idempotency regressions are also covered.
 - **Latest committed Pack 11 baseline before this Pack 07 queue coverage checkpoint:** `c2e802e` (Pack 06C MariaDB option-group regression).
 - **Recent Pack 10 commits:** table transfer/merge `e1696f818a14e9544dc1de84ed92bcc5e0fa490d`; locked-user authorization correction `f3225f2961b12bf215a0d53f70430e373ee6beae`; isolated Windows SQLite runner `0c5ae7d4cddb012615e59c09e4d7ed710f00e226`; Business/QR currency localization `7197854` and `3960e08`; currency CI regression `943cad5`; roadmap correction `af26f04`; Admin currency localization `f96563a`; MariaDB fixture scoping `0582846`; MariaDB privilege guard `0d780de`.
 - **Code base before CI SQLite job-wide isolation:** `55e81e9` (`Warn about unencrypted LAN development traffic`), preserving Pack 09 and prior Pack 10 commits.
-- **Current work:** Added an opt-in MariaDB Pack 07 simulated queue regression and included it in the existing disposable-schema CI job. It verifies retry persistence, backoff gating, successful simulated retry, and fixed/sanitized adapter error codes; it skips before fixtures if unrelated due or stale queue work exists. Its local skip-path check passed (1 test skipped before querying); the full isolated suite passed (141 discovered, 126 passed, 15 MariaDB-only skipped, 1,149 assertions). PHP syntax and workflow YAML checks pass. Live MariaDB execution, hosted Actions, physical-printer behavior, and authenticated Pack 10 browser E2E remain unverified. No database connection or migration was made. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
+- **Current work:** Pack 07’s opt-in MariaDB simulated queue regression is committed as `e859696`. Local quality checks found that the localized currency verifier compiled Client/Admin API modules with a CommonJS re-export but omitted `require` in its VM sandbox. The sandbox now allows only the expected `./secureUuid` re-export, while UUID runtime coverage remains separate; all three app currency checks now pass. Full isolated Laravel suite remains 141 discovered, 126 passed, 15 MariaDB-only skipped, 1,149 assertions; all frontend lint scripts passed, and all builds passed at the preceding checkpoint. Live MariaDB, hosted Actions, physical-printer behavior, and authenticated Pack 10 browser E2E remain unverified. No database connection or migration was made. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
 
 ## Pack 07 progress

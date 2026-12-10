@@ -83,7 +83,7 @@ The QR Client now routes product, option, cart, and tracking amounts through its
 
 Admin group-payment summaries and displayed subscription prices now follow the selected French, English, or Arabic number format. Configured subscription prices remain integer millimes, and displayed values keep three decimals and the `DT` suffix.
 
-The read-only frontend CI matrix now runs `scripts/verify-currency-format.mjs` in all three app jobs, exercising each TypeScript implementation against French, English, Arabic, and default formatting after `npm ci`. Local runs and YAML parsing pass; GitHub execution remains pending.
+The read-only frontend CI matrix now runs `scripts/verify-currency-format.mjs` in all three app jobs, exercising each TypeScript implementation against French, English, Arabic, and default formatting after `npm ci`. Its CommonJS VM sandbox provides only the expected `./secureUuid` re-export; the separate secure-request-ID guard checks the actual helper. All three local runs and YAML parsing pass; GitHub execution remains pending.
 
 ### Table session transfer and merge — current implementation
 
