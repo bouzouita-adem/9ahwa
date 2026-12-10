@@ -140,7 +140,7 @@ final class TableSessionController extends Controller
                 abort_if($destination->visit_id !== null || $destination->pin_hash !== null
                     || $destination->visit_expires_at !== null, 409,
                     'La table de destination est déjà occupée ou contient une session incohérente.');
-                $this->ensureNotReserved((int) $destination->id, $sourceSession['expires_at']);
+                $this->ensureNotReserved($restaurantId, (int) $destination->id, $sourceSession['expires_at']);
             }
 
             $sessions = [$sourceSession];
@@ -255,12 +255,13 @@ final class TableSessionController extends Controller
             'expires_at' => $expiresAt->format('Y-m-d H:i:s')];
     }
 
-    private function ensureNotReserved(int $tableId, string $sessionExpiresAt): void
+    private function ensureNotReserved(int $restaurantId, int $tableId, string $sessionExpiresAt): void
     {
         if (!Schema::hasTable('table_reservations')) return;
         $now = now()->utc()->format('Y-m-d H:i:s');
         $endsAt = Carbon::parse($sessionExpiresAt)->utc()->format('Y-m-d H:i:s');
-        abort_if(DB::table('table_reservations')->where('table_id', $tableId)->where('status', 'booked')
+        abort_if(DB::table('table_reservations')->where('restaurant_id', $restaurantId)
+            ->where('table_id', $tableId)->where('status', 'booked')
             ->where('starts_at', '<', $endsAt)->where('ends_at', '>', $now)->exists(), 409,
             'La table de destination est réservée pendant cette session.');
     }
