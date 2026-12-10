@@ -28,6 +28,7 @@ The migration is additive and forward-only: `2026_12_09_020000_add_printing_bran
 - MariaDB migration/concurrency and Pack 10 browser E2E remain **unverified**. No database was accessed or migrated during this verification.
 - Locale-aware Business App currency formatting passed a runtime check for French, English, Arabic, and the default locale. All three frontend production builds and Business App ESLint passed; browser visual verification remains pending.
 - The QR Client now uses its locale-aware currency helper for product/options, cart, and tracking totals; the former French-only API helper is now locale-aware. Runtime checks passed for all locales and the Arabic `د.ت` label; all three builds and lint scripts pass. Browser visual verification remains pending.
+- `scripts/verify-currency-format.mjs` now checks the actual Business and Client TypeScript formatters in CI for French, English, Arabic, and default-locale behavior after dependency installation. Both local checks and workflow YAML parsing passed; GitHub execution remains pending.
 
 - Business App `npm run build` (`tsc -b` and Vite): **PASS**, including production `qr.html` output.
 - Client App `npm run build`: **PASS**.

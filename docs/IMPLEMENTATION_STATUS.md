@@ -58,6 +58,8 @@ Business App monetary values now follow the selected French, English, or Arabic 
 
 The QR Client now routes product, option, cart, and tracking amounts through its locale-aware formatter, and its former French-only API helper now accepts the selected locale. The Arabic `د.ت` label and three-decimal millime formatting are preserved. Runtime checks, all three production builds, and all three ESLint scripts passed; browser visual verification remains pending.
 
+`scripts/verify-currency-format.mjs` exercises the Business and Client TypeScript formatter implementations for French, English, Arabic, and the default locale; the read-only frontend CI matrix runs it after `npm ci`. Both local runtime checks and workflow YAML parsing pass. GitHub execution remains pending.
+
 `.github/workflows/quality.yml` defines read-only CI for Laravel on in-memory SQLite, a Node 24 regression check for the three secure UUID helpers, and the three frontend lint/build checks. SQLite-only settings and the disabled MariaDB flag cover the entire Laravel job, including dependency installation. It contains no database credentials or production secrets. PyYAML parsing and the UUID test passed locally; GitHub execution remains pending. For Windows local runs, `scripts/test-laravel-isolated.ps1` preflights the effective SQLite memory target and redirects PHPUnit bootstrap caches to `%TEMP%`.
 
 `LAN-DEVELOPMENT.md` now warns that its opt-in plain-HTTP workflow is development-only, unencrypted, and must use synthetic data; production traffic requires HTTPS.
