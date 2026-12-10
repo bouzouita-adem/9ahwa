@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Symfony\Component\Process\Process;
+use Tests\Support\MariaDbTestPrivilegePolicy;
 use Tests\TestCase;
 
 /** Opt-in Pack 07 integration test; exercises only the simulated queue in the disposable schema. */
@@ -31,18 +32,40 @@ class MariaDbPack07PrintingIntegrationTest extends TestCase
         $this->assertSame('restoflow_v3_integration_test', $mysql['database']);
         $this->assertSame('', (string) ($mysql['url'] ?? ''));
         $this->assertSame('', (string) ($mysql['unix_socket'] ?? ''));
-        $configuredUser = strtolower((string) $mysql['username']);
-        $this->assertNotSame('', $configuredUser);
-        $this->assertNotSame('root', $configuredUser);
         $this->assertFalse((bool) getenv('DB_URL'));
         $this->assertFalse((bool) getenv('DATABASE_URL'));
         $this->assertFalse((bool) getenv('DB_SOCKET'));
+        $configuredUser = strtolower((string) $mysql['username']);
+        $this->assertNotSame('', $configuredUser);
+        $this->assertNotSame('root', $configuredUser);
         $identity = DB::connection('mysql')->selectOne(
-            'SELECT DATABASE() AS schema_name, @@port AS server_port, CURRENT_USER() AS effective_user'
+            'SELECT DATABASE() AS schema_name, @@port AS server_port, USER() AS session_user, CURRENT_USER() AS effective_user'
         );
         $this->assertSame('restoflow_v3_integration_test', $identity->schema_name);
         $this->assertSame(3306, (int) $identity->server_port);
-        $this->assertSame($configuredUser, strtolower(explode('@', (string) $identity->effective_user, 2)[0]));
+        $sessionUser = strtolower(explode('@', (string) $identity->session_user, 2)[0]);
+        $effectiveUser = strtolower(explode('@', (string) $identity->effective_user, 2)[0]);
+        $this->assertNotSame('root', $sessionUser);
+        $this->assertNotSame('root', $effectiveUser);
+        $this->assertSame($configuredUser, $sessionUser);
+        $this->assertSame($configuredUser, $effectiveUser);
+
+        $schemaGrantCount = 0;
+        foreach (DB::connection('mysql')->select('SHOW GRANTS') as $grantRow) {
+            $grant = (string) (array_values((array) $grantRow)[0] ?? '');
+            $this->assertTrue(MariaDbTestPrivilegePolicy::isAllowed($grant),
+                'MariaDB integration account has grants outside the approved test schema or includes GRANT OPTION.');
+            if (MariaDbTestPrivilegePolicy::isSchemaGrant($grant)) {
+                preg_match('/^GRANT\s+(.+?)\s+ON\s+`?restoflow_v3_integration_test`?\.\*/i', $grant, $scopeMatch);
+                $privileges = array_map('trim', explode(',', strtoupper((string) ($scopeMatch[1] ?? ''))));
+                $allowedPrivileges = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRIGGER', 'USAGE'];
+                $this->assertTrue($privileges !== [''] && array_diff($privileges, $allowedPrivileges) === [],
+                    'MariaDB integration account has schema privileges beyond the test suite allowlist.');
+                $schemaGrantCount++;
+            }
+        }
+        $this->assertGreaterThan(0, $schemaGrantCount,
+            'MariaDB integration account has no direct privileges on the approved test schema.');
         $this->assertTrue(Schema::hasTable('print_jobs'));
         $this->assertTrue(Schema::hasTable('restaurant_printers'));
         $hasEligibleQueueWork = DB::table('print_jobs')->where('status', 'queued')

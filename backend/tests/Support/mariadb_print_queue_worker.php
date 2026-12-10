@@ -3,6 +3,7 @@
 use App\Support\PrintQueueProcessor;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\MariaDbTestPrivilegePolicy;
 
 if (getenv('RESTOFLOW_MYSQL_INTEGRATION') !== '1') {
     fwrite(STDERR, "worker_opt_in_required\n");
@@ -54,13 +55,28 @@ try {
         exit(5);
     }
     $identity = DB::connection('mysql')->selectOne(
-        'SELECT DATABASE() AS schema_name, @@port AS server_port, CURRENT_USER() AS effective_user'
+        'SELECT DATABASE() AS schema_name, @@port AS server_port, USER() AS session_user, CURRENT_USER() AS effective_user'
     );
+    $sessionUser = strtolower(explode('@', (string) $identity->session_user, 2)[0]);
     $effectiveUser = strtolower(explode('@', (string) $identity->effective_user, 2)[0]);
     if ($identity->schema_name !== 'restoflow_v3_integration_test' || (int) $identity->server_port !== 3306
-        || $effectiveUser !== $configuredUser) {
+        || $sessionUser !== $configuredUser || $effectiveUser !== $configuredUser) {
         fwrite(STDERR, "worker_database_identity_rejected\n");
-        exit(4);
+        exit(6);
+    }
+
+    $schemaGrantCount = 0;
+    foreach (DB::connection('mysql')->select('SHOW GRANTS') as $grantRow) {
+        $grant = (string) (array_values((array) $grantRow)[0] ?? '');
+        if (!MariaDbTestPrivilegePolicy::isAllowed($grant)) {
+            fwrite(STDERR, "worker_database_grants_rejected\n");
+            exit(6);
+        }
+        if (MariaDbTestPrivilegePolicy::isSchemaGrant($grant)) $schemaGrantCount++;
+    }
+    if ($schemaGrantCount === 0) {
+        fwrite(STDERR, "worker_database_grants_rejected\n");
+        exit(6);
     }
 
     file_put_contents($marker, 'worker-ready');
@@ -68,5 +84,5 @@ try {
     fwrite(STDOUT, json_encode($result, JSON_THROW_ON_ERROR)."\n");
 } catch (Throwable) {
     fwrite(STDERR, "worker_processing_failed\n");
-    exit(6);
+    exit(7);
 }
