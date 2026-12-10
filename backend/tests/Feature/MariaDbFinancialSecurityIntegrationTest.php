@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Symfony\Component\Process\Process;
+use Tests\Support\MariaDbTestPrivilegePolicy;
 use Tests\TestCase;
 
 /** Opt-in integration suite. Refuses any database except the named disposable MariaDB schema. */
@@ -34,12 +35,41 @@ class MariaDbFinancialSecurityIntegrationTest extends TestCase
         $this->assertSame('restoflow_v3_integration_test', $mysqlConfig['database']);
         $this->assertSame('', (string) ($mysqlConfig['url'] ?? ''), 'DB_URL must not override the isolated connection.');
         $this->assertSame('', (string) ($mysqlConfig['unix_socket'] ?? ''), 'Unix socket overrides are not allowed.');
+        $configuredAccount = strtolower((string) ($mysqlConfig['username'] ?? ''));
+        $this->assertTrue($configuredAccount !== '' && $configuredAccount !== 'root',
+            'MariaDB integration tests require a non-root scoped account.');
 
         $identity = DB::connection('mysql')->selectOne(
-            'SELECT DATABASE() AS schema_name, @@port AS server_port'
+            'SELECT DATABASE() AS schema_name, @@port AS server_port, USER() AS session_user, CURRENT_USER() AS effective_user'
         );
         $this->assertSame('restoflow_v3_integration_test', $identity->schema_name);
         $this->assertSame(3306, (int) $identity->server_port);
+        $sessionAccount = strtolower(explode('@', (string) $identity->session_user, 2)[0]);
+        $effectiveAccount = strtolower(explode('@', (string) $identity->effective_user, 2)[0]);
+        $this->assertTrue($sessionAccount !== 'root' && $effectiveAccount !== 'root',
+            'Root MariaDB sessions are not permitted for integration tests.');
+        $this->assertSame($configuredAccount, $sessionAccount, 'Connected MariaDB session account must match the configured account.');
+        $this->assertSame($configuredAccount, $effectiveAccount, 'Effective MariaDB account must match the configured account.');
+
+        // Inspect grants before inserting fixtures. Do not include grant text
+        // in assertion output because MariaDB can include credential verifiers.
+        $schemaGrantCount = 0;
+        foreach (DB::connection('mysql')->select('SHOW GRANTS') as $grantRow) {
+            $grantValues = array_values((array) $grantRow);
+            $grant = (string) ($grantValues[0] ?? '');
+            $this->assertTrue(MariaDbTestPrivilegePolicy::isAllowed($grant),
+                'MariaDB integration account has grants outside the approved schema or includes GRANT OPTION.');
+            if (MariaDbTestPrivilegePolicy::isSchemaGrant($grant)) {
+                preg_match('/^GRANT\s+(.+?)\s+ON\s+`?restoflow_v3_integration_test`?\.\*/i', $grant, $scopeMatch);
+                $privileges = array_map('trim', explode(',', strtoupper((string) ($scopeMatch[1] ?? ''))));
+                $allowedPrivileges = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRIGGER', 'USAGE'];
+                $this->assertTrue($privileges !== [''] && array_diff($privileges, $allowedPrivileges) === [],
+                    'MariaDB integration account has schema privileges beyond fixture DML and trigger tests.');
+                $schemaGrantCount++;
+            }
+        }
+        $this->assertGreaterThan(0, $schemaGrantCount,
+            'MariaDB integration account has no direct privileges on the approved test schema.');
 
         $this->restaurantId = (int) DB::table('restaurants')->insertGetId([
             'name' => 'Integration Fixture', 'slug' => 'int-'.Str::lower(Str::random(16)),
