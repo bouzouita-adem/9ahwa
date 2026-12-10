@@ -6,7 +6,7 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 
 - **Objective:** Continue the user-authorized autonomous roadmap toward a release candidate, preserving existing work and stopping at protected infrastructure or production boundaries.
 - **Branch:** `feature/pack-10-advanced-restaurant-features`
-- **Base HEAD for current frontend accessibility slice:** `a30d41d` on `feature/pack-10-advanced-restaurant-features`.
+- **Latest local code checkpoint:** `c05eed8` on `feature/pack-10-advanced-restaurant-features`, following the login-label checkpoint `a30d41d`.
 - **Recent Pack 10 commits:** table transfer/merge `e1696f818a14e9544dc1de84ed92bcc5e0fa490d`; locked-user authorization correction `f3225f2961b12bf215a0d53f70430e373ee6beae`; isolated Windows SQLite runner `0c5ae7d4cddb012615e59c09e4d7ed710f00e226`; Business/QR currency localization `7197854` and `3960e08`; currency CI regression `943cad5`; roadmap correction `af26f04`; Admin currency localization `f96563a`; MariaDB fixture scoping `0582846`; MariaDB privilege guard `0d780de`.
 - **Code base before CI SQLite job-wide isolation:** `55e81e9` (`Warn about unencrypted LAN development traffic`), preserving Pack 09 and prior Pack 10 commits.
 - **Current work:** Pack 10 table transfer/merge and exact zone pricing are implemented. MariaDB integration privilege checks now fail closed before fixture writes; latest local test-support commit is `0d780de`. The local accessibility checkpoint associates labels with controls across Business/Admin login, restaurant/product/table/settings forms, cash movements, payments, and employee management. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
@@ -110,7 +110,7 @@ Business, Client, and Admin production builds passed after the localization slic
 
 - Business and Admin login and restaurant-creation forms, plus Business product, table, settings, cash movement, payment, and employee invitation/creation forms, now associate labels and controls with matching `htmlFor`/`id` values. Existing controls with wrapping labels were retained. Authentication, financial, and ordering behavior is unchanged.
 - All three frontend production builds and all three ESLint scripts pass. Browser visual, keyboard, and assistive-technology verification were not run.
-- This frontend-only slice does not change Pack 10 table-session behavior; Laravel and MariaDB checks were not applicable. Preserve the unrelated untracked demo Vite configuration and do not stage it.
+- This frontend-only slice does not change Pack 10 table-session behavior. The full isolated Laravel suite was rerun successfully: 126 tests discovered, 119 passed, 7 MariaDB opt-in tests skipped, 1,074 assertions. MariaDB remains unverified. Preserve the unrelated untracked demo Vite configuration and do not stage it.
 
 ## Next concrete actions
 

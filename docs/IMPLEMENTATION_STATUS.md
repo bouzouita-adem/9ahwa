@@ -68,7 +68,7 @@ Admin group-payment summaries and displayed subscription prices now use the sele
 
 `LAN-DEVELOPMENT.md` now warns that its opt-in plain-HTTP workflow is development-only, unencrypted, and must use synthetic data; production traffic requires HTTPS.
 
-Business and Admin login and restaurant-creation forms, plus Business product, table, settings, cash movement, payment, and employee invitation/creation forms, now associate visible labels with their controls through explicit IDs. All three frontend `npm run build` and `npm run lint` checks pass for this frontend-only accessibility slice. Authentication, financial, and ordering behavior is unchanged; browser visual, keyboard, and assistive-technology verification remain pending.
+Business and Admin login and restaurant-creation forms, plus Business product, table, settings, cash movement, payment, and employee invitation/creation forms, now associate visible labels with their controls through explicit IDs. All three frontend `npm run build` and `npm run lint` checks pass. The isolated Laravel suite also passes (126 discovered, 119 passed, 7 MariaDB opt-in tests skipped, 1,074 assertions). Authentication, financial, and ordering behavior is unchanged; MariaDB plus browser visual, keyboard, and assistive-technology verification remain pending.
 
 ## Pack 10 table-session transfer and merge — local implementation commit `e1696f8`
 
