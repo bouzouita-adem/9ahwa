@@ -44,6 +44,20 @@ jobs:
           RESTOFLOW_MYSQL_INTEGRATION: "0"
         run: php artisan test
 
+  request-id-generation:
+    name: Cryptographic request ID regression
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Verify secure UUID helpers
+        run: node --experimental-strip-types scripts/verify-secure-request-ids.mjs
+
   frontend:
     name: ${{ matrix.app }} lint and production build
     runs-on: ubuntu-latest

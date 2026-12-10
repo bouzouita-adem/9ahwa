@@ -79,7 +79,7 @@ Business reservation timestamps now format in the selected French, English, or A
 
 **Status: planned.** Complete regression/browser/MariaDB compatibility and concurrency, authorization/tenant isolation, performance/reliability, reconciliation, backup/restore, printer simulation, offline recovery, installation/admin documentation, and release-candidate checks. Existing environment blockers must be resolved before making a release-candidate verification claim.
 
-A repository quality workflow is configured for pull requests, pushes to `main` or `feature/**`, and manual dispatch. It runs the Laravel suite on PHP 8.4 with SQLite `:memory:` and builds/lints Business, Client, and Admin independently. It has read-only repository permissions, generates only an ephemeral test key, and never enables MariaDB integration. YAML syntax passed local parsing; the workflow has not yet run on GitHub.
+A repository quality workflow is configured for pull requests, pushes to `main` or `feature/**`, and manual dispatch. It runs the Laravel suite on PHP 8.4 with SQLite `:memory:`, verifies each frontend's secure UUID helper, and builds/lints Business, Client, and Admin independently. It has read-only repository permissions, generates only an ephemeral test key, and never enables MariaDB integration. YAML syntax and the 1,000-ID UUID regression passed locally; the workflow has not yet run on GitHub.
 
 ## Later phases
 
