@@ -1,6 +1,6 @@
 export type ApiErrorLocale = 'fr' | 'en' | 'ar'
 
-export const apiErrorMessages: Record<ApiErrorLocale, Record<string, string>> = {
+export const apiErrorMessages = {
   fr: {
     serverFailure: 'Une erreur interne est survenue. Réessayez plus tard.',
     networkFailure: 'Impossible de joindre le serveur. Vérifiez l’état de l’opération avant de la soumettre à nouveau.',
@@ -154,9 +154,10 @@ export const apiErrorMessages: Record<ApiErrorLocale, Record<string, string>> = 
     dayAlreadyClosed: 'تم إقفال يوم العمل بالفعل.',
     cashCountRequired: 'يجب إدخال جرد لكل صندوق دون إضافة صناديق أخرى.',
   },
-}
+} satisfies Record<ApiErrorLocale, Record<string, string>>
 
-const knownApiDetails: Record<string, string> = {
+type ApiErrorMessageKey = keyof typeof apiErrorMessages.fr
+const knownApiDetails: Record<string, ApiErrorMessageKey> = {
   'Identifiants invalides.': 'invalidCredentials',
   'Unauthenticated.': 'sessionExpired',
   'This action is unauthorized.': 'notAuthorized',

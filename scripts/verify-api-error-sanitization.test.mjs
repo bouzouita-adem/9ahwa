@@ -104,6 +104,20 @@ test('localizes exact fixed API errors and preserves unknown 4xx detail', () => 
   }
 })
 
+test('API error locale dictionaries expose the same non-empty keys', () => {
+  for (const [app, messages] of modules) {
+    const baselineKeys = Object.keys(messages.apiErrorMessages.fr).sort()
+    for (const locale of ['fr', 'en', 'ar']) {
+      const localeMessages = messages.apiErrorMessages[locale]
+      assert.deepEqual(Object.keys(localeMessages).sort(), baselineKeys, app)
+      for (const key of baselineKeys) {
+        assert.equal(typeof localeMessages[key], 'string', `${app} ${locale}.${key}`)
+        assert.ok(localeMessages[key].trim().length > 0, `${app} ${locale}.${key}`)
+      }
+    }
+  }
+})
+
 test('localizes exact financial, reservation, and order workflow errors', () => {
   const cases = [
     [422, 'La succursale sélectionnée est inactive.', 'branchInactive'],
@@ -149,6 +163,7 @@ test('localizes exact financial, reservation, and order workflow errors', () => 
   for (const [app, messages] of modules) {
     for (const [status, source, key] of cases) {
       for (const locale of ['fr', 'en', 'ar']) {
+        assert.equal(typeof messages.apiErrorMessages[locale][key], 'string', `${app} ${locale}.${key}`)
         assert.equal(messages.safeApiErrorMessage(status, source, locale), messages.apiErrorMessages[locale][key], app)
       }
       assert.equal(messages.safeApiErrorMessage(status, `${source} Additional context.`, 'en'), `${source} Additional context.`, app)
