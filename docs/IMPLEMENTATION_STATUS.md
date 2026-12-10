@@ -68,6 +68,8 @@ Admin group-payment summaries and displayed subscription prices now use the sele
 
 `LAN-DEVELOPMENT.md` now warns that its opt-in plain-HTTP workflow is development-only, unencrypted, and must use synthetic data; production traffic requires HTTPS.
 
+Business and Admin login forms now connect each visible email/password label to its input with explicit IDs. Business and Admin `npm run build` and `npm run lint` pass for this frontend-only accessibility fix. No authentication behavior changed; browser and assistive-technology verification remain pending.
+
 ## Pack 10 table-session transfer and merge — local implementation commit `e1696f8`
 
 Implemented owner/waiter same-branch transfer to an empty available table and merge of occupied sessions. The API preserves live order/item, prep, payment, service-request, and historical audit records; issues a new visit and PIN; rejects old-session QR write credentials; maintains payment idempotency across chained movements and preserves the payment drawer/recorder references; and rejects cross-tenant/branch, duplicate order-key, overpayment, expired-session, and reservation conflicts. Merge allows unfinished orders and partial payment while combining outstanding balance. New QR orders use an exact zone price override when configured, falling back to branch-effective pricing; previous order prices remain snapshots. The Business App exposes owner/waiter actions, zone price controls, and readable audit descriptions. Two additive forward-only migrations are present and apply successfully in the fresh synthetic SQLite migration-chain check; they are not applied to any shared or production database: `2026_12_10_050000_add_table_session_mutations` and `2026_12_10_060000_add_zone_product_prices`.
