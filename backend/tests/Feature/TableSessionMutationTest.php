@@ -265,10 +265,19 @@ final class TableSessionMutationTest extends TestCase
         $result = $this->withToken($this->token($owner))->postJson(
             '/api/business/tables/'.$source->id.'/merge', $request
         )->assertOk()->assertJsonPath('duplicate', false);
+        $newPin = (string) $result->json('pin');
         $newVisit = DB::table('dining_tables')->where('id', $destination->id)->value('visit_id');
         $this->assertNotSame($sourceVisit, $newVisit);
         $this->assertNotSame($destinationVisit, $newVisit);
         $this->assertNull(DB::table('dining_tables')->where('id', $source->id)->value('visit_id'));
+        foreach (['123456', '654321'] as $stalePin) {
+            $this->postJson('/api/menu/'.$destination->qr_token.'/service', [
+                'pin' => $stalePin, 'type' => 'request_bill',
+            ])->assertUnprocessable();
+        }
+        $this->postJson('/api/menu/'.$destination->qr_token.'/service', [
+            'pin' => $newPin, 'type' => 'request_bill',
+        ])->assertCreated();
         $this->assertSame(2, DB::table('restaurant_orders')->where('table_id', $destination->id)
             ->where('visit_id', $newVisit)->count());
         $this->assertDatabaseHas('restaurant_orders', ['id' => $sourceOrder, 'status' => 'served', 'total_millimes' => 10000]);
