@@ -5,6 +5,8 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Support\Facades\Schema;
+use App\Support\PrintQueueProcessor;
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
@@ -82,4 +84,16 @@ Artisan::command('subscriptions:expire', function () {
     return self::SUCCESS;
 })->purpose('Expire ended trial and active subscription periods with an audit event');
 
+Artisan::command('printing:process-queue', function () {
+    if (!Schema::hasTable('print_jobs')) {
+        $this->info('Printer queue is not installed.');
+        return self::SUCCESS;
+    }
+
+    $counts = app(PrintQueueProcessor::class)->processPending(100);
+    $this->info('Printer queue run: '.json_encode($counts, JSON_THROW_ON_ERROR));
+    return self::SUCCESS;
+})->purpose('Process due simulated printer jobs and recover delayed retries');
+
 app(Schedule::class)->command('subscriptions:expire')->dailyAt('00:10');
+app(Schedule::class)->command('printing:process-queue')->everyMinute();

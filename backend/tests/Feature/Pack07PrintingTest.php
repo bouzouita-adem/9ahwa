@@ -9,6 +9,8 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Support\Carbon;
+use Illuminate\Console\Scheduling\Schedule;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -263,6 +265,62 @@ class Pack07PrintingTest extends TestCase
         $this->assertSame(1, (int) $job->attempt_count);
         $counts = app(PrintQueueProcessor::class)->processPending(1);
         $this->assertSame(['printed' => 0, 'failed' => 0, 'blocked' => 0, 'retried' => 0], $counts);
+    }
+
+    public function test_scheduled_print_queue_processes_retries_after_backoff(): void
+    {
+        $restaurant = $this->restaurant('moka');
+        $owner = $this->owner($restaurant);
+        $printerId = $this->auth($owner)->postJson('/api/business/printing/printers', [
+            'name' => 'Cuisine retry', 'station' => 'kitchen',
+        ])->assertCreated()->json('id');
+
+        $adapter = new class implements PrinterAdapter {
+            public int $calls = 0;
+
+            public function print(object $printer, array $payload, string $operationKey): void
+            {
+                $this->calls++;
+                if ($this->calls === 1) {
+                    throw new RuntimeException('synthetic transient printer failure');
+                }
+            }
+        };
+        app()->instance(PrinterAdapter::class, $adapter);
+
+        $scheduledEvent = collect(app(Schedule::class)->events())->first(static fn ($event): bool =>
+            str_contains((string) $event->command, 'printing:process-queue'));
+        $this->assertNotNull($scheduledEvent, 'Printer retries need a scheduled processor invocation.');
+        $this->assertSame('* * * * *', $scheduledEvent->expression);
+
+        $initialTime = Carbon::now();
+        Carbon::setTestNow($initialTime);
+        try {
+            $this->auth($owner)->postJson('/api/business/printing/printers/'.$printerId.'/test')->assertOk();
+            $job = DB::table('print_jobs')->where('printer_id', $printerId)->firstOrFail();
+            $this->assertSame('queued', $job->status);
+            $this->assertSame(1, (int) $job->attempt_count);
+            $this->assertNotNull($job->next_attempt_at);
+
+            $this->artisan('printing:process-queue')->assertSuccessful();
+            $this->assertSame('queued', DB::table('print_jobs')->where('id', $job->id)->value('status'));
+
+            Carbon::setTestNow($initialTime->copy()->addSeconds(6));
+            $this->artisan('printing:process-queue')->assertSuccessful();
+
+            DB::table('print_jobs')->where('id', $job->id)->update([
+                'status' => 'printing', 'processing_at' => now()->subMinutes(3),
+                'attempt_count' => 2, 'updated_at' => now(),
+            ]);
+            $this->artisan('printing:process-queue')->assertSuccessful();
+        } finally {
+            Carbon::setTestNow();
+        }
+
+        $completed = DB::table('print_jobs')->where('id', $job->id)->firstOrFail();
+        $this->assertSame('printed', $completed->status);
+        $this->assertSame(3, (int) $completed->attempt_count);
+        $this->assertSame(3, $adapter->calls);
     }
 
     public function test_optional_receipt_queue_failure_does_not_rollback_payment_or_financial_audit(): void

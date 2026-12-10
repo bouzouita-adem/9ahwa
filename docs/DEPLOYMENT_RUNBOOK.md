@@ -59,7 +59,7 @@ Forward-only migrations have no safe destructive rollback. The recovery path is 
 
 ## Runtime operations
 
-The default environment example uses the database-backed Laravel session, cache, and queue drivers. Confirm their tables and runtime DML privileges exist before startup. Run a supervised queue worker because Pack 07 print jobs and other jobs use Laravel's queue. Pack 07's printer adapter is simulated; no physical printing is enabled.
+The default environment example uses the database-backed Laravel session, cache, and queue drivers. Confirm their tables and runtime DML privileges exist before startup. Run a supervised queue worker because Pack 07 print jobs and other jobs use Laravel's queue. The `printing:process-queue` command is scheduled every minute to process delayed printer retries and recover stale claims; keep the scheduler running as well as the queue worker. Pack 07's printer adapter is simulated; no physical printing is enabled.
 
 The scheduler command `subscriptions:expire` runs daily at 00:10. Configure Laravel's scheduler using the host's supported process scheduler and monitor the scheduled task. The command writes subscription state and audit events; do not invoke it against an unintended schema.
 
