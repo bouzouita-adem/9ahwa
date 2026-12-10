@@ -13,8 +13,12 @@ permissions:
 
 jobs:
   laravel-tests:
-    name: Laravel tests (PHP 8.4, SQLite memory)
-    runs-on: ubuntu-latest
+    name: Laravel tests (PHP ${{ matrix.php-version }}, SQLite memory)
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        php-version: ["8.3", "8.4", "8.5"]
     env:
       APP_ENV: testing
       DB_CONNECTION: sqlite
@@ -24,10 +28,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up PHP 8.4
+      - name: Set up PHP ${{ matrix.php-version }}
         uses: shivammathur/setup-php@v2
         with:
-          php-version: "8.4"
+          php-version: ${{ matrix.php-version }}
           extensions: mbstring, dom, fileinfo, pdo_sqlite, sqlite3, bcmath, intl, curl, xml, zip
           coverage: none
           tools: composer:v2
@@ -44,6 +48,94 @@ jobs:
       - name: Run Laravel suite with isolated SQLite memory database
         working-directory: backend
         run: php artisan test
+
+  mariadb-integration:
+    name: MariaDB 11.4.10 integration (isolated)
+    runs-on: ubuntu-24.04
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: "3306"
+      DB_DATABASE: restoflow_v3_integration_test
+      DB_URL: ""
+      DATABASE_URL: ""
+      DB_SOCKET: ""
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      MAIL_MAILER: array
+      RESTOFLOW_MYSQL_INTEGRATION: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up PHP 8.4 with MariaDB PDO
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.4"
+          extensions: mbstring, dom, fileinfo, pdo_mysql, pdo_sqlite, sqlite3, bcmath, intl, curl, xml, zip
+          coverage: none
+          tools: composer:v2
+
+      - name: Create an ephemeral test-only application key
+        working-directory: backend
+        run: |
+          php -r '$key = "base64:" . base64_encode(random_bytes(32)); file_put_contents(getenv("GITHUB_ENV"), "APP_KEY=" . $key . PHP_EOL, FILE_APPEND);'
+
+      - name: Install PHP dependencies
+        working-directory: backend
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Validate MariaDB harness syntax
+        run: |
+          bash -n scripts/ci/start-mariadb-integration.sh
+          php -l scripts/ci/provision-mariadb-integration.php
+          php -l scripts/ci/verify-laravel-mariadb-connection.php
+
+      - name: Start loopback-only MariaDB container
+        run: bash scripts/ci/start-mariadb-integration.sh
+
+      - name: Verify target and provision scoped CI accounts
+        working-directory: backend
+        run: php ../scripts/ci/provision-mariadb-integration.php
+
+      - name: Apply full forward migration chain with scoped migrator
+        working-directory: backend
+        run: |
+          export DB_USERNAME=rf_ci_migrator
+          export DB_PASSWORD="$RF_CI_MIGRATOR_PASSWORD"
+          export RF_CI_EXPECTED_DB_USER=rf_ci_migrator
+          php ../scripts/ci/verify-laravel-mariadb-connection.php
+          php artisan migrate --force --no-interaction
+          unset DB_PASSWORD RF_CI_MIGRATOR_PASSWORD
+          printf 'RF_CI_MIGRATOR_PASSWORD=\n' >> "$GITHUB_ENV"
+
+      - name: Verify migration history with scoped runtime account
+        working-directory: backend
+        run: |
+          export DB_USERNAME=rf_ci_runtime
+          export DB_PASSWORD="$RF_CI_RUNTIME_PASSWORD"
+          export RF_CI_EXPECTED_DB_USER=rf_ci_runtime
+          php ../scripts/ci/verify-laravel-mariadb-connection.php
+          php artisan migrate:status --no-interaction
+
+      - name: Run opt-in MariaDB security and product-option regressions
+        working-directory: backend
+        run: |
+          export DB_USERNAME=rf_ci_runtime
+          export DB_PASSWORD="$RF_CI_RUNTIME_PASSWORD"
+          export RESTOFLOW_MYSQL_INTEGRATION=1
+          php artisan test --testsuite=Feature --filter='MariaDb(FinancialSecurity|Pack06AProductOptions)IntegrationTest'
+          unset DB_PASSWORD RF_CI_RUNTIME_PASSWORD
+          printf 'RF_CI_RUNTIME_PASSWORD=\n' >> "$GITHUB_ENV"
+
+      - name: Remove only the MariaDB container created by this job
+        if: always()
+        run: |
+          if [ -n "${RF_CI_DB_CONTAINER_ID:-}" ]; then
+            docker rm -f "$RF_CI_DB_CONTAINER_ID" >/dev/null 2>&1 || true
+          fi
+          rm -f "$RUNNER_TEMP/restoflow-mariadb-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.env"
 
   request-id-generation:
     name: Cryptographic request ID regression

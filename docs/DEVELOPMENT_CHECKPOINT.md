@@ -5,11 +5,12 @@ Update this file at each pack boundary and whenever work is interrupted. On resu
 ## Active checkpoint
 
 - **Objective:** Close Pack 10 as an implementation checkpoint and continue isolated Pack 11 release-readiness work; do not claim release readiness until MariaDB and authenticated browser verification are complete.
-- **Branch:** `feature/pack-10-advanced-restaurant-features`
-- **Latest local code checkpoint:** `b4aa7fd` on `feature/pack-10-advanced-restaurant-features`, adding merge audit actor, balance, and credential-exclusion coverage; QR credential and idempotency regressions are also covered.
+- **Branch:** `feature/pack-11-release-readiness`
+- **Pack 10 source checkpoint:** `b4aa7fd` on `feature/pack-10-advanced-restaurant-features`, adding merge audit actor, balance, and credential-exclusion coverage; QR credential and idempotency regressions are also covered.
+- **Pack 11 base HEAD:** `4dccee1` on `feature/pack-11-release-readiness` (Pack 10 checkpoint docs committed). CI harness work is the active change set.
 - **Recent Pack 10 commits:** table transfer/merge `e1696f818a14e9544dc1de84ed92bcc5e0fa490d`; locked-user authorization correction `f3225f2961b12bf215a0d53f70430e373ee6beae`; isolated Windows SQLite runner `0c5ae7d4cddb012615e59c09e4d7ed710f00e226`; Business/QR currency localization `7197854` and `3960e08`; currency CI regression `943cad5`; roadmap correction `af26f04`; Admin currency localization `f96563a`; MariaDB fixture scoping `0582846`; MariaDB privilege guard `0d780de`.
 - **Code base before CI SQLite job-wide isolation:** `55e81e9` (`Warn about unencrypted LAN development traffic`), preserving Pack 09 and prior Pack 10 commits.
-- **Current work:** Pack 10 implementation is checkpointed. The full SQLite suite, targeted table-session suite, fresh SQLite migration chain, and frontend lint/build are recorded as passing. MariaDB migration/concurrency and authenticated browser E2E remain unverified because the safe environments are unavailable here; do not retry known environment failures. Continue with independent, isolated Pack 11 tasks. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
+- **Current work:** Pack 10 implementation is checkpointed; MariaDB migration/concurrency and authenticated browser E2E remain unverified. Pack 11 adds an ephemeral MariaDB 11.4.10 CI container, a fail-closed exact-target/account preflight, random run-only credentials, a schema-scoped migrator, a separate DML/trigger runtime user, full forward migration and opt-in regression steps. No local MariaDB or protected database was accessed. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must never be staged.
 - **Protected scope:** Do not access or modify `restoflow_v3`, Moka, or Roma; do not activate Pack 05; no pushes, merges, public deployment, destructive database operations, or real printer output.
 
 ## Pack 07 progress
@@ -116,10 +117,18 @@ Business, Client, and Admin production builds passed after the localization slic
 
 The QR Client mobile header wraps the table and language controls at narrow widths, and long restaurant names can wrap safely. Client build, TypeScript, ESLint, and `git diff --check` passed for that CSS-only change. The QR entry and service PIN labels now explicitly reference their controls; Client build and ESLint also pass for this accessibility change. API calls now have a 30-second abort deadline with localized uncertain-outcome guidance; tracking polling is serialized to avoid overlap, with no automatic retry. Category filter buttons announce their selected state and are explicit non-submit controls. Request IDs in all frontends now use a cryptographically secure RFC 4122 v4 helper compatible with trusted LAN HTTP. All app builds, ESLint scripts, and 1,000-ID format/uniqueness runtime checks passed. Network-fault and browser visual/accessibility/LAN checks remain unverified because no safe UI test session was available. Reservation timestamps now use the selected Business App locale; Business build and lint pass, while browser locale verification remains pending.
 
-1. Proceed with isolated Pack 11 release-readiness work on a new local branch after this Pack 10 status is recorded.
-2. If a safe local browser session becomes available, complete Pack 10 transfer, merge, and zone-pricing acceptance using synthetic data only.
-3. If an approved disposable MariaDB connection becomes available, verify Pack 10 migrations and locking/concurrency there; never use `restoflow_v3`.
-4. Use `scripts/test-laravel-isolated.ps1` for Laravel SQLite tests; it verifies `:memory:` and keeps MariaDB integration opt-in disabled.
+1. Review and commit only the workflow, CI scripts, and current checkpoint docs after the final diff and checks pass.
+2. The MariaDB CI job and its live migration/tests remain unverified until GitHub runs it; do not push or merge without approval.
+3. Continue Pack 11 with isolated regression coverage and documentation; preserve the Pack 10 browser/MariaDB checks as explicit release gates.
+4. Use `scripts/test-laravel-isolated.ps1` for SQLite tests; never use the original `restoflow_v3` for CI or development.
+
+## Pack 11 MariaDB CI harness (2026-12-10)
+
+- Added `.github/workflows/quality.yml` job plus `scripts/ci/start-mariadb-integration.sh` and `scripts/ci/provision-mariadb-integration.php` and `scripts/ci/verify-laravel-mariadb-connection.php`.
+- The workflow starts MariaDB 11.4.10 bound to loopback on port 3306, checks the port is free first, creates a new empty `restoflow_v3_integration_test` schema inside the ephemeral container, and verifies `DATABASE()`, `@@port`, `CURRENT_USER()`, server version, and exact grants before migration. A Laravel-side read-only preflight checks uncached config, URL/socket overrides, actual host/port/schema/account, and effective identity immediately before writes. The workflow applies the full migration chain with `rf_ci_migrator` and runs opt-in tests with `rf_ci_runtime` (SELECT/INSERT/UPDATE/DELETE/TRIGGER only). Random per-run credentials are masked and cleared from later steps; cleanup removes the container by its exact ID.
+- **Passed:** PHP syntax; the provisioning script fails closed outside GitHub Actions before attempting a connection; workflow YAML parse; isolated full SQLite Laravel suite (126 discovered, 119 passed, 7 MariaDB tests skipped, 1,099 assertions); all three frontend production builds and lint checks; `git diff --check`.
+- **Unverified:** live MariaDB migration and integration execution; GitHub Actions run including PHP 8.3/8.5 compatibility (no push/merge authorized); Bash syntax check (the Windows `bash.exe` launcher is blocked by Application Control and no Git Bash/WSL executable is installed). The workflow was reviewed statically and does not connect to a local or protected database.
+- **Protected boundaries:** no MariaDB was contacted, no local credential or real `.env` was read, no database/schema was created, and no production data was accessed.
 
 ## Resume rules
 

@@ -1,9 +1,9 @@
 # RestoFlow V3 — Implementation Status
 
 **Last updated:** 2026-12-10
-**Current branch:** `feature/pack-10-advanced-restaurant-features`
+**Current branch:** `feature/pack-11-release-readiness`
 **Code baseline before Client QR 404 handling:** `cdd4975` (Acknowledge existing waiter requests in QR menu)
-**Latest source checkpoint:** `b4aa7fd` (merge audit regression coverage); `b2c64ba` updates the checkpoint documentation. Earlier Pack 10 feature and verification commits are retained in the git history. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must stay uncommitted.
+**Pack 10 source checkpoint:** `b4aa7fd` (merge audit regression coverage). Pack 11 branch base: `4dccee1`. Earlier Pack 10 feature and verification commits remain in history. The unrelated local `business-app/vite.demo.config.mts` remains untracked and must stay uncommitted.
 Historical entries below that say a Laravel suite was unavailable describe the earlier checkpoint; the latest successful isolated SQLite suite is recorded under “Checks in this workspace.”
 
 ## Delivered foundation
@@ -17,7 +17,7 @@ Historical entries below that say a Laravel suite was unavailable describe the e
 - **Pack 08:** Business and QR apps show device network and local API health, do not cache API responses, and explain that requests are not queued offline. Connectivity safety notices now follow the selected French, English, or Arabic locale and update when the app locale changes. Existing LAN host/proxy configuration can keep local operations reachable during WAN outages if the local server/database/LAN are available. This is a safety foundation only: cloud sync, durable event replication, encrypted backup/recovery, device identity, conflict handling, and license grace periods are not implemented.
 - **Pack 09 (implementation committed locally):** Manual plans/subscriptions, SaaS audit events, optional feature gates, expiry command, restaurant groups/reports, central catalog templates, explicit opt-in restaurant imports, branch product override UI, and server-side QR/takeaway effective pricing are committed through `b570f38`. Both Pack 09 migrations remain unapplied. No billing processor, final pricing/entitlement policy, granular roles, or device authorization is implemented. Lifecycle assumptions and limitations are in `ROADMAP.md`.
 - **Pack 10 (implementation complete; external acceptance outstanding):** Owner-managed floor zones, branch-matched 4×6 table placement, collision checks, active-session guards, reservations, and post-service ratings are implemented. Transfer/merge preserves live orders and payment lineage, permits unfinished preparation, rotates table QR session credentials, and supports exact optional zone pricing for new orders while preserving historical prices. The full Laravel SQLite suite passes (126 tests discovered, 119 passed, 7 opt-in MariaDB tests skipped; latest 1,099 assertions); all three frontend builds pass. A fresh file-backed synthetic SQLite database accepted the full 21-migration chain, including both Pack 10 migrations. MariaDB migration/concurrency and authenticated browser E2E remain unverified; the Pack 10 migrations are not applied to any shared or production database. Promotions, loyalty, and allergens remain unimplemented and policy-dependent.
-- **Pack 11 (next):** Isolated release-readiness work can continue; do not claim release readiness until MariaDB, browser, and deployment gates have evidence.
+- **Pack 11 (in progress, local):** `.github/workflows/quality.yml` now includes an ephemeral MariaDB 11.4.10 job, random per-run credentials, a loopback-only disposable container, exact schema/account verification, a Laravel effective-connection preflight, a schema-scoped migrator for the full migration chain, and a separate DML/trigger-scoped runtime account for existing MariaDB security/product-option regressions. The SQLite Laravel job now targets PHP 8.3, 8.4, and 8.5. Neither the version matrix nor the MariaDB job has run in GitHub; no MariaDB connection was attempted locally. Pack 10 browser and MariaDB gates remain unverified.
 
 ## Checks in this workspace
 
