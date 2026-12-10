@@ -48,6 +48,15 @@ async function collect(directory) {
 }
 
 for (const app of appRoots) {
+  for (const entryPoint of ['index.html', 'qr.html']) {
+    const fullPath = path.join(repositoryRoot, app, entryPoint);
+    try {
+      await readFile(fullPath, 'utf8');
+      files.push(fullPath);
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+  }
   await collect(path.join(repositoryRoot, app, 'src'));
   await collect(path.join(repositoryRoot, app, 'public'));
 }
