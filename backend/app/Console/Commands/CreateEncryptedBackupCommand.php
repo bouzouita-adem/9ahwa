@@ -47,17 +47,20 @@ final class CreateEncryptedBackupCommand extends Command
 
             return self::FAILURE;
         }
+        $backupUuid = (string) Str::uuid();
         $archivePath = rtrim($directory, '\\/').DIRECTORY_SEPARATOR
-            .'restoflow-pack08-'.Str::uuid().'.rfb';
+            .'restoflow-pack08-'.$backupUuid.'.rfb';
 
         try {
-            $result = $backups->create($connectionName, $archivePath);
+            $result = $backups->create($connectionName, $archivePath, $backupUuid);
             Log::notice('Pack 08 encrypted database backup created.', [
                 'backup_uuid' => $result['backup_uuid'], 'key_id' => $result['key_id'],
+                'recovery_key_id' => $result['recovery_key_id'],
                 'sha256' => $result['sha256'], 'record_count' => $result['record_count'],
                 'bytes' => $result['bytes'],
             ]);
             $this->info('Encrypted backup created and authenticated: '.$archivePath);
+            $this->line('Backup ID: '.$result['backup_uuid']);
             $this->line('SHA-256: '.$result['sha256']);
 
             return self::SUCCESS;

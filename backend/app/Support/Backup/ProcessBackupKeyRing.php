@@ -44,4 +44,21 @@ final class ProcessBackupKeyRing implements BackupKeyProvider
 
         return $key;
     }
+
+    public function recoveryPublicKey(): array
+    {
+        $id = getenv('RESTOFLOW_BACKUP_RECOVERY_KEY_ID');
+        $encodedKey = getenv('RESTOFLOW_BACKUP_RECOVERY_PUBLIC_KEY');
+        if (! is_string($id) || ! preg_match('/^[A-Za-z0-9._-]{1,64}$/', $id)
+            || ! is_string($encodedKey) || $encodedKey === '' || ! function_exists('sodium_crypto_box_seal')) {
+            throw new RuntimeException('An external backup recovery public key is not configured.');
+        }
+
+        $key = base64_decode($encodedKey, true);
+        if (! is_string($key) || strlen($key) !== SODIUM_CRYPTO_BOX_PUBLICKEYBYTES) {
+            throw new RuntimeException('The external backup recovery public key is invalid.');
+        }
+
+        return ['id' => $id, 'key' => $key];
+    }
 }

@@ -21,6 +21,7 @@ final class VerifyEncryptedBackupCommand extends Command
             $this->info('Encrypted backup integrity: PASS.');
             $this->line('Backup ID: '.$result['backup_uuid']);
             $this->line('Key version: '.$result['key_id']);
+            $this->line('Recovery key version: '.($result['recovery_key_id'] ?? 'not available'));
             $this->line('Records: '.$result['record_count']);
             $this->line('Schema fingerprint: '.$result['schema_hash']);
             $this->line('SHA-256: '.$result['archive_sha256']);

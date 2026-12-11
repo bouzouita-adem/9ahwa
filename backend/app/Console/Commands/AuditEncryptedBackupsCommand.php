@@ -45,6 +45,8 @@ final class AuditEncryptedBackupsCommand extends Command
 
         $verified = 0;
         $failed = 0;
+        $keyVersions = [];
+        $recoveryKeyVersions = [];
         foreach ($archives as $archive) {
             $realArchive = realpath($archive);
             $safeName = preg_match('/^restoflow-pack08-[0-9a-f-]{36}\.rfb$/i', basename($archive)) === 1;
@@ -54,23 +56,37 @@ final class AuditEncryptedBackupsCommand extends Command
             }
 
             try {
-                $backups->verify($realArchive);
+                $metadata = $backups->verify($realArchive);
+                $keyVersions[$metadata['key_id']] = true;
+                if (is_string($metadata['recovery_key_id'])) {
+                    $recoveryKeyVersions[$metadata['recovery_key_id']] = true;
+                }
                 $verified++;
             } catch (Throwable) {
                 $failed++;
             }
         }
 
+        $keyVersions = array_keys($keyVersions);
+        $recoveryKeyVersions = array_keys($recoveryKeyVersions);
+        sort($keyVersions, SORT_STRING);
+        sort($recoveryKeyVersions, SORT_STRING);
+
         $this->line("Encrypted backup archives verified: {$verified}; failures: {$failed}.");
         if ($failed > 0) {
             Log::error('Pack 08 backup integrity audit found invalid or unverifiable archives.', [
                 'verified_count' => $verified, 'failure_count' => $failed,
+                'key_versions' => $keyVersions, 'recovery_key_versions' => $recoveryKeyVersions,
             ]);
 
             return self::FAILURE;
         }
 
-        Log::notice('Pack 08 backup integrity audit completed.', ['verified_count' => $verified]);
+        Log::notice('Pack 08 backup integrity audit completed.', [
+            'verified_count' => $verified,
+            'key_versions' => $keyVersions,
+            'recovery_key_versions' => $recoveryKeyVersions,
+        ]);
 
         return self::SUCCESS;
     }

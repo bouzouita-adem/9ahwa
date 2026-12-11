@@ -11,12 +11,18 @@ use Throwable;
 final class EncryptedDatabaseBackup
 {
     private const MAGIC = "RFBK08A1";
+    // A 32-byte AES key plus libsodium sealed-box overhead of 48 bytes.
+    private const RECOVERY_CAPSULE_BYTES = 80;
 
     public function __construct(private readonly BackupKeyProvider $keys) {}
 
-    /** @return array{backup_uuid:string,key_id:string,sha256:string,record_count:int,bytes:int} */
-    public function create(string $connectionName, string $destination): array
+    /** @return array{backup_uuid:string,key_id:string,recovery_key_id:string,sha256:string,record_count:int,bytes:int} */
+    public function create(string $connectionName, string $destination, ?string $backupUuid = null): array
     {
+        $backupUuid ??= (string) Str::uuid();
+        if (! Str::isUuid($backupUuid)) {
+            throw new RuntimeException('Backup identity is invalid.');
+        }
         $connectionConfig = config('database.connections.'.$connectionName);
         if (! is_array($connectionConfig) || ! empty($connectionConfig['url'])
             || ! is_string($connectionConfig['database'] ?? null)
@@ -33,9 +39,24 @@ final class EncryptedDatabaseBackup
         }
         $this->assertDestination($destination);
         $key = $this->keys->activeKey();
-        if (! is_string($key['id'] ?? null) || ! preg_match('/^[A-Za-z0-9._-]{1,64}$/', $key['id'])
-            || ! is_string($key['key'] ?? null) || strlen($key['key']) !== 32) {
-            throw new RuntimeException('The active backup key is invalid.');
+        try {
+            if (! is_string($key['id'] ?? null) || ! preg_match('/^[A-Za-z0-9._-]{1,64}$/', $key['id'])
+                || ! is_string($key['key'] ?? null) || strlen($key['key']) !== 32) {
+                throw new RuntimeException('The active backup key is invalid.');
+            }
+            $recoveryKey = $this->keys->recoveryPublicKey();
+            if (! function_exists('sodium_crypto_box_seal')
+                || ! is_string($recoveryKey['id'] ?? null)
+                || ! preg_match('/^[A-Za-z0-9._-]{1,64}$/', $recoveryKey['id'])
+                || ! is_string($recoveryKey['key'] ?? null)
+                || strlen($recoveryKey['key']) !== SODIUM_CRYPTO_BOX_PUBLICKEYBYTES) {
+                throw new RuntimeException('The independent backup recovery key is invalid or unavailable.');
+            }
+        } catch (Throwable $exception) {
+            if (isset($key['key']) && is_string($key['key']) && function_exists('sodium_memzero')) {
+                sodium_memzero($key['key']);
+            }
+            throw $exception;
         }
 
         try {
@@ -100,7 +121,9 @@ final class EncryptedDatabaseBackup
             }
 
             $header = [
-                'format' => 1, 'backup_uuid' => (string) Str::uuid(), 'key_id' => $key['id'],
+                'format' => 1, 'backup_uuid' => $backupUuid, 'key_id' => $key['id'],
+                'recovery_key_id' => $recoveryKey['id'],
+                'recovery_capsule' => base64_encode(sodium_crypto_box_seal($key['key'], $recoveryKey['key'])),
                 'created_at' => now()->toIso8601String(), 'nonce' => base64_encode(random_bytes(12)),
             ];
             $headerJson = json_encode($header, JSON_THROW_ON_ERROR);
@@ -181,6 +204,7 @@ final class EncryptedDatabaseBackup
 
             return [
                 'backup_uuid' => $header['backup_uuid'], 'key_id' => $key['id'],
+                'recovery_key_id' => $recoveryKey['id'],
                 'sha256' => $archiveHash, 'record_count' => $snapshot['record_count'],
                 'bytes' => strlen($archive),
             ];
@@ -198,7 +222,7 @@ final class EncryptedDatabaseBackup
         }
     }
 
-    /** @return array{backup_uuid:string,key_id:string,created_at:string,record_count:int,schema_hash:string,migration_count:int,archive_sha256:string|false} */
+    /** @return array{backup_uuid:string,key_id:string,recovery_key_id:string|null,created_at:string,record_count:int,schema_hash:string,migration_count:int,archive_sha256:string|false} */
     public function verify(string $archivePath): array
     {
         $decoded = $this->decodeArchive($archivePath);
@@ -207,6 +231,7 @@ final class EncryptedDatabaseBackup
 
         return [
             'backup_uuid' => $decoded['header']['backup_uuid'], 'key_id' => $decoded['header']['key_id'],
+            'recovery_key_id' => $decoded['header']['recovery_key_id'] ?? null,
             'created_at' => $decoded['header']['created_at'], 'record_count' => $snapshot['record_count'],
             'schema_hash' => $snapshot['schema_hash'],
             'migration_count' => count($snapshot['migration_names'] ?? []),
@@ -217,7 +242,37 @@ final class EncryptedDatabaseBackup
     /** Restore to an empty, separately migrated SQLite database for verification only. */
     public function restoreToEmptySqlite(string $archivePath, string $targetConnectionName): array
     {
-        $decoded = $this->decodeArchive($archivePath);
+        return $this->restoreDecodedArchiveToEmptySqlite(
+            $this->decodeArchive($archivePath), $targetConnectionName);
+    }
+
+    /** Restore an SQLite snapshot using the independent, offline recovery private key. */
+    public function restoreToEmptySqliteWithRecoveryKey(
+        string $archivePath,
+        string $targetConnectionName,
+        string $expectedBackupUuid,
+        string $recoveryKeyId,
+        string $recoverySecretKey,
+    ): array {
+        if (! Str::isUuid($expectedBackupUuid)) {
+            throw new RuntimeException('Backup identity confirmation is invalid.');
+        }
+        try {
+            $decoded = $this->decodeArchive($archivePath, $recoveryKeyId, $recoverySecretKey);
+        } finally {
+            if (function_exists('sodium_memzero')) {
+                sodium_memzero($recoverySecretKey);
+            }
+        }
+        if (! hash_equals($decoded['header']['backup_uuid'], $expectedBackupUuid)) {
+            throw new RuntimeException('Confirmed backup identity does not match the authenticated archive.');
+        }
+
+        return $this->restoreDecodedArchiveToEmptySqlite($decoded, $targetConnectionName);
+    }
+
+    private function restoreDecodedArchiveToEmptySqlite(array $decoded, string $targetConnectionName): array
+    {
         $this->validateSnapshot($decoded['snapshot']);
         if (($decoded['snapshot']['source_driver'] ?? null) !== 'sqlite') {
             throw new RuntimeException('Restore verification for this archive is not supported by the SQLite-only target.');
@@ -229,6 +284,19 @@ final class EncryptedDatabaseBackup
             || ! is_string($targetConfig['database'] ?? null)) {
             throw new RuntimeException('Restore connection is not an explicitly allowed SQLite test target.');
         }
+        $targetDatabase = (string) $targetConfig['database'];
+        if ($targetDatabase !== ':memory:') {
+            $configuredPath = $this->absolutePath($targetDatabase);
+            $resolvedPath = realpath($configuredPath);
+            if ($resolvedPath === false || ! is_file($resolvedPath)) {
+                throw new RuntimeException('Restore target must be an existing, explicitly prepared SQLite database.');
+            }
+            $absoluteBase = rtrim(strtolower((string) realpath(base_path())), '\\/').DIRECTORY_SEPARATOR;
+            if (str_starts_with(strtolower($resolvedPath), $absoluteBase)) {
+                throw new RuntimeException('Restore target must be outside the repository.');
+            }
+        }
+
         $target = DB::connection($targetConnectionName);
         if ($target->getDriverName() !== 'sqlite') {
             throw new RuntimeException('Restore verification is restricted to an isolated SQLite target.');
@@ -296,7 +364,11 @@ final class EncryptedDatabaseBackup
     }
 
     /** @return array{header:array<string,mixed>,snapshot:array<string,mixed>} */
-    private function decodeArchive(string $archivePath): array
+    private function decodeArchive(
+        string $archivePath,
+        ?string $recoveryKeyId = null,
+        ?string $recoverySecretKey = null,
+    ): array
     {
         if (! is_file($archivePath) || ! is_readable($archivePath)
             || filesize($archivePath) > (int) config('pack08.backups.max_archive_bytes', 67108864)) {
@@ -323,7 +395,46 @@ final class EncryptedDatabaseBackup
             || ! is_string($header['created_at'] ?? null)) {
             throw new RuntimeException('Backup archive metadata is invalid.');
         }
-        $key = $this->keys->key($header['key_id']);
+        $hasRecoveryCapsule = isset($header['recovery_key_id'], $header['recovery_capsule']);
+        if (isset($header['recovery_key_id']) !== isset($header['recovery_capsule'])) {
+            throw new RuntimeException('Backup recovery metadata is incomplete.');
+        }
+        if ($hasRecoveryCapsule) {
+            $validatedCapsule = is_string($header['recovery_capsule'])
+                ? base64_decode($header['recovery_capsule'], true) : false;
+            if (! is_string($header['recovery_key_id'])
+                || ! preg_match('/^[A-Za-z0-9._-]{1,64}$/', $header['recovery_key_id'])
+                || ! is_string($validatedCapsule)
+                || strlen($validatedCapsule) !== self::RECOVERY_CAPSULE_BYTES) {
+                throw new RuntimeException('Backup recovery metadata is invalid.');
+            }
+        }
+        if (($recoveryKeyId === null) !== ($recoverySecretKey === null)) {
+            throw new RuntimeException('Both independent recovery key values are required.');
+        }
+        if ($recoveryKeyId !== null) {
+            if (! function_exists('sodium_crypto_box_seal_open')
+                || ! $hasRecoveryCapsule || ! is_string($header['recovery_key_id'])
+                || ! hash_equals($header['recovery_key_id'], $recoveryKeyId)
+                || ! preg_match('/^[A-Za-z0-9._-]{1,64}$/', $recoveryKeyId)
+                || strlen((string) $recoverySecretKey) !== SODIUM_CRYPTO_BOX_SECRETKEYBYTES) {
+                throw new RuntimeException('Independent backup recovery credentials are invalid.');
+            }
+            $recoveryKeyPair = sodium_crypto_box_keypair_from_secretkey_and_publickey(
+                $recoverySecretKey,
+                sodium_crypto_box_publickey_from_secretkey($recoverySecretKey),
+            );
+            try {
+                $key = sodium_crypto_box_seal_open($validatedCapsule, $recoveryKeyPair);
+            } finally {
+                sodium_memzero($recoveryKeyPair);
+            }
+            if (! is_string($key) || strlen($key) !== 32) {
+                throw new RuntimeException('Independent backup recovery authorization failed.');
+            }
+        } else {
+            $key = $this->keys->key($header['key_id']);
+        }
         $nonceOffset = 12 + $headerLength;
         $nonce = substr($archive, $nonceOffset, 12);
         $tag = substr($archive, $nonceOffset + 12, 16);
@@ -553,7 +664,40 @@ final class EncryptedDatabaseBackup
         $isAbsolute = str_starts_with($path, '/') || str_starts_with($path, '\\\\')
             || preg_match('/^[A-Za-z]:[\\\\\/]/', $path) === 1;
 
-        return $isAbsolute ? $path : base_path($path);
+        $candidate = $isAbsolute ? $path : base_path($path);
+
+        return $this->normalizePath($candidate);
+    }
+
+    private function normalizePath(string $path): string
+    {
+        $prefix = str_starts_with($path, '\\\\') ? '\\\\' : '';
+        $path = str_replace('\\', '/', $path);
+        $drive = '';
+        if (preg_match('/^([A-Za-z]:)(\/.*)?$/', $path, $matches) === 1) {
+            $drive = strtoupper($matches[1]);
+            $path = $matches[2] ?? '/';
+        } elseif ($prefix !== '') {
+            $prefix = '//';
+        }
+
+        $segments = [];
+        foreach (explode('/', $path) as $segment) {
+            if ($segment === '' || $segment === '.') {
+                continue;
+            }
+            if ($segment === '..') {
+                if ($segments !== [] && end($segments) !== '..') {
+                    array_pop($segments);
+                } else {
+                    $segments[] = '..';
+                }
+                continue;
+            }
+            $segments[] = $segment;
+        }
+
+        return $prefix.$drive.'/'.implode('/', $segments);
     }
 
     private function assertTransactionalMySqlTables(string $connectionName): void
