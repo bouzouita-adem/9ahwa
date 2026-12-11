@@ -124,13 +124,13 @@ jobs:
           php ../scripts/ci/verify-laravel-mariadb-connection.php
           php artisan migrate:status --no-interaction
 
-      - name: Run opt-in MariaDB security, ordering, option-group, printing, and table-session regressions
+      - name: Run opt-in MariaDB security, ordering, synchronization, printing, and table-session regressions
         working-directory: backend
         run: |
           export DB_USERNAME=rf_ci_runtime
           export DB_PASSWORD="$RF_CI_RUNTIME_PASSWORD"
           export RESTOFLOW_MYSQL_INTEGRATION=1
-          php artisan test --testsuite=Feature --filter='MariaDb(FinancialSecurity|Pack06AProductOptions|Pack06BTakeawayWorkflow|Pack06COptionGroups|Pack07Printing|Pack10TableSessionMutation)IntegrationTest'
+          php artisan test --testsuite=Feature --filter='MariaDb(FinancialSecurity|Pack06AProductOptions|Pack06BTakeawayWorkflow|Pack06COptionGroups|Pack07Printing|Pack08SyncTransport|Pack10TableSessionMutation)IntegrationTest'
           unset DB_PASSWORD RF_CI_RUNTIME_PASSWORD
           printf 'RF_CI_RUNTIME_PASSWORD=\n' >> "$GITHUB_ENV"
 

@@ -20,6 +20,8 @@ C:\php84\php.exe artisan pack08:sync-dispatch <branch-uuid> --limit=50
 
 The dispatcher accepts HTTPS destinations outside loopback, rejects URL credentials/query/fragment values, and does not follow redirects with its bearer token. It sends only the supported encrypted branch-override envelope, retries with bounded exponential backoff, and marks an event acknowledged only when the receipt UUID and ciphertext hash match. If the response is interrupted, it retries the same event identity; the receiver returns a duplicate receipt without a second inbox row.
 
+Inbox receipts distinguish a contiguous event from a deferred version gap. Gapped events remain durably stored as ciphertext; when predecessors arrive, the cursor promotes the now-contiguous sequence. A stale competing base version returns a conflict and does not advance the cursor. A contiguous receipt means sequence storage only: it does not mean that a price was applied or approved. A MariaDB 11.4.10 concurrency regression is part of the disposable-schema CI job; local SQLite coverage does not establish InnoDB lock behavior.
+
 The Business App's **Synchronization** tab shows branch queue and acknowledgement counts plus sanitized retry status codes. It never displays ciphertext, device tokens, key material, or event payloads.
 
 Owners can provision, revoke, and rotate a branch key from the same tab after entering the current password again. A newly provisioned device token is rendered once in component memory for the owner to transfer to the server's protected credential store; it is not copied automatically, logged, or saved to local/session storage. Leaving the tab or reloading clears the displayed token, and the server cannot reveal it again.

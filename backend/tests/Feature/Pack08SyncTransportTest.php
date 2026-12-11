@@ -350,10 +350,48 @@ class Pack08SyncTransportTest extends TestCase
         $envelope['aggregate_version'] = 6;
 
         $this->withToken($device['device_token'])->postJson('/api/sync/v1/events', $envelope)
-            ->assertAccepted()->assertJsonPath('applied', false);
+            ->assertAccepted()->assertJsonPath('applied', false)->assertJsonPath('sequence_status', 'deferred');
         $this->assertSame(4300, (int) DB::table('branch_product_overrides')->where('branch_id', $scope['branch_id'])
             ->value('price_override_millimes'));
-        $this->assertSame('received', DB::table('sync_inbox_events')->value('status'));
+        $this->assertSame('deferred', DB::table('sync_inbox_events')->value('status'));
+    }
+
+    public function test_out_of_order_events_are_promoted_when_the_missing_predecessor_arrives(): void
+    {
+        $owner = $this->owner('moka');
+        $scope = $this->createBranchProduct($owner);
+        foreach ([4500, 4700] as $price) {
+            $this->saveOverride($owner, $scope, [
+                'name_override' => null, 'description_override' => null,
+                'price_override_millimes' => $price, 'available_override' => true,
+            ]);
+        }
+        $events = DB::table('sync_outbox_events')->where('branch_id', $scope['branch_id'])
+            ->orderBy('aggregate_version')->get();
+        $device = $this->provisionDevice($owner, $scope['branch_id']);
+        $second = $this->outboxEnvelope((int) $events[1]->id);
+
+        $this->withToken($device['device_token'])->postJson('/api/sync/v1/events', $second)
+            ->assertAccepted()->assertJsonPath('sequence_status', 'deferred')->assertJsonPath('applied', false);
+        $this->assertSame(0, (int) DB::table('sync_inbox_heads')->value('contiguous_version'));
+
+        $first = $this->outboxEnvelope((int) $events[0]->id);
+        $this->withToken($device['device_token'])->postJson('/api/sync/v1/events', $first)
+            ->assertAccepted()->assertJsonPath('sequence_status', 'contiguous')->assertJsonPath('applied', false);
+        $this->assertSame(2, (int) DB::table('sync_inbox_heads')->value('contiguous_version'));
+        $this->assertSame(['received', 'received'], DB::table('sync_inbox_events')->orderBy('aggregate_version')
+            ->pluck('status')->all());
+
+        $this->withToken($device['device_token'])->postJson('/api/sync/v1/events', $second)
+            ->assertOk()->assertJsonPath('receipt', 'duplicate')->assertJsonPath('sequence_status', 'contiguous');
+
+        $stale = $first;
+        $stale['event_uuid'] = (string) Str::uuid();
+        $stale['idempotency_key'] = (string) Str::uuid();
+        $this->withToken($device['device_token'])->postJson('/api/sync/v1/events', $stale)->assertStatus(409);
+        $this->assertDatabaseCount('sync_inbox_events', 2);
+        $this->assertSame(4700, (int) DB::table('branch_product_overrides')->where('branch_id', $scope['branch_id'])
+            ->value('price_override_millimes'));
     }
 
     public function test_received_remote_price_change_does_not_replace_current_local_price(): void

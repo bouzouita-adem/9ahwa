@@ -193,7 +193,7 @@ class SyncController extends Controller
         ];
 
         try {
-            DB::transaction(function () use ($event, $device, $data): void {
+            $result = DB::transaction(function () use ($event, $device, $data): array {
                 $lockedDevice = DB::table('sync_devices')->where('id', $device->id)->lockForUpdate()->first();
                 abort_unless($lockedDevice && $lockedDevice->status === 'active', 401, 'Invalid sync credentials.');
 
@@ -202,13 +202,79 @@ class SyncController extends Controller
                 $branch = DB::table('restaurant_branches')->where('id', $lockedDevice->branch_id)
                     ->where('restaurant_id', $lockedDevice->restaurant_id)->where('sync_uuid', $data['branch_uuid'])->first();
                 abort_unless($restaurant && $branch, 403, 'Sync scope is not authorized.');
-                abort_unless(DB::table('menu_products')->where('restaurant_id', $lockedDevice->restaurant_id)
-                    ->where('sync_uuid', $data['aggregate_uuid'])->exists(), 403, 'Sync aggregate is not authorized.');
+                $product = DB::table('menu_products')->where('restaurant_id', $lockedDevice->restaurant_id)
+                    ->where('sync_uuid', $data['aggregate_uuid'])->lockForUpdate()->first();
+                abort_unless($product, 403, 'Sync aggregate is not authorized.');
+
+                $existing = DB::table('sync_inbox_events')->where(function ($query) use ($event): void {
+                    $query->where('event_uuid', $event['event_uuid'])
+                        ->orWhere('idempotency_key', $event['idempotency_key']);
+                })->lockForUpdate()->first();
+                if ($existing) {
+                    abort_unless($this->matchesStoredEvent($existing, $event, $lockedDevice), 409,
+                        'Sync event conflicts with a previously received event.');
+                    DB::table('sync_devices')->where('id', $lockedDevice->id)->update([
+                        'last_seen_at' => now(), 'updated_at' => now(),
+                    ]);
+
+                    return [
+                        'receipt' => 'duplicate',
+                        'sequence_status' => $existing->status === 'received' ? 'contiguous' : 'deferred',
+                    ];
+                }
+
+                $head = DB::table('sync_inbox_heads')->where('branch_id', $lockedDevice->branch_id)
+                    ->where('aggregate_type', $event['aggregate_type'])->where('aggregate_uuid', $event['aggregate_uuid'])
+                    ->lockForUpdate()->first();
+                if (! $head) {
+                    DB::table('sync_inbox_heads')->insert([
+                        'restaurant_id' => $lockedDevice->restaurant_id,
+                        'branch_id' => $lockedDevice->branch_id,
+                        'aggregate_type' => $event['aggregate_type'],
+                        'aggregate_uuid' => $event['aggregate_uuid'],
+                        'contiguous_version' => 0,
+                        'created_at' => now(), 'updated_at' => now(),
+                    ]);
+                    $head = DB::table('sync_inbox_heads')->where('branch_id', $lockedDevice->branch_id)
+                        ->where('aggregate_type', $event['aggregate_type'])
+                        ->where('aggregate_uuid', $event['aggregate_uuid'])->lockForUpdate()->firstOrFail();
+                }
+                abort_unless((int) $head->restaurant_id === (int) $lockedDevice->restaurant_id, 403,
+                    'Sync aggregate is not authorized.');
+
+                $contiguousVersion = (int) $head->contiguous_version;
+                abort_if((int) $event['base_version'] < $contiguousVersion, 409,
+                    'Sync event is based on a stale aggregate version and requires conflict review.');
+                $event['status'] = (int) $event['base_version'] === $contiguousVersion ? 'received' : 'deferred';
 
                 DB::table('sync_inbox_events')->insert($event);
+                if ($event['status'] === 'received') {
+                    $contiguousVersion = (int) $event['aggregate_version'];
+                    while (true) {
+                        $next = DB::table('sync_inbox_events')->where('branch_id', $lockedDevice->branch_id)
+                            ->where('aggregate_type', $event['aggregate_type'])->where('aggregate_uuid', $event['aggregate_uuid'])
+                            ->where('base_version', $contiguousVersion)->where('status', 'deferred')
+                            ->orderBy('id')->lockForUpdate()->first();
+                        if (! $next) {
+                            break;
+                        }
+                        DB::table('sync_inbox_events')->where('id', $next->id)->update([
+                            'status' => 'received', 'updated_at' => now(),
+                        ]);
+                        $contiguousVersion = (int) $next->aggregate_version;
+                    }
+                    DB::table('sync_inbox_heads')->where('id', $head->id)->update([
+                        'contiguous_version' => $contiguousVersion, 'updated_at' => now(),
+                    ]);
+                }
                 DB::table('sync_devices')->where('id', $lockedDevice->id)->update([
                     'last_seen_at' => now(), 'updated_at' => now(),
                 ]);
+
+                return [
+                    'receipt' => 'durably_received',
+                    'sequence_status' => $event['status'] === 'received' ? 'contiguous' : 'deferred',
+                ];
             });
         } catch (QueryException) {
             $existing = DB::table('sync_inbox_events')->where('event_uuid', $data['event_uuid'])
@@ -217,15 +283,14 @@ class SyncController extends Controller
                     $query->where('branch_id', $event['branch_id'])->where('aggregate_type', $event['aggregate_type'])
                         ->where('aggregate_uuid', $event['aggregate_uuid'])->where('aggregate_version', $event['aggregate_version']);
                 })->first();
-            abort_unless($existing && $existing->event_uuid === $event['event_uuid']
-                && $existing->idempotency_key === $event['idempotency_key']
-                && hash_equals($existing->payload_hash, $event['payload_hash']), 409,
+            abort_unless($existing && $this->matchesStoredEvent($existing, $event, $device), 409,
                 'Sync event conflicts with a previously received event.');
 
             return response()->json([
                 'event_uuid' => $event['event_uuid'],
                 'payload_hash' => $event['payload_hash'],
                 'receipt' => 'duplicate',
+                'sequence_status' => $existing->status === 'received' ? 'contiguous' : 'deferred',
                 'applied' => false,
             ]);
         }
@@ -233,9 +298,31 @@ class SyncController extends Controller
         return response()->json([
             'event_uuid' => $event['event_uuid'],
             'payload_hash' => $event['payload_hash'],
-            'receipt' => 'durably_received',
+            'receipt' => $result['receipt'],
+            'sequence_status' => $result['sequence_status'],
             'applied' => false,
-        ], 202);
+        ], $result['receipt'] === 'duplicate' ? 200 : 202);
+    }
+
+    private function matchesStoredEvent(object $existing, array $event, object $device): bool
+    {
+        foreach ([
+            'event_uuid', 'idempotency_key', 'event_type', 'restaurant_uuid', 'branch_uuid',
+            'aggregate_type', 'aggregate_uuid', 'nonce', 'payload_hash',
+        ] as $field) {
+            if ($existing->{$field} !== $event[$field]) {
+                return false;
+            }
+        }
+
+        foreach (['schema_version', 'base_version', 'aggregate_version', 'key_version'] as $field) {
+            if ((int) $existing->{$field} !== (int) $event[$field]) {
+                return false;
+            }
+        }
+
+        return (int) $existing->restaurant_id === (int) $device->restaurant_id
+            && (int) $existing->branch_id === (int) $device->branch_id;
     }
 
     private function authorizedBusinessUser(Request $request): User
