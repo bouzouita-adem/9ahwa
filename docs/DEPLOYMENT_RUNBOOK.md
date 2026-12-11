@@ -76,6 +76,6 @@ Use `GET /api/health` as a liveness check only. It does not prove database conne
 ## Current capability limits
 
 - Pack 05 activation is per restaurant and remains a deliberate owner action after onboarding prerequisites; database deployment alone does not activate a restaurant.
-- Pack 08 does not provide cloud synchronization or a durable offline write queue.
+- Pack 08 currently provides only encrypted branch product-override transport with durable conflict review. It is not a complete cross-installation cloud sync or offline write queue; do not rely on it for production synchronization.
 - Pack 07 only simulates printer jobs; no physical printer output is enabled.
 - No live payment processor, billing integration, or tax-certified fiscal report is implemented.

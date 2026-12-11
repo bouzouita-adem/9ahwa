@@ -133,4 +133,4 @@ Before the first migration, verify the effective host, port, schema, authenticat
 
 Do not expose `php artisan serve` or Vite to the public internet. Serve only `backend/public` behind a correctly configured HTTPS web server or reverse proxy. Set `APP_ENV=production`, `APP_DEBUG=false`, a stable `APP_KEY`, exact HTTPS CORS origins, and least-privilege database credentials. Follow the deployment runbook for maintenance, queue/scheduler operation, backups, migration identity, reconciliation, and failure recovery.
 
-Pack 08 cloud/offline synchronization, live payment processing, fiscal certification, physical printer output, and subscription billing are not provided by this installation guide or the current implementation.
+Pack 08 has only a partial encrypted branch product-override transport and conflict review. Full cloud/offline synchronization, live payment processing, fiscal certification, physical printer output, and subscription billing are not provided by this installation guide or the current implementation.

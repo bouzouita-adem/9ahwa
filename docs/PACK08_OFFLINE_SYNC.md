@@ -25,7 +25,7 @@ These omissions are deliberate safety boundaries. A local request can time out a
 - Business App TypeScript and production build: passed on 2026-12-09.
 - Client App TypeScript and production build: passed on 2026-12-09.
 - Browser outage/reconnection E2E: not run.
-- Laravel on 2026-12-11: full isolated SQLite suite passed 176 tests discovered (158 passed, 18 opt-in MariaDB skipped), 1,663 assertions using PHP 8.4.28. Focused Pack 08 suite passed 26 tests / 456 assertions.
+- Laravel on 2026-12-11: full isolated SQLite suite passed 177 tests discovered (159 passed, 18 opt-in MariaDB skipped), 1,684 assertions using PHP 8.4.28. Focused Pack 08 suite passed 27 tests / 477 assertions.
 - MariaDB behavior: unverified in this checkpoint; opt-in integration tests were skipped. No live MariaDB connection was made.
 - Authenticated browser outage/reconnection or cloud/branch sync E2E: not run.
 
