@@ -1123,6 +1123,10 @@ class Pack08SyncTransportTest extends TestCase
         $cipher = app(BranchSyncCipher::class);
         $version = $cipher->rotate($scope['restaurant_id'], $scope['branch_id'], (int) $owner->id);
         $this->assertSame(2, $version);
+        $this->assertDatabaseHas('sync_security_events', [
+            'restaurant_id' => $scope['restaurant_id'], 'branch_id' => $scope['branch_id'],
+            'actor_id' => $owner->id, 'event_type' => 'branch_key_rotated',
+        ]);
         $this->assertDatabaseCount('sync_branch_keys', 2);
         $this->assertDatabaseHas('sync_branch_keys', ['branch_id' => $scope['branch_id'],
             'key_version' => 1, 'active' => false, 'active_branch_id' => null]);
