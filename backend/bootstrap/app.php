@@ -16,13 +16,24 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withSchedule(function (Schedule $schedule): void {
         if (config('pack08.installation_role') === 'branch') {
-            $schedule->command('pack08:sync-dispatch-all --limit=50')
+            $alertEmail = config('pack08.alert_email');
+            $syncRetry = $schedule->command('pack08:sync-dispatch-all --limit=50')
                 ->everyMinute()
                 ->withoutOverlapping();
+            if (is_string($alertEmail) && $alertEmail !== '') {
+                $syncRetry->emailOutputOnFailure($alertEmail);
+            }
             if (config('pack08.backups.enabled')) {
-                $schedule->command('pack08:backup-create')
+                $backup = $schedule->command('pack08:backup-create')
                     ->dailyAt((string) config('pack08.backups.schedule_time', '02:15'))
                     ->withoutOverlapping();
+                $backupAudit = $schedule->command('pack08:backup-audit')
+                    ->dailyAt((string) config('pack08.backups.audit_time', '03:00'))
+                    ->withoutOverlapping();
+                if (is_string($alertEmail) && $alertEmail !== '') {
+                    $backup->emailOutputOnFailure($alertEmail);
+                    $backupAudit->emailOutputOnFailure($alertEmail);
+                }
             }
         }
     })

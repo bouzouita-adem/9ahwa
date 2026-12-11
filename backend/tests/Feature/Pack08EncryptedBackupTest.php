@@ -152,6 +152,25 @@ final class Pack08EncryptedBackupTest extends TestCase
         }
     }
 
+    public function test_revoked_historical_key_does_not_delete_or_bypass_an_existing_archive(): void
+    {
+        $oldKey = random_bytes(32);
+        $creator = new EncryptedDatabaseBackup($this->keyProvider('old-v1', ['old-v1' => $oldKey]));
+        $creator->create($this->sourceConnection, $this->archivePath);
+
+        $afterRevocation = new EncryptedDatabaseBackup($this->keyProvider('new-v2', [
+            'new-v2' => random_bytes(32),
+        ]));
+        try {
+            $afterRevocation->verify($this->archivePath);
+            $this->fail('A revoked historical key must not be replaced by a different key.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('unavailable', strtolower($exception->getMessage()));
+        }
+
+        $this->assertFileExists($this->archivePath);
+    }
+
     public function test_process_keyring_requires_external_material_and_retains_historical_key_versions(): void
     {
         $activeVariable = 'RESTOFLOW_BACKUP_ACTIVE_KEY_ID';
@@ -261,10 +280,28 @@ final class Pack08EncryptedBackupTest extends TestCase
             ])->assertSuccessful();
             $this->assertSame(12345, DB::connection($this->targetConnection)
                 ->table('backup_items')->value('amount_millimes'));
+            $this->artisan('pack08:backup-audit')->assertSuccessful();
+
+            $archiveContents = file_get_contents($archives[0]);
+            $archiveContents[strlen($archiveContents) - 1] = chr(ord($archiveContents[strlen($archiveContents) - 1]) ^ 1);
+            file_put_contents($archives[0], $archiveContents);
+            $this->artisan('pack08:backup-audit')->assertFailed();
+            $this->assertFileExists($archives[0]);
         } finally {
             $previousActive === false ? putenv($activeVariable) : putenv($activeVariable.'='.$previousActive);
             $previousRing === false ? putenv($ringVariable) : putenv($ringVariable.'='.$previousRing);
         }
+    }
+
+    public function test_backup_audit_fails_when_the_configured_archive_directory_is_empty(): void
+    {
+        $this->commandBackupDirectory = sys_get_temp_dir().DIRECTORY_SEPARATOR
+            .'restoflow-pack08-empty-audit-'.Str::uuid();
+        mkdir($this->commandBackupDirectory);
+        config(['pack08.backups.enabled' => true,
+            'pack08.backups.directory' => $this->commandBackupDirectory]);
+
+        $this->artisan('pack08:backup-audit')->assertFailed();
     }
 
     public function test_key_rotation_keeps_previous_archive_recoverable_only_while_old_key_is_retained(): void
