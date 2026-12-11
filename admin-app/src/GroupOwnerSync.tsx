@@ -32,10 +32,12 @@ export default function GroupOwnerSync({token}:{token:string}){
  const [branches,setBranches]=useState<Branch[]>([]),[branchId,setBranchId]=useState<number|null>(null)
  const [products,setProducts]=useState<Product[]>([]),[productScope,setProductScope]=useState<string|null>(null),[productId,setProductId]=useState<number|null>(null)
  const [conflicts,setConflicts]=useState<Conflict[]>([]),[password,setPassword]=useState('')
- const [financial,setFinancial]=useState<FinancialReconciliation|null>(null)
+ const [financialResult,setFinancialResult]=useState<{scopeKey:string;value:FinancialReconciliation}|null>(null)
  const [newPrice,setNewPrice]=useState(''),[oneTimeCode,setOneTimeCode]=useState('')
  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false)
  const branch=branches.find(row=>row.branch_id===branchId)??null
+ const financialScopeKey=groupId!==null&&branchId!==null?`${groupId}:${branchId}`:null
+ const financial=financialResult?.scopeKey===financialScopeKey?financialResult.value:null
  const productScopeKey=groupId!==null&&branchId!==null?`${groupId}:${branchId}`:null
  const visibleProducts=productScope===productScopeKey?products:[]
  const product=visibleProducts.find(row=>row.id===productId)??null
@@ -72,11 +74,11 @@ export default function GroupOwnerSync({token}:{token:string}){
  },[applyScope,loadScope])
 
  useEffect(()=>{
-  if(groupId===null||branchId===null){setFinancial(null);return}
+  if(groupId===null||branchId===null)return
+  const scopeKey=`${groupId}:${branchId}`
   let live=true
-  setFinancial(null)
   api<FinancialReconciliation>(`/group-owner/groups/${groupId}/branches/${branchId}/financial-reconciliation`,'GET',undefined,token)
-   .then(result=>{if(live)setFinancial(result)})
+   .then(result=>{if(live)setFinancialResult({scopeKey,value:result})})
    .catch(e=>{if(live)setError(errorText(e))})
   return()=>{live=false}
  },[groupId,branchId,token])
