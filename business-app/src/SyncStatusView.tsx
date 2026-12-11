@@ -3,9 +3,11 @@ import {api,errorText} from './api'
 import {useBusinessLocale} from './locale-context'
 
 type SyncBranch={
+  branch_id:number
   branch_uuid:string|null
   branch_name:string
   active:boolean
+  active_device_uuid:string|null
   pending_outbox:number
   acknowledged_events:number
   events_needing_attention:number
@@ -16,7 +18,11 @@ export default function SyncStatusView({token}:{token:string}){
   const {t}=useBusinessLocale()
   const [branches,setBranches]=useState<SyncBranch[]>([])
   const [error,setError]=useState('')
+  const [notice,setNotice]=useState('')
   const [loaded,setLoaded]=useState(false)
+  const [currentPassword,setCurrentPassword]=useState('')
+  const [busyAction,setBusyAction]=useState('')
+  const [oneTimeDeviceToken,setOneTimeDeviceToken]=useState('')
   const refresh=useCallback(async()=>{
     try{
       const result=await api<{branches:SyncBranch[]}>('/business/sync/status','GET',undefined,token)
@@ -31,6 +37,28 @@ export default function SyncStatusView({token}:{token:string}){
     return ()=>{window.clearTimeout(initial);window.clearInterval(timer)}
   },[refresh])
 
+  const manageDevice=async(branch:SyncBranch,action:'provision'|'revoke'|'rotate')=>{
+    if(!branch.branch_uuid)return
+    if(!currentPassword){setError(t('syncReauthRequired'));return}
+    setBusyAction(`${action}:${branch.branch_uuid}`)
+    setError('')
+    setNotice('')
+    setOneTimeDeviceToken('')
+    try{
+      if(action==='provision'){
+        const result=await api<{device_token:string}>(`/business/sync/branches/${branch.branch_id}/devices`,'POST',{current_password:currentPassword},token)
+        setOneTimeDeviceToken(result.device_token)
+      }else if(action==='revoke'){
+        await api(`/business/sync/devices/${encodeURIComponent(branch.active_device_uuid??'')}/revoke`,'POST',{current_password:currentPassword},token)
+      }else{
+        await api(`/business/sync/branches/${branch.branch_id}/rotate-key`,'POST',{current_password:currentPassword},token)
+      }
+      setCurrentPassword('')
+      setNotice(t('syncUpdated'))
+      await refresh()
+    }catch(e){setError(errorText(e))}finally{setCurrentPassword('');setBusyAction('')}
+  }
+
   return <section className="stack" aria-live="polite">
     <div className="panel">
       <h2>{t('syncStatusTitle')}</h2>
@@ -39,6 +67,13 @@ export default function SyncStatusView({token}:{token:string}){
       <button className="secondary" onClick={()=>void refresh()}>{t('syncRefresh')}</button>
     </div>
     {error&&<div className="error" role="alert">{error}</div>}
+    {notice&&<div className="success" role="status">{notice}</div>}
+    {oneTimeDeviceToken&&<div className="panel stack" role="status">
+      <strong>{t('syncTokenOnce')}</strong>
+      <code>{oneTimeDeviceToken}</code>
+      <p>{t('syncTokenStore')}</p>
+      <button className="secondary" onClick={()=>setOneTimeDeviceToken('')}>{t('syncHideToken')}</button>
+    </div>}
     {!loaded&&!error&&<p>{t('loading')}</p>}
     {loaded&&branches.length===0&&<div className="panel">{t('syncNoBranches')}</div>}
     <div className="grid">
@@ -50,6 +85,19 @@ export default function SyncStatusView({token}:{token:string}){
         <small>{branch.last_acknowledged_at
           ? `${t('syncLastAcknowledged')}: ${new Date(branch.last_acknowledged_at).toLocaleString()}`
           : t('syncNoAcknowledgement')}</small>
+        <div className="stack">
+          <strong>{t('syncDeviceAuthority')}</strong>
+          <small>{branch.active_device_uuid?`${t('syncActiveDevice')}: ${branch.active_device_uuid}`:t('syncNoDevice')}</small>
+          <label htmlFor={`sync-owner-password-${branch.branch_uuid}`}>{t('syncOwnerReauth')}</label>
+          <input id={`sync-owner-password-${branch.branch_uuid}`} type="password" autoComplete="current-password"
+            value={currentPassword} onChange={event=>setCurrentPassword(event.target.value)}/>
+          {!branch.active_device_uuid
+            ? <button disabled={busyAction!==''||!currentPassword} onClick={()=>void manageDevice(branch,'provision')}>{t('syncProvision')}</button>
+            : <div className="row">
+              <button className="secondary" disabled={busyAction!==''||!currentPassword} onClick={()=>void manageDevice(branch,'revoke')}>{t('syncRevoke')}</button>
+              <button className="secondary" disabled={busyAction!==''||!currentPassword} onClick={()=>void manageDevice(branch,'rotate')}>{t('syncRotateKey')}</button>
+            </div>}
+        </div>
       </article>)}
     </div>
   </section>

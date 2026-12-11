@@ -27,9 +27,12 @@ class SyncController extends Controller
                 $outbox = DB::table('sync_outbox_events')->where('branch_id', $branch->id);
 
                 return [
+                    'branch_id' => (int) $branch->id,
                     'branch_uuid' => $branch->sync_uuid,
                     'branch_name' => $branch->name,
                     'active' => (bool) $branch->active,
+                    'active_device_uuid' => DB::table('sync_devices')->where('branch_id', $branch->id)
+                        ->where('status', 'active')->value('device_uuid'),
                     'pending_outbox' => (clone $outbox)->whereIn('status', ['pending', 'processing'])->count(),
                     'acknowledged_events' => (clone $outbox)->where('status', 'acknowledged')->count(),
                     'events_needing_attention' => (clone $outbox)->whereNotNull('last_error_code')->count(),

@@ -199,6 +199,12 @@ class Pack08SyncTransportTest extends TestCase
         ])
             ->assertStatus(409);
 
+        $status = $this->asBusiness($owner)->getJson('/api/business/sync/status')->assertOk();
+        $branchStatus = collect($status->json('branches'))->firstWhere('branch_uuid', $first['branch_uuid']);
+        $this->assertSame($first['device_uuid'], $branchStatus['active_device_uuid']);
+        $this->assertArrayNotHasKey('token_hash', $branchStatus);
+        $this->assertArrayNotHasKey('device_token', $branchStatus);
+
         $this->asBusiness($owner)->postJson('/api/business/sync/devices/'.$first['device_uuid'].'/revoke', [
             'current_password' => 'Pack08-owner-pass',
         ])

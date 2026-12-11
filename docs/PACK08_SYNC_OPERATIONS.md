@@ -22,6 +22,8 @@ The dispatcher accepts HTTPS destinations outside loopback, rejects URL credenti
 
 The Business App's **Synchronization** tab shows branch queue and acknowledgement counts plus sanitized retry status codes. It never displays ciphertext, device tokens, key material, or event payloads.
 
+Owners can provision, revoke, and rotate a branch key from the same tab after entering the current password again. A newly provisioned device token is rendered once in component memory for the owner to transfer to the server's protected credential store; it is not copied automatically, logged, or saved to local/session storage. Leaving the tab or reloading clears the displayed token, and the server cannot reveal it again.
+
 ## Key and recovery limits
 
 - A random AES-256-GCM key is created per branch and wrapped with Laravel `APP_KEY`. Rotations retain old key versions and are refused while events encrypted with the current key remain unacknowledged.
