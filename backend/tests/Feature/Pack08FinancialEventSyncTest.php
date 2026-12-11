@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\User;
 use App\Support\Sync\BranchSyncCipher;
 use App\Support\Sync\SyncFinancialOutboxDispatcher;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
@@ -409,6 +410,63 @@ class Pack08FinancialEventSyncTest extends TestCase
             'id' => $second->id, 'status' => 'pending', 'last_error_code' => 'remote_unavailable',
         ]);
         $this->assertNotNull(DB::table('sync_financial_outbox_events')->where('id', $second->id)->value('next_attempt_at'));
+    }
+
+    public function test_financial_dispatch_recovers_when_remote_receipt_commits_but_acknowledgement_is_interrupted(): void
+    {
+        $owner = $this->owner();
+        $scope = $this->enrolledBranch($owner);
+        $drawerId = $this->branchDrawer($owner, $scope['branch_id']);
+        $table = $this->servedTable($scope, $scope['branch_id']);
+        $this->pay($owner, $table, $drawerId, (string) Str::uuid());
+        $event = DB::table('sync_financial_outbox_events')->firstOrFail();
+        $branchUuid = (string) DB::table('restaurant_branches')->where('id', $scope['branch_id'])->value('sync_uuid');
+        $cloudReceipts = [];
+        $requestIdentities = [];
+        $dropFirstAcknowledgement = true;
+
+        Http::fake(function ($request) use ($event, $branchUuid, &$cloudReceipts, &$requestIdentities, &$dropFirstAcknowledgement) {
+            if (str_ends_with($request->url(), '/api/sync/v1/financial-events')) {
+                $requestIdentities[] = [$request['event_uuid'], $request['idempotency_key'], $request['payload_hash']];
+                $cloudReceipts[$request['event_uuid']] = $request['payload_hash'];
+                if ($dropFirstAcknowledgement) {
+                    $dropFirstAcknowledgement = false;
+                    throw new ConnectionException('Synthetic acknowledgement interruption after durable receipt.');
+                }
+
+                return Http::response([
+                    'event_uuid' => $event->event_uuid, 'payload_hash' => $event->payload_hash,
+                    'receipt' => 'duplicate',
+                ], 200);
+            }
+            if (str_ends_with($request->url(), '/api/sync/v1/financial-watermarks')) {
+                return Http::response([
+                    'report_uuid' => $request['report_uuid'], 'branch_uuid' => $branchUuid,
+                    'last_sequence' => $request['last_sequence'], 'receipt' => 'durably_recorded',
+                ], 202);
+            }
+
+            return Http::response([], 404);
+        });
+
+        $dispatcher = app(SyncFinancialOutboxDispatcher::class);
+        $first = $dispatcher->dispatchBranch($branchUuid, $scope['device_token'], 'http://127.0.0.1:8765');
+        $this->assertSame(['sent' => 1, 'acknowledged' => 0, 'retried' => 1, 'blocked' => 0], $first);
+        $this->assertDatabaseHas('sync_financial_outbox_events', [
+            'id' => $event->id, 'status' => 'pending', 'last_error_code' => 'connection_failed',
+        ]);
+        $this->assertDatabaseCount('table_payments', 1);
+        $this->assertCount(1, $cloudReceipts);
+
+        Carbon::setTestNow(now()->addSeconds(16));
+        $second = $dispatcher->dispatchBranch($branchUuid, $scope['device_token'], 'http://127.0.0.1:8765');
+        $this->assertSame(['sent' => 1, 'acknowledged' => 1, 'retried' => 0, 'blocked' => 0], $second);
+        $this->assertDatabaseHas('sync_financial_outbox_events', [
+            'id' => $event->id, 'status' => 'acknowledged', 'last_error_code' => null,
+        ]);
+        $this->assertCount(1, $cloudReceipts);
+        $this->assertSame($requestIdentities[0], $requestIdentities[1]);
+        $this->assertDatabaseCount('table_payments', 1);
     }
 
     public function test_cloud_financial_watermarks_are_monotonic_scoped_and_idempotent(): void
