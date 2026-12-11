@@ -8,7 +8,6 @@ use App\Support\PrinterAudit;
 use App\Support\PrintQueue;
 use App\Support\SaasEntitlements;
 use App\Support\Printing\PrinterAddressPolicy;
-use App\Support\Printing\PrinterConfigurationFailure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
