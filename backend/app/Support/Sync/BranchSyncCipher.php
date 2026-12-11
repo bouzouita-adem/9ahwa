@@ -57,6 +57,72 @@ class BranchSyncCipher
     }
 
     /**
+     * Decrypt an authenticated event envelope using only the retained key for
+     * its exact restaurant, branch, and key version.
+     *
+     * @return array<string, mixed>
+     */
+    public function decryptPayload(
+        int $restaurantId,
+        int $branchId,
+        int $keyVersion,
+        string $encodedNonce,
+        string $encodedCiphertext,
+        string $payloadHash,
+    ): array {
+        abort_unless(hash_equals(hash('sha256', $encodedNonce."\0".$encodedCiphertext), $payloadHash), 422,
+            'Sync envelope integrity check failed.');
+
+        $nonce = base64_decode($encodedNonce, true);
+        $combinedCiphertext = base64_decode($encodedCiphertext, true);
+        abort_unless($nonce !== false && strlen($nonce) === 12
+            && $combinedCiphertext !== false && strlen($combinedCiphertext) >= 16, 422,
+            'Sync envelope is invalid.');
+
+        $key = DB::table('sync_branch_keys')->where('restaurant_id', $restaurantId)
+            ->where('branch_id', $branchId)->where('key_version', $keyVersion)->first();
+        if (! $key) {
+            throw new RuntimeException('Sync event key version is unavailable.');
+        }
+
+        try {
+            $keyBytes = base64_decode(Crypt::decryptString($key->wrapped_key), true);
+        } catch (\Throwable $exception) {
+            throw new RuntimeException('Sync event key cannot be opened.', previous: $exception);
+        }
+
+        if ($keyBytes === false || strlen($keyBytes) !== 32) {
+            throw new RuntimeException('Sync event key is invalid.');
+        }
+
+        $plaintext = null;
+        try {
+            $tag = substr($combinedCiphertext, -16);
+            $ciphertext = substr($combinedCiphertext, 0, -16);
+            $plaintext = openssl_decrypt($ciphertext, 'aes-256-gcm', $keyBytes, OPENSSL_RAW_DATA, $nonce, $tag);
+            if ($plaintext === false) {
+                throw new RuntimeException('Sync event authentication failed.');
+            }
+
+            $payload = json_decode($plaintext, true, 32, JSON_THROW_ON_ERROR);
+            if (! is_array($payload)) {
+                throw new RuntimeException('Sync event payload is invalid.');
+            }
+
+            return $payload;
+        } catch (\JsonException $exception) {
+            throw new RuntimeException('Sync event payload is invalid.', previous: $exception);
+        } finally {
+            if (function_exists('sodium_memzero')) {
+                sodium_memzero($keyBytes);
+                if (is_string($plaintext)) {
+                    sodium_memzero($plaintext);
+                }
+            }
+        }
+    }
+
+    /**
      * Rotate branch key material only after all events encrypted by the active
      * key have been acknowledged. Old keys remain for retained history.
      */

@@ -42,6 +42,12 @@ Route::middleware(['auth:sanctum','throttle:120,1'])->group(function(){
         Route::post('/sync/branches/{branchId}/devices',[Sync::class,'provisionDevice'])->whereNumber('branchId')->middleware('throttle:sync-provision');
         Route::post('/sync/devices/{deviceUuid}/revoke',[Sync::class,'revokeDevice'])->whereUuid('deviceUuid')->middleware('throttle:sync-provision');
         Route::post('/sync/branches/{branchId}/rotate-key',[Sync::class,'rotateBranchKey'])->whereNumber('branchId')->middleware('throttle:sync-provision');
+        Route::post('/sync/branches/{branchId}/approvers',[Sync::class,'assignBranchApprover'])->whereNumber('branchId')->middleware('throttle:sync-provision');
+        Route::delete('/sync/branches/{branchId}/approvers/{managerId}',[Sync::class,'revokeBranchApprover'])
+            ->whereNumber(['branchId','managerId'])->middleware('throttle:sync-provision');
+        Route::get('/sync/conflicts',[Sync::class,'conflicts']);
+        Route::post('/sync/conflicts/{eventUuid}/decision',[Sync::class,'decideConflict'])
+            ->whereUuid('eventUuid')->middleware('throttle:12,1');
         Route::get('/printing',[Printing::class,'index']);
         Route::post('/printing/branches',[Printing::class,'createBranch'])->middleware('throttle:12,1');
         Route::patch('/printing/branches/{id}',[Printing::class,'updateBranch'])->whereNumber('id');

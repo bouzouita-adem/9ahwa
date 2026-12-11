@@ -81,8 +81,17 @@ class SyncOutboxDispatcher
                     && is_array($body)
                     && ($body['event_uuid'] ?? null) === $event->event_uuid
                     && ($body['payload_hash'] ?? null) === $event->payload_hash
-                    && in_array($body['receipt'] ?? null, ['durably_received', 'duplicate'], true);
+                    && in_array($body['receipt'] ?? null, ['durably_received', 'duplicate', 'conflict_pending'], true);
                 if ($validAck) {
+                    if (($body['receipt'] ?? null) === 'conflict_pending') {
+                        DB::table('sync_outbox_events')->where('id', $event->id)->update([
+                            'status' => 'blocked', 'next_attempt_at' => null,
+                            'last_error_code' => 'remote_conflict', 'updated_at' => now(),
+                        ]);
+                        $counters['retried']++;
+
+                        continue;
+                    }
                     DB::table('sync_outbox_events')->where('id', $event->id)->update([
                         'status' => 'acknowledged', 'acknowledged_at' => now(),
                         'next_attempt_at' => null, 'last_error_code' => null, 'updated_at' => now(),
