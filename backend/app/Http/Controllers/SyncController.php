@@ -11,6 +11,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -34,6 +35,7 @@ class SyncController extends Controller
         return [
             'branches' => $branches->map(static function (object $branch) use ($user): array {
                 $outbox = DB::table('sync_outbox_events')->where('branch_id', $branch->id);
+                $controlOutbox = DB::table('sync_control_outbox_events')->where('branch_id', $branch->id);
 
                 return [
                     'branch_id' => (int) $branch->id,
@@ -43,8 +45,10 @@ class SyncController extends Controller
                     'active_device_uuid' => DB::table('sync_devices')->where('branch_id', $branch->id)
                         ->where('status', 'active')->value('device_uuid'),
                     'pending_outbox' => (clone $outbox)->whereIn('status', ['pending', 'processing'])->count(),
+                    'pending_control_events' => (clone $controlOutbox)->whereIn('status', ['pending', 'processing'])->count(),
                     'acknowledged_events' => (clone $outbox)->where('status', 'acknowledged')->count(),
                     'events_needing_attention' => (clone $outbox)->whereNotNull('last_error_code')->count(),
+                    'control_events_needing_attention' => (clone $controlOutbox)->whereNotNull('last_error_code')->count(),
                     'pending_conflicts' => DB::table('sync_inbox_conflicts')->where('restaurant_id', $user->restaurant_id)
                         ->where('branch_id', $branch->id)->where('status', 'pending')->count(),
                     'assigned_approvers' => DB::table('sync_branch_approvers as a')
@@ -355,6 +359,29 @@ class SyncController extends Controller
             if ($device->status === 'revoked') {
                 return;
             }
+            $secret = DB::table('sync_installation_secrets')->where('branch_id', $device->branch_id)
+                ->where('installation_uuid', $device->installation_uuid)->first();
+            if ($secret) {
+                $eventUuid = (string) Str::uuid();
+                $payload = ['installation_uuid' => $device->installation_uuid];
+                $payloadJson = json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+                $payloadHash = hash('sha256', 'device.revoked|'.$device->installation_uuid);
+                $alreadyQueued = DB::table('sync_control_outbox_events')->where('branch_id', $device->branch_id)
+                    ->where('installation_uuid', $device->installation_uuid)->where('event_type', 'device.revoked')
+                    ->where('payload_hash', $payloadHash)->exists();
+                if (! $alreadyQueued) {
+                    DB::table('sync_control_outbox_events')->insert([
+                        'event_uuid' => $eventUuid, 'restaurant_id' => $owner->restaurant_id,
+                        'branch_id' => $device->branch_id, 'installation_uuid' => $device->installation_uuid,
+                        'event_type' => 'device.revoked', 'payload_ciphertext' => Crypt::encryptString($payloadJson),
+                        'payload_hash' => $payloadHash, 'status' => 'pending', 'attempts' => 0,
+                        'next_attempt_at' => null, 'created_at' => now(), 'updated_at' => now(),
+                    ]);
+                }
+                if (function_exists('sodium_memzero')) {
+                    sodium_memzero($payloadJson);
+                }
+            }
             DB::table('sync_devices')->where('id', $device->id)->update([
                 'status' => 'revoked', 'authority_branch_id' => null, 'updated_at' => now(),
             ]);
@@ -373,13 +400,49 @@ class SyncController extends Controller
         $user = $this->authorizedBusinessUser($request);
         abort_unless($user->role === 'owner', 403, 'Only a restaurant owner can rotate a branch sync key.');
         $credentials = $request->validate(['current_password' => ['required', 'string', 'max:255']]);
-        $version = DB::transaction(function () use ($request, $credentials, $branchId, $cipher): int {
+        $result = DB::transaction(function () use ($request, $credentials, $branchId, $cipher): array {
             $owner = $this->lockCurrentOwner($request, $credentials['current_password']);
+            $version = $cipher->rotate((int) $owner->restaurant_id, $branchId, (int) $owner->id);
+            $branch = DB::table('restaurant_branches')->where('id', $branchId)
+                ->where('restaurant_id', $owner->restaurant_id)->firstOrFail();
+            $secret = DB::table('sync_installation_secrets')->where('branch_id', $branchId)->first();
+            $device = $secret ? DB::table('sync_devices')->where('restaurant_id', $owner->restaurant_id)
+                ->where('branch_id', $branchId)->where('installation_uuid', $secret->installation_uuid)
+                ->where('status', 'active')->first() : null;
+            $distributionPending = false;
 
-            return $cipher->rotate((int) $owner->restaurant_id, $branchId, (int) $owner->id);
+            if ($secret && $device) {
+                $keyRing = $cipher->enrollmentKeyRing((int) $owner->restaurant_id, $branchId, (int) $owner->id);
+                $payload = [
+                    'installation_uuid' => $secret->installation_uuid,
+                    'active_key_version' => $keyRing['active_key_version'],
+                    'key_ring' => $keyRing['key_ring'],
+                ];
+                $payloadJson = json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+                $payloadHash = hash('sha256', $payloadJson);
+                DB::table('sync_control_outbox_events')->insert([
+                    'event_uuid' => (string) Str::uuid(), 'restaurant_id' => $owner->restaurant_id,
+                    'branch_id' => $branchId, 'installation_uuid' => $secret->installation_uuid,
+                    'event_type' => 'key_ring.updated', 'payload_ciphertext' => Crypt::encryptString($payloadJson),
+                    'payload_hash' => $payloadHash, 'status' => 'pending', 'attempts' => 0,
+                    'next_attempt_at' => null, 'created_at' => now(), 'updated_at' => now(),
+                ]);
+                if (function_exists('sodium_memzero')) {
+                    sodium_memzero($payloadJson);
+                    foreach ($keyRing['key_ring'] as &$entry) {
+                        sodium_memzero($entry['key']);
+                    }
+                    unset($entry);
+                }
+                $distributionPending = true;
+            }
+
+            return ['key_version' => $version, 'cloud_distribution_pending' => $distributionPending,
+                'branch_uuid' => $branch->sync_uuid];
         });
 
-        return ['key_version' => $version, 'preserved_previous_versions' => true];
+        return ['key_version' => $result['key_version'], 'preserved_previous_versions' => true,
+            'cloud_distribution_pending' => $result['cloud_distribution_pending']];
     }
 
     public function ingest(
@@ -398,6 +461,7 @@ class SyncController extends Controller
             'idempotency_key' => ['required', 'uuid'],
             'event_type' => ['required', 'in:branch_product_override.changed'],
             'schema_version' => ['required', 'integer', 'in:1'],
+            'authority_scope' => ['sometimes', 'in:branch,group_owner'],
             'restaurant_uuid' => ['required', 'uuid'],
             'branch_uuid' => ['required', 'uuid'],
             'aggregate_type' => ['required', 'in:menu_product'],
@@ -411,6 +475,13 @@ class SyncController extends Controller
         ]);
         abort_unless((int) $data['aggregate_version'] === (int) $data['base_version'] + 1, 422,
             'Sync event version is invalid.');
+        $authorityScope = $data['authority_scope'] ?? 'branch';
+        $installationRole = (string) config('pack08.installation_role', 'branch');
+        abort_unless(in_array($installationRole, ['branch', 'cloud'], true), 503,
+            'Sync installation authority is not configured.');
+        abort_unless(($installationRole === 'cloud' && $authorityScope === 'branch')
+            || ($installationRole === 'branch' && $authorityScope === 'group_owner'), 403,
+            'Sync event authority is not valid for this installation.');
         $nonce = base64_decode($data['nonce'], true);
         $ciphertext = base64_decode($data['payload_ciphertext'], true);
         abort_unless($nonce !== false && strlen($nonce) === 12 && $ciphertext !== false && strlen($ciphertext) >= 16,
@@ -435,6 +506,7 @@ class SyncController extends Controller
             'nonce' => $data['nonce'],
             'payload_ciphertext' => $data['payload_ciphertext'],
             'payload_hash' => $data['payload_hash'],
+            'authority_scope' => $authorityScope,
             'status' => 'received',
             'received_at' => now(),
             'created_at' => now(),
@@ -503,9 +575,11 @@ class SyncController extends Controller
                 $contiguousVersion = (int) $head->contiguous_version;
                 $event['status'] = 'deferred';
                 $observedVersion = $applier->stateForProduct((int) $lockedDevice->branch_id, (int) $product->id)['version'];
-                if ((int) $event['base_version'] < $contiguousVersion) {
+                $comparisonVersion = $event['authority_scope'] === 'group_owner'
+                    ? (int) $observedVersion : $contiguousVersion;
+                if ((int) $event['base_version'] < $comparisonVersion) {
                     $event['status'] = 'conflict';
-                } elseif ((int) $event['base_version'] === $contiguousVersion) {
+                } elseif ((int) $event['base_version'] === $comparisonVersion) {
                     if ((bool) $head->requires_review) {
                         $event['status'] = 'conflict';
                     } else {
@@ -517,6 +591,9 @@ class SyncController extends Controller
                 DB::table('sync_inbox_events')->insert($event);
                 $storedEventId = DB::table('sync_inbox_events')->where('event_uuid', $event['event_uuid'])->value('id');
                 if ($event['status'] === 'conflict') {
+                    DB::table('sync_inbox_heads')->where('id', $head->id)->update([
+                        'requires_review' => true, 'updated_at' => now(),
+                    ]);
                     $this->storeConflict($event, (int) $storedEventId, (int) $observedVersion);
                 }
 
@@ -587,7 +664,7 @@ class SyncController extends Controller
         ]);
     }
 
-    private function promoteDeferredEvents(
+    public function promoteDeferredEvents(
         int $restaurantId,
         int $branchId,
         string $aggregateType,
@@ -669,7 +746,7 @@ class SyncController extends Controller
     {
         foreach ([
             'event_uuid', 'idempotency_key', 'event_type', 'restaurant_uuid', 'branch_uuid',
-            'aggregate_type', 'aggregate_uuid', 'nonce', 'payload_hash',
+            'aggregate_type', 'aggregate_uuid', 'nonce', 'payload_hash', 'authority_scope',
         ] as $field) {
             if ($existing->{$field} !== $event[$field]) {
                 return false;

@@ -34,7 +34,7 @@ class RestoFlowController extends Controller {
         return DB::transaction(function () use ($user, $space) {
             // Serialize token issuance with password resets and recheck the verified hash.
             $current = User::query()->lockForUpdate()->find($user->id);
-            $roles = $space === 'admin' ? ['super_admin'] : ['owner', 'waiter', 'kitchen', 'bar', 'cashier', 'manager'];
+            $roles = $space === 'admin' ? ['super_admin', 'group_owner'] : ['owner', 'waiter', 'kitchen', 'bar', 'cashier', 'manager'];
             if (!$current || $current->password !== $user->password || !$current->is_active || !in_array($current->role, $roles, true)) {
                 throw ValidationException::withMessages(['email' => 'Identifiants invalides.']);
             }

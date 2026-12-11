@@ -28,6 +28,7 @@ class SyncOutboxDispatcher
 
         $counters = ['sent' => 0, 'acknowledged' => 0, 'retried' => 0];
         $events = DB::table('sync_outbox_events')->where('branch_id', $branch->id)
+            ->where('authority_scope', 'branch')
             ->where(function ($query): void {
                 $query->where('status', 'pending')->orWhere(function ($processing): void {
                     $processing->where('status', 'processing')->where('next_attempt_at', '<=', now());
@@ -70,6 +71,7 @@ class SyncOutboxDispatcher
                 'nonce' => $event->nonce,
                 'payload_ciphertext' => $event->payload_ciphertext,
                 'payload_hash' => $event->payload_hash,
+                'authority_scope' => $event->authority_scope ?? 'branch',
             ];
 
             $blockEvent = false;

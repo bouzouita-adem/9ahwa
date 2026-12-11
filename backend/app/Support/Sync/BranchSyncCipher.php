@@ -122,10 +122,7 @@ class BranchSyncCipher
         }
     }
 
-    /**
-     * Rotate branch key material only after all events encrypted by the active
-     * key have been acknowledged. Old keys remain for retained history.
-     */
+    /** Rotate branch key material while retaining every old key for pending history. */
     public function rotate(int $restaurantId, int $branchId, int $actorId): int
     {
         return DB::transaction(function () use ($restaurantId, $branchId, $actorId): int {
@@ -134,10 +131,6 @@ class BranchSyncCipher
             abort_unless($branch, 404);
             $active = DB::table('sync_branch_keys')->where('branch_id', $branchId)
                 ->where('active', true)->lockForUpdate()->first();
-            if ($active && DB::table('sync_outbox_events')->where('branch_id', $branchId)
-                ->where('key_version', $active->key_version)->where('status', 'pending')->exists()) {
-                abort(409, 'Pending branch events must be acknowledged before key rotation.');
-            }
 
             $version = $active ? ((int) $active->key_version + 1) : 1;
             DB::table('sync_branch_keys')->where('branch_id', $branchId)->where('active', true)
@@ -146,6 +139,49 @@ class BranchSyncCipher
 
             return $version;
         });
+    }
+
+    /**
+     * Export only the active key and keys needed by unacknowledged events for
+     * an explicitly authenticated enrollment exchange. The caller must send
+     * this bundle only over the verified enrollment TLS connection.
+     *
+     * @return array{active_key_version:int,key_ring:array<int,array{version:int,key:string}>}
+     */
+    public function enrollmentKeyRing(int $restaurantId, int $branchId, int $actorId): array
+    {
+        $branch = DB::table('restaurant_branches')->where('restaurant_id', $restaurantId)
+            ->where('id', $branchId)->lockForUpdate()->first();
+        abort_unless($branch, 404);
+
+        $active = $this->activeKey($restaurantId, $branchId, $actorId);
+        $neededVersions = DB::table('sync_outbox_events')->where('branch_id', $branchId)
+            ->where('status', '!=', 'acknowledged')->distinct()->pluck('key_version')
+            ->map(static fn ($version): int => (int) $version)->all();
+        $neededVersions[] = (int) $active->key_version;
+        $neededVersions = array_values(array_unique($neededVersions));
+        sort($neededVersions, SORT_NUMERIC);
+
+        $keyRing = [];
+        foreach ($neededVersions as $version) {
+            $row = DB::table('sync_branch_keys')->where('restaurant_id', $restaurantId)
+                ->where('branch_id', $branchId)->where('key_version', $version)->first();
+            abort_unless($row, 409, 'A key required by pending synchronization events is unavailable.');
+            try {
+                $bytes = base64_decode(Crypt::decryptString($row->wrapped_key), true);
+            } catch (\Throwable $exception) {
+                throw new RuntimeException('A branch sync key cannot be opened for enrollment.', previous: $exception);
+            }
+            if ($bytes === false || strlen($bytes) !== 32) {
+                throw new RuntimeException('A branch sync key is invalid for enrollment.');
+            }
+            $keyRing[] = ['version' => $version, 'key' => base64_encode($bytes)];
+            if (function_exists('sodium_memzero')) {
+                sodium_memzero($bytes);
+            }
+        }
+
+        return ['active_key_version' => (int) $active->key_version, 'key_ring' => $keyRing];
     }
 
     private function activeKey(int $restaurantId, int $branchId, int $actorId): object

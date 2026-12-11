@@ -9,6 +9,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
@@ -23,7 +24,8 @@ class Pack08SyncTransportTest extends TestCase
     {
         parent::setUp();
         config(['database.default' => 'sqlite', 'database.connections.sqlite.database' => ':memory:',
-            'database.connections.sqlite.url' => null, 'cache.default' => 'array', 'queue.default' => 'sync']);
+            'database.connections.sqlite.url' => null, 'cache.default' => 'array', 'queue.default' => 'sync',
+            'pack08.installation_role' => 'cloud']);
         DB::purge('sqlite');
         $this->assertSame(':memory:', DB::connection()->getDatabaseName());
         $this->artisan('migrate', ['--database' => 'sqlite'])->assertSuccessful();
@@ -96,6 +98,23 @@ class Pack08SyncTransportTest extends TestCase
             ->assertCreated()->json();
     }
 
+    private function attachSyntheticCloudEnrollment(User $owner, array $scope): array
+    {
+        $device = $this->provisionDevice($owner, $scope['branch_id']);
+        $installationUuid = (string) Str::uuid();
+        DB::table('sync_devices')->where('device_uuid', $device['device_uuid'])->update([
+            'device_uuid' => $installationUuid, 'installation_uuid' => $installationUuid,
+        ]);
+        DB::table('sync_installation_secrets')->insert([
+            'branch_id' => $scope['branch_id'], 'installation_uuid' => $installationUuid,
+            'cloud_url' => 'http://127.0.0.1:8765',
+            'device_token_ciphertext' => Crypt::encryptString($device['device_token']),
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        return ['installation_uuid' => $installationUuid, 'device_token' => $device['device_token']];
+    }
+
     private function outboxEnvelope(int $outboxId): array
     {
         $row = DB::table('sync_outbox_events')->where('id', $outboxId)->firstOrFail();
@@ -108,6 +127,7 @@ class Pack08SyncTransportTest extends TestCase
             'base_version' => (int) $row->base_version, 'aggregate_version' => (int) $row->aggregate_version,
             'key_version' => (int) $row->key_version, 'nonce' => $row->nonce,
             'payload_ciphertext' => $row->payload_ciphertext, 'payload_hash' => $row->payload_hash,
+            'authority_scope' => $row->authority_scope ?? 'branch',
         ];
     }
 
@@ -803,6 +823,156 @@ class Pack08SyncTransportTest extends TestCase
             && $request['event_uuid'] === $event->event_uuid);
     }
 
+    public function test_cloud_pull_queue_is_installation_scoped_and_acknowledgements_are_durable_and_idempotent(): void
+    {
+        $owner = $this->owner('moka');
+        $scope = $this->createBranchProduct($owner);
+        $branch = DB::table('restaurant_branches')->where('id', $scope['branch_id'])->firstOrFail();
+        $this->assertTrue(Str::isUuid((string) $branch->sync_uuid));
+        app(BranchSyncCipher::class)->rotate($scope['restaurant_id'], $scope['branch_id'], (int) $owner->id);
+        $event = app(\App\Support\Sync\SyncOutboxService::class)->recordBranchPriceChange(
+            $scope['restaurant_id'], $scope['branch_id'], $scope['product_id'], (int) $owner->id,
+            0, 1, ['name_override' => null, 'description_override' => null,
+                'price_override_millimes' => 5100, 'available_override' => true],
+            (string) Str::uuid(), 'group_owner');
+        $token = bin2hex(random_bytes(32));
+        $installationUuid = (string) Str::uuid();
+        DB::table('sync_devices')->insert([
+            'device_uuid' => $installationUuid, 'installation_uuid' => $installationUuid,
+            'restaurant_id' => $scope['restaurant_id'], 'branch_id' => $scope['branch_id'],
+            'authority_branch_id' => $scope['branch_id'], 'created_by' => $owner->id,
+            'token_hash' => hash('sha256', $token), 'status' => 'active',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $first = $this->withToken($token)->getJson('/api/sync/v1/events/pending')->assertOk();
+        $this->assertSame($event->event_uuid, $first->json('events.0.event_uuid'));
+        $this->assertSame('group_owner', $first->json('events.0.authority_scope'));
+        $this->assertSame('processing', DB::table('sync_outbox_events')->where('id', $event->id)->value('status'));
+        $wrongInstallationToken = bin2hex(random_bytes(32));
+        $this->withToken($wrongInstallationToken)->getJson('/api/sync/v1/events/pending')->assertUnauthorized();
+
+        $ack = $this->withToken($token)->postJson('/api/sync/v1/events/'.$event->event_uuid.'/ack', [
+            'payload_hash' => $event->payload_hash,
+        ])->assertOk();
+        $this->assertTrue($ack->json('acknowledged'));
+        $this->assertSame('acknowledged', DB::table('sync_outbox_events')->where('id', $event->id)->value('status'));
+        $this->withToken($token)->postJson('/api/sync/v1/events/'.$event->event_uuid.'/ack', [
+            'payload_hash' => $event->payload_hash,
+        ])->assertOk()->assertJsonPath('duplicate', true);
+        $this->withToken($token)->postJson('/api/sync/v1/events/'.$event->event_uuid.'/ack', [
+            'payload_hash' => str_repeat('0', 64),
+        ])->assertStatus(409);
+
+        $this->withToken($token)->getJson('/api/sync/v1/events/pending')->assertOk()->assertJsonCount(0, 'events');
+    }
+
+    public function test_installation_authority_rejects_the_wrong_direction(): void
+    {
+        $owner = $this->owner('moka');
+        $scope = $this->createBranchProduct($owner);
+        $this->saveOverride($owner, $scope, [
+            'name_override' => null, 'description_override' => null,
+            'price_override_millimes' => 4200, 'available_override' => true,
+        ]);
+        $outboxId = (int) DB::table('sync_outbox_events')->where('branch_id', $scope['branch_id'])->value('id');
+        $device = $this->provisionDevice($owner, $scope['branch_id']);
+        $envelope = $this->outboxEnvelope($outboxId);
+        config(['pack08.installation_role' => 'branch']);
+        $this->withToken($device['device_token'])->postJson('/api/sync/v1/events', $envelope)->assertForbidden();
+        config(['pack08.installation_role' => 'cloud']);
+        $this->withToken($device['device_token'])->postJson('/api/sync/v1/events', $envelope)->assertAccepted();
+    }
+
+    public function test_cloud_price_event_compares_with_current_local_version_and_preserves_concurrent_local_changes(): void
+    {
+        $owner = $this->owner('moka');
+        $scope = $this->createBranchProduct($owner);
+        $this->saveOverride($owner, $scope, [
+            'name_override' => null, 'description_override' => null,
+            'price_override_millimes' => 2400, 'available_override' => true,
+        ]);
+        $current = app(\App\Support\Sync\SyncProductOverrideApplier::class)
+            ->stateForProduct($scope['branch_id'], $scope['product_id']);
+        $cloudEvent = app(\App\Support\Sync\SyncOutboxService::class)->recordBranchPriceChange(
+            $scope['restaurant_id'], $scope['branch_id'], $scope['product_id'], (int) $owner->id,
+            1, 2, ['name_override' => null, 'description_override' => null,
+                'price_override_millimes' => 2800, 'available_override' => true],
+            (string) Str::uuid(), 'group_owner');
+        $device = $this->provisionDevice($owner, $scope['branch_id']);
+        $envelope = $this->outboxEnvelope((int) $cloudEvent->id);
+        config(['pack08.installation_role' => 'branch']);
+        $this->withToken($device['device_token'])->postJson('/api/sync/v1/events', $envelope)
+            ->assertAccepted()->assertJsonPath('applied', true);
+        $this->assertSame($current['version'] + 1, (int) DB::table('branch_product_overrides')
+            ->where('branch_id', $scope['branch_id'])->where('product_id', $scope['product_id'])
+            ->value('sync_version'));
+        $this->assertSame(2800, (int) DB::table('branch_product_overrides')
+            ->where('branch_id', $scope['branch_id'])->where('product_id', $scope['product_id'])
+            ->value('price_override_millimes'));
+        $this->assertSame(2, (int) DB::table('sync_inbox_heads')->where('branch_id', $scope['branch_id'])
+            ->value('contiguous_version'));
+    }
+
+    public function test_branch_pull_applies_only_cloud_events_and_retries_interrupted_acknowledgements(): void
+    {
+        $owner = $this->owner('moka');
+        $scope = $this->createBranchProduct($owner);
+        $branchUuid = (string) DB::table('restaurant_branches')->where('id', $scope['branch_id'])->value('sync_uuid');
+        app(BranchSyncCipher::class)->rotate($scope['restaurant_id'], $scope['branch_id'], (int) $owner->id);
+        $event = app(\App\Support\Sync\SyncOutboxService::class)->recordBranchPriceChange(
+            $scope['restaurant_id'], $scope['branch_id'], $scope['product_id'], (int) $owner->id,
+            0, 1, ['name_override' => null, 'description_override' => null,
+                'price_override_millimes' => 7300, 'available_override' => true],
+            (string) Str::uuid(), 'group_owner');
+        $device = $this->provisionDevice($owner, $scope['branch_id']);
+        $installationUuid = (string) Str::uuid();
+        DB::table('sync_devices')->where('id', DB::table('sync_devices')->where('device_uuid', $device['device_uuid'])->value('id'))
+            ->update(['installation_uuid' => $installationUuid]);
+        DB::table('sync_installation_secrets')->insert([
+            'branch_id' => $scope['branch_id'], 'installation_uuid' => $installationUuid,
+            'cloud_url' => 'https://cloud.example.test',
+            'device_token_ciphertext' => Crypt::encryptString($device['device_token']),
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $envelope = $this->outboxEnvelope((int) $event->id);
+        $attempt = 0;
+        Http::fake(function ($request) use (&$attempt, $event, $envelope) {
+            if ($request->url() === 'https://cloud.example.test/api/sync/v1/events/pending?limit=50') {
+                return Http::response(['events' => [$envelope]], 200);
+            }
+            if ($request->url() === 'http://127.0.0.1:8000/api/sync/v1/events') {
+                return Http::response([
+                    'event_uuid' => $event->event_uuid, 'payload_hash' => $event->payload_hash,
+                    'receipt' => 'durably_received', 'applied' => true,
+                ], 202);
+            }
+            if ($request->url() === 'https://cloud.example.test/api/sync/v1/events/'.$event->event_uuid.'/ack') {
+                $attempt++;
+                if ($attempt === 1) {
+                    return Http::response(['error' => 'temporary'], 503);
+                }
+
+                return Http::response([
+                    'event_uuid' => $event->event_uuid, 'payload_hash' => $event->payload_hash,
+                    'acknowledged' => true,
+                ], 200);
+            }
+
+            throw new \RuntimeException('Unexpected sync URL.');
+        });
+
+        $dispatcher = app(\App\Support\Sync\SyncPullDispatcher::class);
+        $first = $dispatcher->pullBranch($branchUuid, 'http://127.0.0.1:8000');
+        $this->assertSame(['fetched' => 1, 'applied' => 1, 'acknowledged' => 0, 'retried' => 1], $first);
+        $second = $dispatcher->pullBranch($branchUuid, 'http://127.0.0.1:8000');
+        $this->assertSame(['fetched' => 1, 'applied' => 1, 'acknowledged' => 1, 'retried' => 0], $second);
+        $this->assertSame(6, Http::recorded(fn () => true)->count());
+        Http::assertSent(fn ($request) => $request->url() === 'http://127.0.0.1:8000/api/sync/v1/events'
+            && $request->hasHeader('Authorization', 'Bearer '.$device['device_token'])
+            && $request['authority_scope'] === 'group_owner');
+    }
+
     public function test_dispatch_blocks_until_review_after_durable_conflict_receipt(): void
     {
         $owner = $this->owner('moka');
@@ -942,7 +1112,7 @@ class Pack08SyncTransportTest extends TestCase
         $this->assertSame('acknowledged', DB::table('sync_outbox_events')->where('id', $event->id)->value('status'));
     }
 
-    public function test_key_rotation_keeps_old_versions_and_blocks_pending_event_loss(): void
+    public function test_key_rotation_keeps_keys_required_by_pending_events(): void
     {
         $owner = $this->owner('moka');
         $scope = $this->createBranchProduct($owner);
@@ -951,19 +1121,123 @@ class Pack08SyncTransportTest extends TestCase
             'price_override_millimes' => 3800, 'available_override' => true,
         ]);
         $cipher = app(BranchSyncCipher::class);
-        $this->expectException(HttpException::class);
-        try {
-            $cipher->rotate($scope['restaurant_id'], $scope['branch_id'], (int) $owner->id);
-        } finally {
-            DB::table('sync_outbox_events')->where('branch_id', $scope['branch_id'])->update(['status' => 'acknowledged']);
-            $version = $cipher->rotate($scope['restaurant_id'], $scope['branch_id'], (int) $owner->id);
-            $this->assertSame(2, $version);
-            $this->assertDatabaseCount('sync_branch_keys', 2);
-            $this->assertDatabaseHas('sync_branch_keys', ['branch_id' => $scope['branch_id'],
-                'key_version' => 1, 'active' => false, 'active_branch_id' => null]);
-            $this->assertDatabaseHas('sync_branch_keys', ['branch_id' => $scope['branch_id'],
-                'key_version' => 2, 'active' => true, 'active_branch_id' => $scope['branch_id']]);
+        $version = $cipher->rotate($scope['restaurant_id'], $scope['branch_id'], (int) $owner->id);
+        $this->assertSame(2, $version);
+        $this->assertDatabaseCount('sync_branch_keys', 2);
+        $this->assertDatabaseHas('sync_branch_keys', ['branch_id' => $scope['branch_id'],
+            'key_version' => 1, 'active' => false, 'active_branch_id' => null]);
+        $this->assertDatabaseHas('sync_branch_keys', ['branch_id' => $scope['branch_id'],
+            'key_version' => 2, 'active' => true, 'active_branch_id' => $scope['branch_id']]);
+        $keyRing = $cipher->enrollmentKeyRing($scope['restaurant_id'], $scope['branch_id'], (int) $owner->id);
+        $this->assertSame([1, 2], array_column($keyRing['key_ring'], 'version'));
+        $this->assertSame(2, $keyRing['active_key_version']);
+    }
+
+    public function test_enrolled_key_rotation_uses_encrypted_retry_outbox_and_remote_revocation(): void
+    {
+        $owner = $this->owner('moka');
+        $scope = $this->createBranchProduct($owner);
+        $installation = $this->attachSyntheticCloudEnrollment($owner, $scope);
+        $branchUuid = (string) DB::table('restaurant_branches')->where('id', $scope['branch_id'])->value('sync_uuid');
+
+        $this->asBusiness($owner)->postJson('/api/business/sync/branches/'.$scope['branch_id'].'/rotate-key', [
+            'current_password' => 'Pack08-owner-pass',
+        ])->assertOk()->assertJsonPath('cloud_distribution_pending', true)->assertJsonPath('key_version', 1);
+        $keyEvent = DB::table('sync_control_outbox_events')->where('branch_id', $scope['branch_id'])
+            ->where('event_type', 'key_ring.updated')->firstOrFail();
+        $plainPayload = Crypt::decryptString($keyEvent->payload_ciphertext);
+        $keyPayload = json_decode($plainPayload, true, 32, JSON_THROW_ON_ERROR);
+        $plainKey = $keyPayload['key_ring'][0]['key'];
+        $this->assertStringNotContainsString($plainKey, $keyEvent->payload_ciphertext);
+        $this->assertSame(hash('sha256', $plainPayload), $keyEvent->payload_hash);
+
+        Http::preventStrayRequests();
+        Http::fake(function ($request) {
+            return Http::response([
+                'event_uuid' => $request['event_uuid'], 'payload_hash' => $request['payload_hash'],
+                'acknowledged' => true, 'duplicate' => false,
+            ], 202);
+        });
+        $dispatcher = app(\App\Support\Sync\SyncControlOutboxDispatcher::class);
+        $rotationResult = $dispatcher->dispatchBranch($branchUuid);
+        $this->assertSame(['sent' => 1, 'acknowledged' => 1, 'retried' => 0], $rotationResult);
+        Http::assertSent(fn ($request) => $request->url() === 'http://127.0.0.1:8765/api/sync/v1/keys'
+            && $request->hasHeader('Authorization', 'Bearer '.$installation['device_token']));
+        $this->assertSame('acknowledged', DB::table('sync_control_outbox_events')->where('id', $keyEvent->id)->value('status'));
+
+        $this->asBusiness($owner)->postJson('/api/business/sync/devices/'.$installation['installation_uuid'].'/revoke', [
+            'current_password' => 'Pack08-owner-pass',
+        ])->assertNoContent();
+        $revokeEvent = DB::table('sync_control_outbox_events')->where('branch_id', $scope['branch_id'])
+            ->where('event_type', 'device.revoked')->firstOrFail();
+        $revokeResult = $dispatcher->dispatchBranch($branchUuid);
+        $this->assertSame(['sent' => 1, 'acknowledged' => 1, 'retried' => 0], $revokeResult);
+        $this->assertSame('revoked', DB::table('sync_devices')->where('installation_uuid', $installation['installation_uuid'])
+            ->value('status'));
+        $this->assertSame('', Crypt::decryptString(DB::table('sync_installation_secrets')
+            ->where('branch_id', $scope['branch_id'])->value('device_token_ciphertext')));
+        $this->assertDatabaseHas('sync_control_outbox_events', ['id' => $revokeEvent->id, 'status' => 'acknowledged']);
+        $this->assertDatabaseHas('sync_security_events', [
+            'device_uuid' => $installation['installation_uuid'], 'event_type' => 'device_revoked',
+        ]);
+        if (function_exists('sodium_memzero')) {
+            sodium_memzero($plainPayload);
         }
+    }
+
+    public function test_cloud_key_ring_install_is_versioned_idempotent_and_installation_scoped(): void
+    {
+        $owner = $this->owner('moka');
+        $scope = $this->createBranchProduct($owner);
+        $installation = $this->attachSyntheticCloudEnrollment($owner, $scope);
+        $keyOne = random_bytes(32);
+        $keyTwo = random_bytes(32);
+        DB::table('sync_branch_keys')->insert([
+            'restaurant_id' => $scope['restaurant_id'], 'branch_id' => $scope['branch_id'],
+            'active_branch_id' => $scope['branch_id'], 'key_version' => 1,
+            'wrapped_key' => Crypt::encryptString(base64_encode($keyOne)), 'active' => true,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $ring = [
+            ['version' => 1, 'key' => base64_encode($keyOne)],
+            ['version' => 2, 'key' => base64_encode($keyTwo)],
+        ];
+        $payload = [
+            'event_uuid' => (string) Str::uuid(), 'installation_uuid' => $installation['installation_uuid'],
+            'active_key_version' => 2, 'key_ring' => $ring,
+        ];
+        $payload['payload_hash'] = hash('sha256', json_encode([
+            'installation_uuid' => $payload['installation_uuid'], 'active_key_version' => 2,
+            'key_ring' => $ring,
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+
+        $this->withToken($installation['device_token'])->postJson('/api/sync/v1/keys', $payload)
+            ->assertAccepted()->assertJsonPath('acknowledged', true);
+        $this->assertSame(2, (int) DB::table('sync_branch_keys')->where('branch_id', $scope['branch_id'])
+            ->where('active', true)->value('key_version'));
+        $this->withToken($installation['device_token'])->postJson('/api/sync/v1/keys', $payload)
+            ->assertOk()->assertJsonPath('duplicate', true);
+        $this->assertDatabaseCount('sync_control_inbox_events', 1);
+        $this->assertDatabaseHas('sync_control_inbox_events', [
+            'event_uuid' => $payload['event_uuid'], 'event_type' => 'key_ring.updated',
+            'payload_hash' => $payload['payload_hash'],
+        ]);
+
+        $foreign = $this->createBranchProduct($this->owner('roma'));
+        $foreignInstallation = $this->attachSyntheticCloudEnrollment($this->owner('roma'), $foreign);
+        $this->withToken($foreignInstallation['device_token'])->postJson('/api/sync/v1/keys', $payload)->assertForbidden();
+        $this->assertDatabaseCount('sync_control_inbox_events', 1);
+
+        $conflicting = $payload;
+        $conflicting['event_uuid'] = (string) Str::uuid();
+        $conflicting['key_ring'][1]['key'] = base64_encode(random_bytes(32));
+        $conflicting['payload_hash'] = hash('sha256', json_encode([
+            'installation_uuid' => $conflicting['installation_uuid'], 'active_key_version' => 2,
+            'key_ring' => $conflicting['key_ring'],
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+        $this->withToken($installation['device_token'])->postJson('/api/sync/v1/keys', $conflicting)->assertStatus(409);
+        $this->assertSame(2, (int) DB::table('sync_branch_keys')->where('branch_id', $scope['branch_id'])
+            ->where('active', true)->value('key_version'));
     }
 
     public function test_sync_transport_migration_refuses_destructive_rollback(): void

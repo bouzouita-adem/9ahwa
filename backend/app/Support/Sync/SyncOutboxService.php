@@ -25,23 +25,14 @@ class SyncOutboxService
         int $newVersion,
         array $state,
         ?string $idempotencyKey = null,
+        string $authorityScope = 'branch',
     ): object {
+        abort_unless(in_array($authorityScope, ['branch', 'group_owner'], true), 422,
+            'Sync event authority is invalid.');
         $restaurantUuid = $this->ensureUuid('restaurants', $restaurantId);
         $branchUuid = $this->ensureUuid('restaurant_branches', $branchId);
         $productUuid = $this->ensureUuid('menu_products', $productId);
         $idempotencyKey ??= (string) Str::uuid();
-
-        $existing = DB::table('sync_outbox_events')->where('idempotency_key', $idempotencyKey)->first();
-        if ($existing) {
-            if ((int) $existing->restaurant_id !== $restaurantId
-                || (int) $existing->branch_id !== $branchId
-                || $existing->aggregate_uuid !== $productUuid
-                || (int) $existing->aggregate_version !== $newVersion) {
-                throw new ConflictHttpException('This idempotency key was already used for another sync event.');
-            }
-
-            return $existing;
-        }
 
         $payload = [
             'operation' => 'branch_product_price_override.changed',
@@ -51,6 +42,24 @@ class SyncOutboxService
             'price_override_millimes' => $state['price_override_millimes'],
             'available_override' => $state['available_override'],
         ];
+        $requestPayloadHash = hash('sha256', json_encode($payload,
+            JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+
+        $existing = DB::table('sync_outbox_events')->where('idempotency_key', $idempotencyKey)->first();
+        if ($existing) {
+            if ((int) $existing->restaurant_id !== $restaurantId
+                || (int) $existing->branch_id !== $branchId
+                || $existing->aggregate_uuid !== $productUuid
+                || (int) $existing->aggregate_version !== $newVersion
+                || $existing->authority_scope !== $authorityScope
+                || ! is_string($existing->request_payload_hash)
+                || ! hash_equals($existing->request_payload_hash, $requestPayloadHash)) {
+                throw new ConflictHttpException('This idempotency key was already used for another sync event.');
+            }
+
+            return $existing;
+        }
+
         $encrypted = $this->cipher->encrypt($restaurantId, $branchId, $actorId, $payload);
         $eventUuid = (string) Str::uuid();
         $now = now();
@@ -72,6 +81,8 @@ class SyncOutboxService
             'nonce' => $encrypted['nonce'],
             'payload_ciphertext' => $encrypted['ciphertext'],
             'payload_hash' => $encrypted['payload_hash'],
+            'authority_scope' => $authorityScope,
+            'request_payload_hash' => $requestPayloadHash,
             'status' => 'pending',
             'attempts' => 0,
             'created_at' => $now,
@@ -85,7 +96,7 @@ class SyncOutboxService
     {
         $row = DB::table($table)->where('id', $id)->first();
         abort_unless($row, 404);
-        if ($row->sync_uuid !== null) {
+        if (Str::isUuid((string) $row->sync_uuid)) {
             return (string) $row->sync_uuid;
         }
 

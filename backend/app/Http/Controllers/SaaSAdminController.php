@@ -6,7 +6,9 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 final class SaaSAdminController extends Controller
@@ -230,6 +232,45 @@ final class SaaSAdminController extends Controller
             return $state;
         });
         return response()->json(['group' => $group], 201);
+    }
+
+    public function inviteGroupOwner(Request $request, int $groupId): \Illuminate\Http\JsonResponse
+    {
+        $this->administrator($request);
+        $data = $request->validate([
+            'current_password' => ['required', 'string', 'max:255'],
+            'email' => ['required', 'email', 'max:255'],
+        ]);
+        $email = mb_strtolower(trim($data['email']));
+        $token = Str::random(64);
+        $expiresAt = now()->addDay();
+
+        $invitation = DB::transaction(function () use ($request, $groupId, $data, $email, $token, $expiresAt): array {
+            $admin = $this->administrator($request, true);
+            abort_unless(Hash::check($data['current_password'], $admin->password), 403,
+                'Administrator re-authentication failed.');
+            $group = DB::table('restaurant_groups')->where('id', $groupId)->lockForUpdate()->first();
+            abort_unless($group, 404);
+            abort_if(User::query()->where('email', $email)->exists(), 409,
+                'This email address already has an account.');
+
+            DB::table('restaurant_group_owner_invitations')->where('group_id', $groupId)
+                ->where('email', $email)->whereNull('accepted_at')->whereNull('revoked_at')
+                ->update(['revoked_at' => now(), 'updated_at' => now()]);
+
+            $id = (int) DB::table('restaurant_group_owner_invitations')->insertGetId([
+                'group_id' => $groupId, 'email' => $email, 'token_hash' => hash('sha256', $token),
+                'created_by' => $admin->id, 'expires_at' => $expiresAt,
+                'created_at' => now(), 'updated_at' => now(),
+            ]);
+            $this->recordAdminEvent((int) $admin->id, null, 'group_owner_invite', $id,
+                'group_owner_invited', null, ['group_id' => $groupId,
+                    'email_hash' => hash('sha256', $email)], null, hash('sha256', $groupId.'|'.$email));
+
+            return ['id' => $id, 'expires_at' => $expiresAt->toIso8601String()];
+        });
+
+        return response()->json(['invitation' => $invitation, 'token' => $token, 'shown_once' => true], 201);
     }
 
     public function updateGroupMembers(Request $request, int $groupId): array

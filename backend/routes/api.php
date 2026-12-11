@@ -14,9 +14,19 @@ use App\Http\Controllers\TableReservationController as Reservations;
 use App\Http\Controllers\CustomerFeedbackController as Feedback;
 use App\Http\Controllers\TableSessionController as TableSessions;
 use App\Http\Controllers\SyncController as Sync;
+use App\Http\Controllers\GroupOwnerController as GroupOwner;
+use App\Http\Controllers\SyncEnrollmentController as SyncEnrollment;
+use App\Http\Controllers\SyncCloudController as SyncCloud;
 Route::get('/health',fn()=>['status'=>'ok','service'=>'restoflow-v3']);
 Route::post('/sync/v1/events',[Sync::class,'ingest'])->middleware('throttle:sync-ingest');
+Route::post('/sync/v1/keys',[SyncCloud::class,'installKeyRing'])->middleware('throttle:sync-ingest');
+Route::post('/sync/v1/devices/{installationUuid}/revoke',[SyncCloud::class,'revokeInstallation'])
+    ->whereUuid('installationUuid')->middleware('throttle:sync-ingest');
+Route::get('/sync/v1/events/pending',[SyncCloud::class,'pending'])->middleware('throttle:sync-ingest');
+Route::post('/sync/v1/events/{eventUuid}/ack',[SyncCloud::class,'acknowledge'])->whereUuid('eventUuid')->middleware('throttle:sync-ingest');
+Route::post('/sync/v1/enroll',[SyncEnrollment::class,'registerBranch'])->middleware('throttle:sync-enrollment');
 Route::post('/login/{space}',[RF::class,'login'])->whereIn('space',['business','admin'])->middleware('throttle:8,1');
+Route::post('/group-owner/invitations/accept',[GroupOwner::class,'acceptInvitation'])->middleware('throttle:group-owner-invitation-accept');
 Route::post('/business/manager-invitations/accept',[ManagerOnboarding::class,'acceptInvitation'])->middleware('throttle:manager-invitation-accept');
 Route::get('/menu/{token}',[RF::class,'menu'])->middleware('throttle:120,1');
 Route::post('/menu/{token}/orders',[RF::class,'placeOrder'])->middleware('throttle:12,1');
@@ -35,10 +45,12 @@ Route::middleware(['auth:sanctum','throttle:120,1'])->group(function(){
         Route::get('/saas/restaurants/{restaurantId}/events',[SaaSAdmin::class,'events'])->whereNumber('restaurantId');
         Route::get('/saas/groups',[SaaSAdmin::class,'groups']);Route::post('/saas/groups',[SaaSAdmin::class,'createGroup'])->middleware('throttle:30,1');
         Route::put('/saas/groups/{groupId}/members',[SaaSAdmin::class,'updateGroupMembers'])->whereNumber('groupId')->middleware('throttle:30,1');
+        Route::post('/saas/groups/{groupId}/owner-invitations',[SaaSAdmin::class,'inviteGroupOwner'])->whereNumber('groupId')->middleware('throttle:group-owner-invites');
         Route::get('/saas/groups/{groupId}/report',[SaaSAdmin::class,'groupReport'])->whereNumber('groupId');
     });
     Route::prefix('business')->group(function(){
         Route::get('/sync/status',[Sync::class,'status']);
+        Route::post('/sync/branches/{branchId}/enroll',[SyncEnrollment::class,'enrollBranch'])->whereNumber('branchId')->middleware('throttle:sync-provision');
         Route::post('/sync/branches/{branchId}/devices',[Sync::class,'provisionDevice'])->whereNumber('branchId')->middleware('throttle:sync-provision');
         Route::post('/sync/devices/{deviceUuid}/revoke',[Sync::class,'revokeDevice'])->whereUuid('deviceUuid')->middleware('throttle:sync-provision');
         Route::post('/sync/branches/{branchId}/rotate-key',[Sync::class,'rotateBranchKey'])->whereNumber('branchId')->middleware('throttle:sync-provision');
@@ -111,5 +123,21 @@ Route::middleware(['auth:sanctum','throttle:120,1'])->group(function(){
             ->whereNumber('reservationId')->middleware('throttle:30,1');
         Route::get('/feedback',[Feedback::class,'summary']);
         Route::patch('/orders/{id}',[RF::class,'updateOrder'])->whereNumber('id');
+    });
+    Route::prefix('group-owner')->group(function(){
+        Route::get('/groups',[GroupOwner::class,'groups']);
+        Route::get('/groups/{groupId}/branches',[GroupOwner::class,'branches'])->whereNumber('groupId');
+        Route::get('/groups/{groupId}/branches/{branchId}/products',[GroupOwner::class,'branchProducts'])
+            ->whereNumber(['groupId','branchId']);
+        Route::post('/groups/{groupId}/sync/enrollments',[GroupOwner::class,'createSyncEnrollment'])->whereNumber('groupId')->middleware('throttle:group-owner-sync');
+        Route::post('/groups/{groupId}/branches/{branchId}/installations/{installationUuid}/revoke',
+            [GroupOwner::class,'revokeSyncInstallation'])->whereNumber(['groupId','branchId'])->whereUuid('installationUuid')
+            ->middleware('throttle:group-owner-sync');
+        Route::put('/groups/{groupId}/branches/{branchId}/products/{productUuid}/price',
+            [GroupOwner::class,'publishBranchPrice'])->whereNumber(['groupId','branchId'])->whereUuid('productUuid')
+            ->middleware('throttle:group-owner-sync');
+        Route::get('/groups/{groupId}/sync/conflicts',[GroupOwner::class,'syncConflicts'])->whereNumber('groupId');
+        Route::post('/groups/{groupId}/sync/conflicts/{eventUuid}/decision',[GroupOwner::class,'decideSyncConflict'])
+            ->whereNumber('groupId')->whereUuid('eventUuid')->middleware('throttle:group-owner-sync');
     });
 });

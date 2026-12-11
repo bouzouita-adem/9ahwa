@@ -4,6 +4,7 @@ import {api, errorText} from './api'
 import Subscriptions from './Subscriptions'
 import GroupsAdmin from './GroupsAdmin'
 import CentralCatalogAdmin from './CentralCatalogAdmin'
+import GroupOwnerSync from './GroupOwnerSync'
 import {AdminLocaleProvider,AdminLanguagePicker} from './i18n'
 import {useAdminLocale} from './locale-context'
 
@@ -11,15 +12,21 @@ type Restaurant={id:number;name:string;slug:string;active:boolean|number;created
 function AppContent(){
  const {t}=useAdminLocale()
  const [token,setToken]=useState('');const [restaurants,setRestaurants]=useState<Restaurant[]>([])
+ const [role,setRole]=useState<string|null>(null)
  const [error,setError]=useState('');const [info,setInfo]=useState('');const [busy,setBusy]=useState(false)
  const [view,setView]=useState<'overview'|'subscriptions'|'groups'|'catalog'>('overview')
  async function load(t=token){try{setRestaurants(await api<Restaurant[]>('/admin/restaurants','GET',undefined,t))}catch(e){setError(errorText(e))}}
- useEffect(()=>{if(!token)return;let live=true;api<Restaurant[]>('/admin/restaurants','GET',undefined,token).then(d=>{if(live)setRestaurants(d)}).catch(e=>{if(live)setError(errorText(e))});return()=>{live=false}},[token])
- async function login(e:FormEvent<HTMLFormElement>){e.preventDefault();const f=new FormData(e.currentTarget);setError('');setBusy(true);try{const d=await api<{token:string}>('/login/admin','POST',{email:f.get('email'),password:f.get('password')});setToken(d.token)}catch(e){setError(errorText(e))}finally{setBusy(false)}}
+ useEffect(()=>{if(!token||role!=='super_admin')return;let live=true;api<Restaurant[]>('/admin/restaurants','GET',undefined,token).then(d=>{if(live)setRestaurants(d)}).catch(e=>{if(live)setError(errorText(e))});return()=>{live=false}},[token,role])
+ async function login(e:FormEvent<HTMLFormElement>){e.preventDefault();const f=new FormData(e.currentTarget);setError('');setBusy(true);try{const d=await api<{token:string;user:{role:string}}>('/login/admin','POST',{email:f.get('email'),password:f.get('password')});setToken(d.token);setRole(d.user.role)}catch(e){setError(errorText(e))}finally{setBusy(false)}}
  async function create(e:FormEvent<HTMLFormElement>){e.preventDefault();const form=e.currentTarget;const f=new FormData(form);setBusy(true);setError('');setInfo('');try{await api('/admin/restaurants','POST',Object.fromEntries(f),token);form.reset();setInfo(t('created'));await load()}catch(e){setError(errorText(e))}finally{setBusy(false)}}
  async function toggle(r:Restaurant){setBusy(true);setError('');try{await api('/admin/restaurants/'+r.id,'PATCH',{active:!r.active},token);await load()}catch(e){setError(errorText(e))}finally{setBusy(false)}}
- async function logout(){try{await api('/logout','POST',undefined,token)}catch{/* discard token locally */}setToken('');setRestaurants([]);setError('');setInfo('')}
+ async function logout(){try{await api('/logout','POST',undefined,token)}catch{/* discard token locally */}setToken('');setRole(null);setRestaurants([]);setError('');setInfo('')}
  if(!token)return <main className="shell"><section className="panel login"><div className="row"><div className="eyebrow">{t('privateAdmin')}</div><AdminLanguagePicker/></div><h1>{t('superAdmin')}</h1><p>{t('platformSubtitle')}</p>{error&&<div className="error">{error}</div>}<form className="stack" onSubmit={login}><label htmlFor="admin-login-email">{t('email')}</label><input id="admin-login-email" name="email" type="email" autoComplete="username" required/><label htmlFor="admin-login-password">{t('password')}</label><input id="admin-login-password" name="password" type="password" autoComplete="current-password" required/><button disabled={busy}>{t('adminLogin')}</button></form></section></main>
+ if(role==='group_owner')return <main className="shell">
+  <header className="top"><div><div className="eyebrow">{t('privateAdmin')}</div><h1>Group Owner</h1><p>Central branch synchronization and price conflict review.</p></div><div className="row"><AdminLanguagePicker/><button className="secondary" onClick={logout}>{t('logout')}</button></div></header>
+  <GroupOwnerSync token={token}/>
+ </main>
+ if(role!=='super_admin')return <main className="shell"><section className="panel"><h1>Access unavailable</h1><p>Your account does not have a supported administration role.</p><button onClick={logout}>{t('logout')}</button></section></main>
  return <main className="shell">
   <header className="top"><div><div className="eyebrow">{t('privateAdmin')}</div><h1>{t(view)}</h1><p>{t('platformNotice')}</p></div><div className="row"><AdminLanguagePicker/><button className="secondary" onClick={logout}>{t('logout')}</button></div></header>
   {error&&<div className="error" role="alert">{error}</div>}{info&&<div className="success">{info}</div>}

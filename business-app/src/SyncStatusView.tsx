@@ -11,8 +11,10 @@ type SyncBranch={
   active:boolean
   active_device_uuid:string|null
   pending_outbox:number
+  pending_control_events:number
   acknowledged_events:number
   events_needing_attention:number
+  control_events_needing_attention:number
   pending_conflicts:number
   assigned_approvers:SyncApprover[]
   last_acknowledged_at:string|null
@@ -52,6 +54,8 @@ export default function SyncStatusView({token,role}:{token:string;role:string}){
   const [currentPassword,setCurrentPassword]=useState('')
   const [busyAction,setBusyAction]=useState('')
   const [oneTimeDeviceToken,setOneTimeDeviceToken]=useState('')
+  const [cloudUrl,setCloudUrl]=useState('')
+  const [enrollmentCode,setEnrollmentCode]=useState('')
 
   const refresh=useCallback(async()=>{
     try{
@@ -75,7 +79,7 @@ export default function SyncStatusView({token,role}:{token:string;role:string}){
     return ()=>{window.clearTimeout(initial);window.clearInterval(timer)}
   },[refresh])
 
-  const manageDevice=async(branch:SyncBranch,action:'provision'|'revoke'|'rotate')=>{
+  const manageDevice=async(branch:SyncBranch,action:'provision'|'enroll'|'revoke'|'rotate')=>{
     if(!branch.branch_uuid)return
     if(!currentPassword){setError(t('syncReauthRequired'));return}
     setBusyAction(`${action}:${branch.branch_uuid}`)
@@ -86,6 +90,11 @@ export default function SyncStatusView({token,role}:{token:string;role:string}){
       if(action==='provision'){
         const result=await api<{device_token:string}>(`/business/sync/branches/${branch.branch_id}/devices`,'POST',{current_password:currentPassword},token)
         setOneTimeDeviceToken(result.device_token)
+      }else if(action==='enroll'){
+        await api(`/business/sync/branches/${branch.branch_id}/enroll`,'POST',{
+          current_password:currentPassword,cloud_url:cloudUrl,code:enrollmentCode,
+        },token)
+        setEnrollmentCode('')
       }else if(action==='revoke'){
         await api(`/business/sync/devices/${encodeURIComponent(branch.active_device_uuid??'')}/revoke`,'POST',{current_password:currentPassword},token)
       }else{
@@ -179,8 +188,10 @@ export default function SyncStatusView({token,role}:{token:string;role:string}){
       {branches.map(branch=><article className="panel stack" key={branch.branch_uuid??branch.branch_name}>
         <div className="row"><h3>{branch.branch_name}</h3><span className="pill">{branch.active?t('syncBranchActive'):t('syncBranchInactive')}</span></div>
         <div className="row"><span>{t('syncPending')}</span><strong>{branch.pending_outbox}</strong></div>
+        <div className="row"><span>{t('syncPendingControl')}</span><strong>{branch.pending_control_events}</strong></div>
         <div className="row"><span>{t('syncAcknowledged')}</span><strong>{branch.acknowledged_events}</strong></div>
         <div className="row"><span>{t('syncNeedsAttention')}</span><strong>{branch.events_needing_attention}</strong></div>
+        {branch.control_events_needing_attention>0&&<div className="error" role="alert">{t('syncControlNeedsAttention',{count:branch.control_events_needing_attention})}</div>}
         <div className="row"><span>{t('syncPendingConflicts')}</span><strong>{branch.pending_conflicts}</strong></div>
         <small>{branch.last_acknowledged_at
           ? `${t('syncLastAcknowledged')}: ${new Date(branch.last_acknowledged_at).toLocaleString()}`
@@ -212,7 +223,18 @@ export default function SyncStatusView({token,role}:{token:string;role:string}){
           <input id={`sync-owner-password-${branch.branch_id}`} type="password" autoComplete="current-password"
             value={currentPassword} onChange={event=>setCurrentPassword(event.target.value)}/>
           {!branch.active_device_uuid
-            ? <button disabled={busyAction!==''||!currentPassword} onClick={()=>void manageDevice(branch,'provision')}>{t('syncProvision')}</button>
+            ? <div className="stack">
+              <button disabled={busyAction!==''||!currentPassword} onClick={()=>void manageDevice(branch,'provision')}>{t('syncProvision')}</button>
+              <strong>{t('syncCloudEnrollment')}</strong>
+              <label htmlFor={`sync-cloud-url-${branch.branch_id}`}>{t('syncCloudAddress')}</label>
+              <input id={`sync-cloud-url-${branch.branch_id}`} type="url" autoComplete="url" value={cloudUrl}
+                onChange={event=>setCloudUrl(event.target.value)}/>
+              <label htmlFor={`sync-enrollment-code-${branch.branch_id}`}>{t('syncOneTimeEnrollmentCode')}</label>
+              <input id={`sync-enrollment-code-${branch.branch_id}`} type="password" autoComplete="off"
+                value={enrollmentCode} onChange={event=>setEnrollmentCode(event.target.value)}/>
+              <button className="secondary" disabled={busyAction!==''||!currentPassword||!cloudUrl||!enrollmentCode}
+                onClick={()=>void manageDevice(branch,'enroll')}>{t('syncEnroll')}</button>
+            </div>
             : <div className="row">
               <button className="secondary" disabled={busyAction!==''||!currentPassword} onClick={()=>void manageDevice(branch,'revoke')}>{t('syncRevoke')}</button>
               <button className="secondary" disabled={busyAction!==''||!currentPassword} onClick={()=>void manageDevice(branch,'rotate')}>{t('syncRotateKey')}</button>

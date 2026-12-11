@@ -113,5 +113,34 @@ class AppServiceProvider extends ServiceProvider
                 Limit::perHour(5)->by('sync-provision:actor:'.($user?->id ?? $request->ip())),
             ];
         });
+
+        RateLimiter::for('group-owner-invitation-accept', fn (Request $request) =>
+            Limit::perMinute(5)->by('group-owner-invitation-accept:'.$request->ip()));
+
+        RateLimiter::for('group-owner-invites', function (Request $request) {
+            $user = $request->user();
+            return [
+                Limit::perHour(5)->by('group-owner-invite:admin:'.($user?->id ?? $request->ip())),
+                Limit::perHour(10)->by('group-owner-invite:ip:'.$request->ip()),
+            ];
+        });
+
+        RateLimiter::for('group-owner-sync', function (Request $request) {
+            $user = $request->user();
+            $groupId = $request->route('groupId') ?? 'unknown';
+            $actorId = $user?->id ?? $request->ip();
+
+            return [
+                Limit::perMinute(10)->by("group-owner-sync:group:{$groupId}:actor:{$actorId}"),
+                Limit::perHour(60)->by("group-owner-sync:group:{$groupId}:ip:".$request->ip()),
+            ];
+        });
+
+        RateLimiter::for('sync-enrollment', function (Request $request) {
+            return [
+                Limit::perMinute(5)->by('sync-enrollment:ip:'.$request->ip()),
+                Limit::perHour(10)->by('sync-enrollment:code:'.hash('sha256', (string) $request->input('code'))),
+            ];
+        });
     }
 }
