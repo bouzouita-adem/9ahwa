@@ -3,15 +3,21 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Support\SaasEntitlements;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class SaaSAdminTest extends TestCase
 {
+    private const DEMO_PASSWORD_FIXTURE = 'Synthetic-demo-seed-password-42!';
+
+    private string $demoSeederOutput;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -20,7 +26,48 @@ class SaaSAdminTest extends TestCase
         DB::purge('sqlite');
         $this->assertSame(':memory:', DB::connection()->getDatabaseName());
         $this->artisan('migrate', ['--database' => 'sqlite'])->assertSuccessful();
-        Artisan::call('db:seed', ['--class' => 'Database\\Seeders\\RestoFlowDemoSeeder', '--force' => true]);
+        $name = 'RESTOFLOW_DEMO_PASSWORD';
+        $previousPassword = getenv($name);
+        $hadEnvironmentValue = array_key_exists($name, $_ENV);
+        $previousEnvironmentValue = $_ENV[$name] ?? null;
+        $hadServerValue = array_key_exists($name, $_SERVER);
+        $previousServerValue = $_SERVER[$name] ?? null;
+        putenv($name.'='.self::DEMO_PASSWORD_FIXTURE);
+        $_ENV[$name] = self::DEMO_PASSWORD_FIXTURE;
+        $_SERVER[$name] = self::DEMO_PASSWORD_FIXTURE;
+
+        try {
+            Artisan::call('db:seed', ['--class' => 'Database\\Seeders\\RestoFlowDemoSeeder', '--force' => true]);
+            $this->demoSeederOutput = Artisan::output();
+        } finally {
+            if ($previousPassword === false) {
+                putenv($name);
+            } else {
+                putenv($name.'='.$previousPassword);
+            }
+
+            if ($hadEnvironmentValue) {
+                $_ENV[$name] = $previousEnvironmentValue;
+            } else {
+                unset($_ENV[$name]);
+            }
+
+            if ($hadServerValue) {
+                $_SERVER[$name] = $previousServerValue;
+            } else {
+                unset($_SERVER[$name]);
+            }
+        }
+    }
+
+    public function test_demo_seeder_hashes_passwords_without_printing_them(): void
+    {
+        $this->assertStringNotContainsString(self::DEMO_PASSWORD_FIXTURE, $this->demoSeederOutput);
+        $this->assertStringNotContainsString('Password:', $this->demoSeederOutput);
+
+        $ownerPasswordHash = DB::table('users')->where('email', 'moka@restoflow.test')->value('password');
+        $this->assertIsString($ownerPasswordHash);
+        $this->assertTrue(Hash::check(self::DEMO_PASSWORD_FIXTURE, $ownerPasswordHash));
     }
 
     private function user(string $email): User
@@ -31,6 +78,7 @@ class SaaSAdminTest extends TestCase
     private function as(User $user, string $ability): self
     {
         Auth::forgetGuards();
+
         return $this->withToken($user->createToken('saas-test', [$ability])->plainTextToken);
     }
 
@@ -136,7 +184,7 @@ class SaaSAdminTest extends TestCase
         Schema::dropIfExists('restaurant_subscriptions');
         $restaurantId = (int) DB::table('restaurants')->where('slug', 'moka')->value('id');
 
-        \App\Support\SaasEntitlements::requireFeature($restaurantId, 'thermal_printing');
+        SaasEntitlements::requireFeature($restaurantId, 'thermal_printing');
 
         $this->assertFalse(Schema::hasTable('restaurant_subscriptions'));
     }
