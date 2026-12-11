@@ -505,6 +505,10 @@ class Pack08SyncTransportTest extends TestCase
         $this->asBusiness($owner)->postJson('/api/business/sync/branches/'.$scope['branch_id'].'/approvers', [
             'current_password' => 'Pack08-owner-pass', 'manager_user_id' => $manager->id,
         ])->assertNoContent();
+        $this->assertDatabaseHas('sync_security_events', [
+            'restaurant_id' => $scope['restaurant_id'], 'actor_id' => $owner->id,
+            'target_user_id' => $manager->id, 'event_type' => 'branch_conflict_approver_assigned',
+        ]);
 
         $conflicts = $this->asBusiness($manager)->getJson('/api/business/sync/conflicts')->assertOk()
             ->assertJsonPath('conflicts.0.event_uuid', $envelope['event_uuid'])
@@ -552,6 +556,17 @@ class Pack08SyncTransportTest extends TestCase
             'decision' => 'approve', 'reviewed_version' => 2,
         ])->assertStatus(409);
         $this->assertSame(1, DB::table('sync_conflict_decisions')->where('event_uuid', $envelope['event_uuid'])->count());
+
+        $this->asBusiness($owner)->deleteJson('/api/business/sync/branches/'.$scope['branch_id'].'/approvers/'.$manager->id, [
+            'current_password' => 'Pack08-owner-pass',
+        ])->assertNoContent();
+        $this->assertDatabaseHas('sync_security_events', [
+            'restaurant_id' => $scope['restaurant_id'], 'actor_id' => $owner->id,
+            'target_user_id' => $manager->id, 'event_type' => 'branch_conflict_approver_revoked',
+        ]);
+        $this->assertDatabaseMissing('sync_branch_approvers', [
+            'branch_id' => $scope['branch_id'], 'user_id' => $manager->id,
+        ]);
     }
 
     public function test_unassigned_manager_cannot_decide_a_conflict_and_rejection_preserves_local_price(): void

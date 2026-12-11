@@ -88,7 +88,7 @@ class SyncController extends Controller
                 'created_at' => now(), 'updated_at' => now(),
             ]);
             $this->recordSecurityEvent((int) $owner->restaurant_id, $branchId, (int) $owner->id,
-                'branch_conflict_approver_assigned');
+                'branch_conflict_approver_assigned', (int) $manager->id);
         });
 
         return response()->noContent();
@@ -113,7 +113,7 @@ class SyncController extends Controller
                 ->where('branch_id', $branchId)->where('user_id', $managerId)->delete();
             if ($deleted > 0) {
                 $this->recordSecurityEvent((int) $owner->restaurant_id, $branchId, (int) $owner->id,
-                    'branch_conflict_approver_revoked');
+                    'branch_conflict_approver_revoked', (int) $manager->id);
             }
         });
 
@@ -650,12 +650,18 @@ class SyncController extends Controller
         ]);
     }
 
-    private function recordSecurityEvent(int $restaurantId, int $branchId, int $actorId, string $eventType): void
-    {
+    private function recordSecurityEvent(
+        int $restaurantId,
+        int $branchId,
+        int $actorId,
+        string $eventType,
+        ?int $targetUserId = null,
+    ): void {
         DB::table('sync_security_events')->insert([
             'event_uuid' => (string) Str::uuid(), 'restaurant_id' => $restaurantId,
             'branch_id' => $branchId, 'actor_id' => $actorId,
-            'event_type' => $eventType, 'occurred_at' => now(), 'created_at' => now(), 'updated_at' => now(),
+            'target_user_id' => $targetUserId, 'event_type' => $eventType,
+            'occurred_at' => now(), 'created_at' => now(), 'updated_at' => now(),
         ]);
     }
 
