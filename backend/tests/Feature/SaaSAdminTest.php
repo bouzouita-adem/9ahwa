@@ -94,6 +94,88 @@ class SaaSAdminTest extends TestCase
         $this->as($admin, 'admin')->getJson('/api/admin/saas/dashboard')->assertForbidden();
     }
 
+    public function test_restaurant_onboarding_applies_safe_zero_day_default_and_audits_without_credentials(): void
+    {
+        config(['saas.onboarding.default_trial_days' => 0, 'saas.onboarding.default_plan_slug' => 'basic']);
+        $admin = $this->user('admin@restoflow.test');
+        $password = 'Synthetic-onboard-password-83!';
+        $response = $this->as($admin, 'admin')->postJson('/api/admin/restaurants', [
+            'name' => 'Onboarding fixture', 'slug' => 'saas-onboarding-fixture',
+            'email' => 'onboarding-fixture@example.test', 'password' => $password,
+        ])->assertCreated()->assertJsonPath('subscription_status', 'expired');
+
+        $restaurantId = (int) $response->json('id');
+        $owner = User::query()->where('email', 'onboarding-fixture@example.test')->firstOrFail();
+        $subscription = DB::table('restaurant_subscriptions')->where('restaurant_id', $restaurantId)->firstOrFail();
+        $audit = DB::table('saas_admin_events')->where('restaurant_id', $restaurantId)
+            ->where('event_type', 'restaurant_onboarded')->firstOrFail();
+
+        $this->assertTrue(Hash::check($password, $owner->password));
+        $this->assertSame('expired', $subscription->status);
+        $this->assertSame('basic', DB::table('subscription_plans')->where('id', $subscription->plan_id)->value('slug'));
+        $this->assertSame((int) $admin->id, (int) $audit->actor_id);
+        $this->assertStringNotContainsString($password, (string) $audit->after_state);
+        $this->assertStringNotContainsString('onboarding-fixture@example.test', (string) $audit->after_state);
+        $this->assertStringNotContainsString($password, $response->getContent());
+        $this->assertDatabaseHas('cash_drawers', ['restaurant_id' => $restaurantId, 'is_default' => true]);
+        $this->withToken($owner->createToken('saas-default-deny-test', ['business'])->plainTextToken)
+            ->getJson('/api/business/printing')->assertForbidden();
+    }
+
+    public function test_restaurant_onboarding_uses_only_explicitly_configured_trial_duration(): void
+    {
+        config(['saas.onboarding.default_trial_days' => 7, 'saas.onboarding.default_plan_slug' => 'basic']);
+        $admin = $this->user('admin@restoflow.test');
+        $fixedNow = \Illuminate\Support\Carbon::parse('2026-12-01 12:00:00');
+        \Illuminate\Support\Carbon::setTestNow($fixedNow);
+
+        try {
+            $this->as($admin, 'admin')->postJson('/api/admin/restaurants', [
+                'name' => 'Trial fixture', 'slug' => 'saas-trial-fixture',
+                'email' => 'trial-fixture@example.test', 'password' => 'Synthetic-trial-password-83!',
+            ])->assertCreated()->assertJsonPath('subscription_status', 'trial');
+
+            $subscription = DB::table('restaurant_subscriptions')
+                ->where('restaurant_id', DB::table('restaurants')->where('slug', 'saas-trial-fixture')->value('id'))
+                ->firstOrFail();
+            $this->assertSame('2026-12-08 12:00:00', $subscription->trial_ends_at);
+        } finally {
+            \Illuminate\Support\Carbon::setTestNow();
+        }
+    }
+
+    public function test_restaurant_onboarding_rolls_back_all_records_when_audit_insert_fails(): void
+    {
+        $admin = $this->user('admin@restoflow.test');
+        DB::unprepared("CREATE TRIGGER fail_onboarding_audit BEFORE INSERT ON saas_admin_events BEGIN SELECT RAISE(ABORT, 'synthetic audit failure'); END");
+
+        $this->as($admin, 'admin')->postJson('/api/admin/restaurants', [
+            'name' => 'Rollback fixture', 'slug' => 'saas-onboarding-rollback',
+            'email' => 'onboarding-rollback@example.test', 'password' => 'Synthetic-rollback-password-83!',
+        ])->assertInternalServerError();
+
+        $this->assertDatabaseMissing('restaurants', ['slug' => 'saas-onboarding-rollback']);
+        $this->assertDatabaseMissing('users', ['email' => 'onboarding-rollback@example.test']);
+        $this->assertDatabaseMissing('restaurant_subscriptions', [
+            'restaurant_id' => DB::table('restaurants')->where('slug', 'saas-onboarding-rollback')->value('id'),
+        ]);
+    }
+
+    public function test_accountant_role_is_denied_by_default_until_a_read_only_policy_exists(): void
+    {
+        $owner = $this->user('moka@restoflow.test');
+        $accountant = User::create([
+            'name' => 'Synthetic accountant', 'email' => 'accountant@example.test',
+            'password' => Hash::make('Synthetic-accountant-password-83!'),
+            'role' => 'accountant', 'restaurant_id' => $owner->restaurant_id, 'is_active' => true,
+        ]);
+
+        $this->postJson('/api/login/business', [
+            'email' => $accountant->email, 'password' => 'Synthetic-accountant-password-83!',
+        ])->assertUnprocessable()->assertJsonValidationErrors('email');
+        $this->assertSame(0, $accountant->tokens()->count());
+    }
+
     public function test_subscription_update_is_idempotent_audited_and_enforces_feature_flags(): void
     {
         $admin = $this->user('admin@restoflow.test');

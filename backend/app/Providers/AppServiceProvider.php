@@ -14,6 +14,9 @@ use Illuminate\Support\ServiceProvider;
 use App\Support\ConfiguredPrinterAdapter;
 use App\Support\Printing\PrinterTransport;
 use App\Support\Printing\TcpPrinterTransport;
+use App\Contracts\BillingWebhookProvider;
+use App\Support\Billing\BillingWebhookProviderRegistry;
+use InvalidArgumentException;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -26,6 +29,21 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(BackupKeyProvider::class, ProcessBackupKeyRing::class);
         $this->app->bind(PrinterAdapter::class, ConfiguredPrinterAdapter::class);
         $this->app->bind(PrinterTransport::class, TcpPrinterTransport::class);
+        $this->app->singleton(BillingWebhookProviderRegistry::class, function ($app): BillingWebhookProviderRegistry {
+            $providers = [];
+            foreach (config('billing.webhook_provider_classes', []) as $providerClass) {
+                if (! is_string($providerClass) || ! class_exists($providerClass)) {
+                    throw new InvalidArgumentException('Billing webhook provider registration is invalid.');
+                }
+                $provider = $app->make($providerClass);
+                if (! $provider instanceof BillingWebhookProvider) {
+                    throw new InvalidArgumentException('Billing webhook provider registration is invalid.');
+                }
+                $providers[] = $provider;
+            }
+
+            return new BillingWebhookProviderRegistry($providers);
+        });
     }
 
     /**
@@ -139,6 +157,15 @@ class AppServiceProvider extends ServiceProvider
             return [
                 Limit::perMinute(10)->by("group-owner-sync:group:{$groupId}:actor:{$actorId}"),
                 Limit::perHour(60)->by("group-owner-sync:group:{$groupId}:ip:".$request->ip()),
+            ];
+        });
+
+        RateLimiter::for('billing-webhooks', function (Request $request) {
+            $provider = (string) ($request->route('provider') ?? 'unknown');
+
+            return [
+                Limit::perMinute(120)->by('billing-webhook:provider:'.$provider.':ip:'.$request->ip()),
+                Limit::perMinute(600)->by('billing-webhook:ip:'.$request->ip()),
             ];
         });
 

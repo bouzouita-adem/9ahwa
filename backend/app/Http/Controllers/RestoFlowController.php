@@ -16,12 +16,17 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 class RestoFlowController extends Controller {
     private function tenant(Request $r): int { $u=$r->user(); abort_unless($u->role==='owner' && $u->restaurant_id && $u->tokenCan('business'),403); abort_unless(DB::table('restaurants')->where('id',$u->restaurant_id)->where('active',true)->exists(),403,'Restaurant désactivé'); return (int)$u->restaurant_id; }
-    private function admin(Request $r): void
+    private function admin(Request $r, bool $lock = false): User
     {
         $authenticated = $r->user();
         abort_unless($authenticated && $authenticated->tokenCan('admin'), 403);
-        $admin = User::query()->find($authenticated->id);
+        $query = User::query();
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+        $admin = $query->find($authenticated->id);
         abort_unless($admin && $admin->is_active && $admin->role === 'super_admin', 403);
+        return $admin;
     }
     public function login(Request $request, string $space)
     {
@@ -51,7 +56,74 @@ class RestoFlowController extends Controller {
     public function logout(Request $r){$r->user()->currentAccessToken()->delete();return response()->noContent();}
     public function user(Request $r){return $r->user()->only(['id','name','email','role','restaurant_id']);}
     public function restaurants(Request $r){$this->admin($r);return DB::table('restaurants')->select('id','name','slug','active','created_at')->orderByDesc('id')->get();}
-    public function createRestaurant(Request $r){$this->admin($r);$v=$r->validate(['name'=>'required|string|max:100','slug'=>'required|alpha_dash:ascii|max:80|unique:restaurants,slug','email'=>'required|email|max:255|unique:users,email','password'=>'required|string|min:12|max:128']);return DB::transaction(function()use($v){$id=DB::table('restaurants')->insertGetId(['name'=>$v['name'],'slug'=>$v['slug'],'sync_uuid'=>(string)Str::uuid(),'created_at'=>now(),'updated_at'=>now()]);DB::table('cash_drawers')->insert(['restaurant_id'=>$id,'name'=>'Caisse principale','is_default'=>true,'active'=>true,'created_at'=>now(),'updated_at'=>now()]);DB::table('users')->insert(['name'=>$v['name'],'email'=>$v['email'],'password'=>Hash::make($v['password']),'restaurant_id'=>$id,'role'=>'owner','created_at'=>now(),'updated_at'=>now()]);return response()->json(['id'=>$id],201);});}
+    public function createRestaurant(Request $r)
+    {
+        $this->admin($r);
+        abort_unless(Schema::hasTable('subscription_plans')
+            && Schema::hasTable('restaurant_subscriptions') && Schema::hasTable('saas_admin_events'),
+            503, 'L’onboarding SaaS doit être migré avant de créer un établissement.');
+        $data = $r->validate([
+            'name' => 'required|string|max:100',
+            'slug' => 'required|alpha_dash:ascii|max:80|unique:restaurants,slug',
+            'email' => 'required|email|max:255|unique:users,email',
+            'password' => 'required|string|min:12|max:128',
+        ]);
+        $trialDays = (int) config('saas.onboarding.default_trial_days', 0);
+        $planSlug = (string) config('saas.onboarding.default_plan_slug', 'basic');
+
+        return DB::transaction(function () use ($r, $data, $trialDays, $planSlug) {
+            $admin = $this->admin($r, true);
+            $plan = DB::table('subscription_plans')->where('slug', $planSlug)
+                ->where('active', true)->lockForUpdate()->first();
+            abort_unless($plan, 503, 'Aucun forfait d’onboarding actif n’est configuré.');
+
+            $now = now();
+            $restaurantId = (int) DB::table('restaurants')->insertGetId([
+                'name' => $data['name'], 'slug' => $data['slug'], 'sync_uuid' => (string) Str::uuid(),
+                'created_at' => $now, 'updated_at' => $now,
+            ]);
+            DB::table('cash_drawers')->insert([
+                'restaurant_id' => $restaurantId, 'name' => 'Caisse principale',
+                'is_default' => true, 'active' => true, 'created_at' => $now, 'updated_at' => $now,
+            ]);
+            $ownerId = (int) DB::table('users')->insertGetId([
+                'name' => $data['name'], 'email' => mb_strtolower(trim($data['email'])),
+                'password' => Hash::make($data['password']), 'restaurant_id' => $restaurantId,
+                'role' => 'owner', 'is_active' => true, 'created_at' => $now, 'updated_at' => $now,
+            ]);
+
+            // No trial duration or paid terms are presumed. Zero is the safe default:
+            // the new restaurant gets no optional paid features until an admin assigns terms.
+            $trialEndsAt = $trialDays > 0 ? $now->copy()->addDays($trialDays) : $now;
+            $subscriptionStatus = $trialDays > 0 ? 'trial' : 'expired';
+            $subscriptionId = (int) DB::table('restaurant_subscriptions')->insertGetId([
+                'restaurant_id' => $restaurantId, 'plan_id' => (int) $plan->id,
+                'custom_price_millimes' => null, 'feature_overrides' => json_encode((object) [], JSON_THROW_ON_ERROR),
+                'status' => $subscriptionStatus, 'trial_ends_at' => $trialEndsAt,
+                'period_starts_at' => null, 'period_ends_at' => null, 'cancelled_at' => null,
+                'created_by' => (int) $admin->id, 'updated_by' => (int) $admin->id,
+                'created_at' => $now, 'updated_at' => $now,
+            ]);
+            $after = [
+                'restaurant_id' => $restaurantId, 'owner_user_id' => $ownerId,
+                'subscription_id' => $subscriptionId, 'plan_id' => (int) $plan->id,
+                'subscription_status' => $subscriptionStatus,
+                'trial_ends_at' => $trialEndsAt->toIso8601String(), 'default_trial_days' => $trialDays,
+            ];
+            DB::table('saas_admin_events')->insert([
+                'actor_id' => (int) $admin->id, 'restaurant_id' => $restaurantId,
+                'target_type' => 'restaurant', 'target_id' => $restaurantId,
+                'event_type' => 'restaurant_onboarded', 'request_id' => null,
+                'payload_hash' => hash('sha256', json_encode($after, JSON_THROW_ON_ERROR)),
+                'before_state' => null, 'after_state' => json_encode($after, JSON_THROW_ON_ERROR),
+                'created_at' => $now,
+            ]);
+
+            return response()->json([
+                'id' => $restaurantId, 'subscription_status' => $subscriptionStatus,
+            ], 201);
+        });
+    }
     public function updateRestaurant(Request $r,int $id){$this->admin($r);$v=$r->validate(['active'=>'required|boolean']);DB::transaction(function()use($id,$v){abort_unless(DB::table('restaurants')->where('id',$id)->lockForUpdate()->first(),404);DB::table('restaurants')->where('id',$id)->update(['active'=>$v['active'],'updated_at'=>now()]);});return response()->noContent();}
     private function orderList(int $id)
     {

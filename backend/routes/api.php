@@ -18,7 +18,12 @@ use App\Http\Controllers\GroupOwnerController as GroupOwner;
 use App\Http\Controllers\SyncEnrollmentController as SyncEnrollment;
 use App\Http\Controllers\SyncCloudController as SyncCloud;
 use App\Http\Controllers\SyncFinancialController as SyncFinancial;
+use App\Http\Controllers\BillingWebhookController as BillingWebhook;
 Route::get('/health',fn()=>['status'=>'ok','service'=>'restoflow-v3']);
+// Public endpoint, but only explicitly registered provider adapters may accept events.
+Route::post('/billing/webhooks/{provider}', [BillingWebhook::class, 'receive'])
+    ->where('provider', '[a-z0-9][a-z0-9_-]{0,39}')
+    ->middleware('throttle:billing-webhooks');
 Route::post('/sync/v1/events',[Sync::class,'ingest'])->middleware('throttle:sync-ingest');
 Route::post('/sync/v1/financial-events',[SyncFinancial::class,'ingest'])->middleware('throttle:sync-ingest');
 Route::post('/sync/v1/financial-watermarks',[SyncFinancial::class,'reportWatermark'])->middleware('throttle:sync-ingest');
@@ -40,7 +45,7 @@ Route::middleware(['auth:sanctum','throttle:120,1'])->group(function(){
     Route::post('/logout',[RF::class,'logout']);
     Route::get('/user',[RF::class,'user']);
     Route::prefix('admin')->group(function(){
-        Route::get('/restaurants',[RF::class,'restaurants']);Route::post('/restaurants',[RF::class,'createRestaurant']);Route::patch('/restaurants/{id}',[RF::class,'updateRestaurant'])->whereNumber('id');
+        Route::get('/restaurants',[RF::class,'restaurants']);Route::post('/restaurants',[RF::class,'createRestaurant'])->middleware('throttle:10,1');Route::patch('/restaurants/{id}',[RF::class,'updateRestaurant'])->whereNumber('id');
         Route::get('/saas/dashboard',[SaaSAdmin::class,'dashboard']);
         Route::get('/saas/plans',[SaaSAdmin::class,'plans']);Route::post('/saas/plans',[SaaSAdmin::class,'createPlan'])->middleware('throttle:30,1');Route::patch('/saas/plans/{id}',[SaaSAdmin::class,'updatePlan'])->whereNumber('id')->middleware('throttle:30,1');
         Route::get('/saas/catalog',[SaaSAdmin::class,'catalog']);Route::post('/saas/catalog',[SaaSAdmin::class,'createCatalogItem'])->middleware('throttle:30,1');Route::patch('/saas/catalog/{id}',[SaaSAdmin::class,'updateCatalogItem'])->whereNumber('id')->middleware('throttle:30,1');
