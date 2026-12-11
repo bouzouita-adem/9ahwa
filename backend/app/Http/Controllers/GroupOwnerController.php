@@ -140,6 +140,126 @@ final class GroupOwnerController extends Controller
         ])->all()];
     }
 
+    public function financialReconciliation(
+        Request $request,
+        int $groupId,
+        int $branchId,
+        BranchSyncCipher $cipher,
+    ): array
+    {
+        abort_unless(config('pack08.installation_role') === 'cloud', 404);
+        $owner = $this->groupOwner($request);
+        abort_unless(DB::table('restaurant_group_owners')->where('group_id', $groupId)
+            ->where('user_id', $owner->id)->exists(), 404);
+        $branch = DB::table('restaurant_branches as branch')
+            ->join('restaurants as restaurant', 'restaurant.id', '=', 'branch.restaurant_id')
+            ->where('branch.id', $branchId)->where('restaurant.group_id', $groupId)
+            ->where('restaurant.active', true)->first([
+                'branch.id', 'branch.name', 'branch.sync_uuid', 'branch.restaurant_id',
+            ]);
+        abort_unless($branch, 404);
+
+        $events = DB::table('sync_financial_event_ledger')->where('restaurant_id', $branch->restaurant_id)
+            ->where('branch_id', $branchId)->orderBy('branch_sequence')->cursor();
+        $expectedSequence = 1;
+        $missingSequenceCount = 0;
+        $contiguousThrough = 0;
+        $gaps = [];
+        $eventCount = 0;
+        $paymentCount = 0;
+        $paymentTotal = 0;
+        $paymentsByMethod = [];
+        $movementCount = 0;
+        $movementGrossTotal = 0;
+        $movementsByKind = [];
+        foreach ($events as $event) {
+            $sequence = (int) $event->branch_sequence;
+            if ($sequence > $expectedSequence) {
+                $missingSequenceCount += $sequence - $expectedSequence;
+                if (count($gaps) < 50) {
+                    $gaps[] = ['from' => $expectedSequence, 'to' => $sequence - 1];
+                }
+            } elseif ($sequence === $expectedSequence) {
+                $contiguousThrough = $sequence;
+            }
+            $expectedSequence = max($expectedSequence, $sequence + 1);
+
+            try {
+                $payload = $cipher->decryptPayload((int) $branch->restaurant_id, $branchId,
+                    (int) $event->key_version, (string) $event->nonce,
+                    (string) $event->payload_ciphertext, (string) $event->payload_hash);
+            } catch (\RuntimeException) {
+                abort(409, 'A financial event cannot be decrypted for reconciliation.');
+            }
+            abort_unless(($payload['event_uuid'] ?? null) === $event->event_uuid
+                && ($payload['idempotency_key'] ?? null) === $event->idempotency_key
+                && (int) ($payload['source_audit_event_id'] ?? 0) === (int) $event->source_audit_event_id
+                && (int) ($payload['branch_sequence'] ?? 0) === $sequence
+                && ($payload['financial_type'] ?? null) === $event->financial_type
+                && is_int($payload['amount_millimes'] ?? null) && $payload['amount_millimes'] > 0
+                && ($payload['currency'] ?? null) === 'TND', 409,
+                'A financial event failed reconciliation integrity checks.');
+
+            $eventCount++;
+            if ($event->financial_type === 'payment_recorded') {
+                $method = $payload['payment_method'] ?? null;
+                abort_unless(in_array($method, ['cash', 'card_terminal'], true), 409,
+                    'A financial payment has an unsupported method.');
+                $paymentCount++;
+                $paymentTotal += $payload['amount_millimes'];
+                $paymentsByMethod[$method] ??= ['method' => $method, 'count' => 0, 'amount_millimes' => 0];
+                $paymentsByMethod[$method]['count']++;
+                $paymentsByMethod[$method]['amount_millimes'] += $payload['amount_millimes'];
+            } elseif ($event->financial_type === 'cash_movement') {
+                $kind = $payload['movement_kind'] ?? null;
+                abort_unless(in_array($kind, ['deposit', 'expense', 'withdrawal', 'transfer'], true), 409,
+                    'A cash movement has an unsupported type.');
+                $movementCount++;
+                $movementGrossTotal += $payload['amount_millimes'];
+                $movementsByKind[$kind] ??= ['kind' => $kind, 'count' => 0, 'amount_millimes' => 0];
+                $movementsByKind[$kind]['count']++;
+                $movementsByKind[$kind]['amount_millimes'] += $payload['amount_millimes'];
+            } else {
+                abort(409, 'A financial event type is not supported for reconciliation.');
+            }
+        }
+
+        $scope = static fn () => DB::table('sync_financial_event_ledger')
+            ->where('restaurant_id', $branch->restaurant_id)->where('branch_id', $branchId);
+        $watermark = DB::table('sync_financial_branch_watermarks')->where('restaurant_id', $branch->restaurant_id)
+            ->where('branch_id', $branchId)->first();
+        $receivedHighWatermark = (int) $scope()->max('branch_sequence');
+        $reportedHighWatermark = $watermark ? (int) $watermark->reported_sequence : null;
+        $notYetReceived = $reportedHighWatermark === null ? null
+            : max(0, $reportedHighWatermark - $receivedHighWatermark);
+        return [
+            'branch' => ['id' => (int) $branch->id, 'name' => $branch->name, 'uuid' => $branch->sync_uuid],
+            'event_count' => $eventCount,
+            'sequence_high_watermark' => $receivedHighWatermark,
+            'contiguous_through' => $contiguousThrough,
+            'missing_sequence_count' => $missingSequenceCount,
+            'gaps_truncated' => $missingSequenceCount > 0 && count($gaps) >= 50,
+            'gaps' => $gaps,
+            'reported_sequence_high_watermark' => $reportedHighWatermark,
+            'reported_sequence_not_yet_received' => $notYetReceived,
+            'watermark_last_received_at' => $watermark?->received_at,
+            'missing_event_count' => $missingSequenceCount + (int) ($notYetReceived ?? 0),
+            'reconciliation_status' => $watermark === null ? 'not_reported'
+                : (($missingSequenceCount + (int) $notYetReceived) > 0 ? 'events_not_yet_received' : 'in_sync'),
+            'payments' => [
+                'count' => $paymentCount,
+                'total_millimes' => $paymentTotal,
+                'by_method' => array_values($paymentsByMethod),
+            ],
+            'cash_movements' => [
+                'count' => $movementCount,
+                'gross_total_millimes' => $movementGrossTotal,
+                'by_kind' => array_values($movementsByKind),
+            ],
+            'last_received_at' => $scope()->max('received_at'),
+        ];
+    }
+
     public function createSyncEnrollment(Request $request, int $groupId): \Illuminate\Http\JsonResponse
     {
         $owner = $this->groupOwner($request);

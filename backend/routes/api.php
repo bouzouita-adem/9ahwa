@@ -17,8 +17,11 @@ use App\Http\Controllers\SyncController as Sync;
 use App\Http\Controllers\GroupOwnerController as GroupOwner;
 use App\Http\Controllers\SyncEnrollmentController as SyncEnrollment;
 use App\Http\Controllers\SyncCloudController as SyncCloud;
+use App\Http\Controllers\SyncFinancialController as SyncFinancial;
 Route::get('/health',fn()=>['status'=>'ok','service'=>'restoflow-v3']);
 Route::post('/sync/v1/events',[Sync::class,'ingest'])->middleware('throttle:sync-ingest');
+Route::post('/sync/v1/financial-events',[SyncFinancial::class,'ingest'])->middleware('throttle:sync-ingest');
+Route::post('/sync/v1/financial-watermarks',[SyncFinancial::class,'reportWatermark'])->middleware('throttle:sync-ingest');
 Route::post('/sync/v1/keys',[SyncCloud::class,'installKeyRing'])->middleware('throttle:sync-ingest');
 Route::post('/sync/v1/devices/{installationUuid}/revoke',[SyncCloud::class,'revokeInstallation'])
     ->whereUuid('installationUuid')->middleware('throttle:sync-ingest');
@@ -89,6 +92,7 @@ Route::middleware(['auth:sanctum','throttle:120,1'])->group(function(){
         Route::post('/cash/approval-pin',[Cash::class,'setApprovalPin'])->middleware('throttle:financial-approvals');
         Route::patch('/cash/approval-policy',[Cash::class,'updateApprovalPolicy']);
         Route::post('/cash/drawers',[Cash::class,'createDrawer']);
+        Route::patch('/cash/drawers/{drawerId}/branch',[Cash::class,'assignDrawerBranch'])->whereNumber('drawerId');
         Route::post('/cash/movements',[Cash::class,'createMovement'])->middleware('throttle:financial-approvals');
         Route::get('/audit',[FinancialAuditLog::class,'index']);
         Route::get('/operations',[Ops::class,'operations']);
@@ -137,6 +141,8 @@ Route::middleware(['auth:sanctum','throttle:120,1'])->group(function(){
             [GroupOwner::class,'publishBranchPrice'])->whereNumber(['groupId','branchId'])->whereUuid('productUuid')
             ->middleware('throttle:group-owner-sync');
         Route::get('/groups/{groupId}/sync/conflicts',[GroupOwner::class,'syncConflicts'])->whereNumber('groupId');
+        Route::get('/groups/{groupId}/branches/{branchId}/financial-reconciliation',
+            [GroupOwner::class,'financialReconciliation'])->whereNumber(['groupId','branchId']);
         Route::post('/groups/{groupId}/sync/conflicts/{eventUuid}/decision',[GroupOwner::class,'decideSyncConflict'])
             ->whereNumber('groupId')->whereUuid('eventUuid')->middleware('throttle:group-owner-sync');
     });

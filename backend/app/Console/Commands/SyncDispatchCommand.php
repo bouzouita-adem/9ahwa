@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Support\Sync\SyncOutboxDispatcher;
 use App\Support\Sync\SyncControlOutboxDispatcher;
+use App\Support\Sync\SyncFinancialOutboxDispatcher;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Console\Attributes\Description;
@@ -16,7 +17,11 @@ use Throwable;
 #[Description('Dispatch encrypted Pack 08 branch sync events.')]
 class SyncDispatchCommand extends Command
 {
-    public function handle(SyncOutboxDispatcher $dispatcher, SyncControlOutboxDispatcher $controlDispatcher): int
+    public function handle(
+        SyncOutboxDispatcher $dispatcher,
+        SyncControlOutboxDispatcher $controlDispatcher,
+        SyncFinancialOutboxDispatcher $financialDispatcher,
+    ): int
     {
         $branchUuid = (string) $this->argument('branch_uuid');
         if (! Str::isUuid($branchUuid)) {
@@ -90,6 +95,8 @@ class SyncDispatchCommand extends Command
         }
 
         try {
+            $financial = $financialDispatcher->dispatchBranch(
+                $branchUuid, $token, $cloudUrl, (int) $this->option('limit'));
             $result = $dispatcher->dispatchBranch($branchUuid, $token, $cloudUrl, (int) $this->option('limit'));
         } catch (Throwable) {
             $this->error('Sync dispatch could not complete. Check the branch configuration and retry later.');
@@ -101,7 +108,21 @@ class SyncDispatchCommand extends Command
             }
         }
 
+        $this->info("Financial sync: {$financial['sent']} sent, {$financial['acknowledged']} acknowledged, "
+            ."{$financial['retried']} scheduled for retry, {$financial['blocked']} blocked.");
+        $financialSequence = DB::table('sync_financial_sequences')->where('branch_id', $branch->id)->first();
+        if ($financialSequence) {
+            $this->info('Financial watermark: '.$financialSequence->watermark_acknowledged_sequence
+                .'/'.$financialSequence->last_sequence.' acknowledged.'
+                .($financialSequence->watermark_last_error_code ? ' Attention required.' : ''));
+        }
         $this->info("Sync dispatch: {$result['sent']} sent, {$result['acknowledged']} acknowledged, {$result['retried']} scheduled for retry.");
+
+        if ($financial['blocked'] > 0) {
+            $this->error('A financial sync event is blocked; resolve its conflict before later financial events can be sent.');
+
+            return self::FAILURE;
+        }
 
         return self::SUCCESS;
     }

@@ -30,8 +30,11 @@ class RestoFlowCashController extends Controller
             DB::table('restaurants')->where('id', $restaurant)->lockForUpdate()->first();
             CashLedger::ensureDefaultDrawer($restaurant);
         });
-        $drawers = DB::table('cash_drawers')->where('restaurant_id', $restaurant)
-            ->orderByDesc('is_default')->orderBy('id')->get();
+        $drawers = DB::table('cash_drawers as drawer')
+            ->leftJoin('restaurant_branches as branch', 'branch.id', '=', 'drawer.branch_id')
+            ->where('drawer.restaurant_id', $restaurant)
+            ->orderByDesc('drawer.is_default')->orderBy('drawer.id')
+            ->get(['drawer.*', 'branch.name as branch_name']);
         foreach ($drawers as $drawer) {
             $drawer->balance_millimes = CashLedger::balance($restaurant, (int) $drawer->id);
         }
@@ -48,6 +51,8 @@ class RestoFlowCashController extends Controller
 
         $restaurantState = DB::table('restaurants')->where('id', $restaurant)
             ->first(['financial_approval_threshold_millimes', 'pack05_financial_active']);
+        $branches = DB::table('restaurant_branches')->where('restaurant_id', $restaurant)
+            ->where('active', true)->orderBy('name')->get(['id', 'name']);
         $approvers = DB::table('users')->where('restaurant_id', $restaurant)
             ->where('id', '!=', (int) $request->user()->id)
             ->whereIn('role', ['owner', 'manager'])->where('is_active', true)
@@ -58,6 +63,9 @@ class RestoFlowCashController extends Controller
             'drawers' => $drawers,
             'movements' => $movements,
             'approvers' => $approvers,
+            'branches' => $branches->map(static fn (object $branch): array => [
+                'id' => (int) $branch->id, 'name' => $branch->name,
+            ])->all(),
             'approval_threshold_millimes' => (int) $restaurantState->financial_approval_threshold_millimes,
             'pack05_financial_active' => (bool) $restaurantState->pack05_financial_active,
             'eligible_manager_count' => DB::table('manager_invitations as i')->join('users as u', function ($join) {
@@ -69,22 +77,85 @@ class RestoFlowCashController extends Controller
 
     public function createDrawer(Request $request)
     {
-        [$restaurant] = $this->identity($request, ['owner']);
-        $data = $request->validate(['name' => [
-            'required', 'string', 'max:80',
-            Rule::unique('cash_drawers')->where('restaurant_id', $restaurant),
-        ]]);
-        return DB::transaction(function () use ($restaurant, $data) {
+        [$restaurant, $user] = $this->identity($request, ['owner']);
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:80',
+                Rule::unique('cash_drawers')->where('restaurant_id', $restaurant)],
+            'branch_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
+            'current_password' => ['required_with:branch_id', 'nullable', 'string', 'max:255'],
+        ]);
+        return DB::transaction(function () use ($restaurant, $user, $data) {
             DB::table('restaurants')->where('id', $restaurant)->lockForUpdate()->first();
+            $owner = User::query()->where('restaurant_id', $restaurant)->lockForUpdate()->find($user->id);
+            abort_unless($owner && $owner->is_active && $owner->role === 'owner', 403);
             CashLedger::ensureDefaultDrawer($restaurant);
             abort_if(DB::table('cash_drawers')->where('restaurant_id', $restaurant)->count() >= 20,
                 422, 'Maximum de 20 caisses par établissement.');
+            $branch = null;
+            if (! empty($data['branch_id'])) {
+                abort_unless(Hash::check($data['current_password'], $owner->password), 403,
+                    'Owner re-authentication failed.');
+                $branch = DB::table('restaurant_branches')->where('restaurant_id', $restaurant)
+                    ->where('id', $data['branch_id'])->where('active', true)->lockForUpdate()->first();
+                abort_unless($branch, 404);
+            }
             $id = DB::table('cash_drawers')->insertGetId([
-                'restaurant_id' => $restaurant, 'name' => $data['name'], 'active' => true,
+                'restaurant_id' => $restaurant, 'branch_id' => $branch?->id,
+                'name' => $data['name'], 'active' => true,
                 'is_default' => false, 'created_at' => now(), 'updated_at' => now(),
             ]);
+            if ($branch) {
+                FinancialAudit::record($restaurant, $owner, 'cash_drawer_branch_assigned',
+                    'cash_drawer', $id, details: ['drawer_id' => $id, 'branch_id' => (int) $branch->id]);
+            }
             return response()->json(['id' => $id], 201);
         });
+    }
+
+    public function assignDrawerBranch(Request $request, int $drawerId)
+    {
+        [$restaurant, $user] = $this->identity($request, ['owner']);
+        $data = $request->validate([
+            'branch_id' => ['required', 'integer', 'min:1'],
+            'current_password' => ['required', 'string', 'max:255'],
+        ]);
+
+        $result = DB::transaction(function () use ($restaurant, $user, $drawerId, $data): array {
+            DB::table('restaurants')->where('id', $restaurant)->lockForUpdate()->firstOrFail();
+            $owner = User::query()->where('restaurant_id', $restaurant)->lockForUpdate()->find($user->id);
+            abort_unless($owner && $owner->is_active && $owner->role === 'owner'
+                && Hash::check($data['current_password'], $owner->password), 403,
+                'Owner re-authentication failed.');
+            $drawer = DB::table('cash_drawers')->where('restaurant_id', $restaurant)
+                ->where('id', $drawerId)->lockForUpdate()->first();
+            abort_unless($drawer, 404);
+            $branch = DB::table('restaurant_branches')->where('restaurant_id', $restaurant)
+                ->where('id', $data['branch_id'])->where('active', true)->lockForUpdate()->first();
+            abort_unless($branch, 404);
+            if ($drawer->branch_id !== null) {
+                abort_unless((int) $drawer->branch_id === (int) $branch->id, 409,
+                    'A cash drawer cannot be reassigned to a different branch.');
+
+                return ['duplicate' => true];
+            }
+            $hasFinancialHistory = DB::table('table_payments')->where('restaurant_id', $restaurant)
+                ->where('cash_drawer_id', $drawerId)->exists()
+                || DB::table('cash_movements')->where('restaurant_id', $restaurant)
+                    ->where(function ($query) use ($drawerId): void {
+                        $query->where('source_drawer_id', $drawerId)->orWhere('target_drawer_id', $drawerId);
+                    })->exists();
+            abort_unless(! $hasFinancialHistory, 409,
+                'A cash drawer with financial history cannot be assigned retroactively.');
+            DB::table('cash_drawers')->where('id', $drawerId)->update([
+                'branch_id' => $branch->id, 'updated_at' => now(),
+            ]);
+            FinancialAudit::record($restaurant, $owner, 'cash_drawer_branch_assigned',
+                'cash_drawer', $drawerId, details: ['drawer_id' => $drawerId, 'branch_id' => (int) $branch->id]);
+
+            return ['duplicate' => false];
+        });
+
+        return response()->json($result);
     }
 
     public function createMovement(Request $request)

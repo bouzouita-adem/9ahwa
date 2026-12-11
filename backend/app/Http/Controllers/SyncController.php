@@ -36,6 +36,8 @@ class SyncController extends Controller
             'branches' => $branches->map(static function (object $branch) use ($user): array {
                 $outbox = DB::table('sync_outbox_events')->where('branch_id', $branch->id);
                 $controlOutbox = DB::table('sync_control_outbox_events')->where('branch_id', $branch->id);
+                $financialOutbox = DB::table('sync_financial_outbox_events')->where('branch_id', $branch->id);
+                $financialSequence = DB::table('sync_financial_sequences')->where('branch_id', $branch->id)->first();
 
                 return [
                     'branch_id' => (int) $branch->id,
@@ -46,9 +48,21 @@ class SyncController extends Controller
                         ->where('status', 'active')->value('device_uuid'),
                     'pending_outbox' => (clone $outbox)->whereIn('status', ['pending', 'processing'])->count(),
                     'pending_control_events' => (clone $controlOutbox)->whereIn('status', ['pending', 'processing'])->count(),
+                    'pending_financial_events' => (clone $financialOutbox)->whereIn('status', ['pending', 'processing'])->count(),
                     'acknowledged_events' => (clone $outbox)->where('status', 'acknowledged')->count(),
                     'events_needing_attention' => (clone $outbox)->whereNotNull('last_error_code')->count(),
                     'control_events_needing_attention' => (clone $controlOutbox)->whereNotNull('last_error_code')->count(),
+                    'financial_events_needing_attention' => (clone $financialOutbox)
+                        ->where(function ($query): void {
+                            $query->whereNotNull('last_error_code')->orWhere('status', 'blocked');
+                        })->count(),
+                    'last_financial_acknowledged_at' => (clone $financialOutbox)
+                        ->whereNotNull('acknowledged_at')->max('acknowledged_at'),
+                    'financial_reported_sequence' => $financialSequence ? (int) $financialSequence->last_sequence : 0,
+                    'financial_watermark_acknowledged_sequence' => $financialSequence
+                        ? (int) $financialSequence->watermark_acknowledged_sequence : 0,
+                    'financial_watermark_acknowledged_at' => $financialSequence?->watermark_acknowledged_at,
+                    'financial_watermark_error_code' => $financialSequence?->watermark_last_error_code,
                     'pending_conflicts' => DB::table('sync_inbox_conflicts')->where('restaurant_id', $user->restaurant_id)
                         ->where('branch_id', $branch->id)->where('status', 'pending')->count(),
                     'assigned_approvers' => DB::table('sync_branch_approvers as a')

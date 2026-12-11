@@ -3,10 +3,11 @@ import type {FormEvent} from 'react'
 import {api,errorText,money,secureUuidV4} from './api'
 import {useBusinessLocale} from './locale-context'
 
-type Drawer={id:number;name:string;is_default:boolean|number;active:boolean|number;balance_millimes:number}
+type Drawer={id:number;name:string;is_default:boolean|number;active:boolean|number;balance_millimes:number;branch_id:number|null;branch_name:string|null}
+type Branch={id:number;name:string}
 type Movement={id:number;kind:string;amount_millimes:number;category:string|null;reason:string;created_at:string;employee:string;approver:string|null;source:string|null;target:string|null}
 type Approver={id:number;name:string;role:string}
-type Overview={drawers:Drawer[];movements:Movement[];approvers:Approver[];approval_threshold_millimes:number;pack05_financial_active:boolean|number;eligible_manager_count:number}
+type Overview={drawers:Drawer[];branches:Branch[];movements:Movement[];approvers:Approver[];approval_threshold_millimes:number;pack05_financial_active:boolean|number;eligible_manager_count:number}
 type Props={token:string;role:string}
 const categories:Record<string,string>={supplies:'supplies',maintenance:'maintenance',utilities:'utilities',other:'other'}
 function toMillimes(raw:string):number|null{
@@ -29,6 +30,8 @@ export default function CashLedgerView({token,role}:Props){
  const [category,setCategory]=useState('supplies')
  const [reason,setReason]=useState('')
  const [newDrawer,setNewDrawer]=useState('')
+ const [newDrawerBranch,setNewDrawerBranch]=useState('')
+ const [newDrawerPassword,setNewDrawerPassword]=useState('')
  const [approverId,setApproverId]=useState('')
  const [approvalPin,setApprovalPin]=useState('')
  const [pinPassword,setPinPassword]=useState('')
@@ -70,7 +73,7 @@ export default function CashLedgerView({token,role}:Props){
  async function addDrawer(e:FormEvent<HTMLFormElement>){
   e.preventDefault();if(!newDrawer.trim())return
   setBusy(true);setError('');setNotice('')
-  try{await api('/business/cash/drawers','POST',{name:newDrawer.trim()},token);setNewDrawer('');await refresh();setNotice(t('drawerCreated'))}
+  try{await api('/business/cash/drawers','POST',{name:newDrawer.trim(),...(newDrawerBranch?{branch_id:Number(newDrawerBranch),current_password:newDrawerPassword}:{})},token);setNewDrawer('');setNewDrawerBranch('');setNewDrawerPassword('');await refresh();setNotice(t('drawerCreated'))}
   catch(e){setError(errorText(e))}finally{setBusy(false)}
  }
  async function addMovement(e:FormEvent<HTMLFormElement>){
@@ -101,7 +104,7 @@ export default function CashLedgerView({token,role}:Props){
    {notice&&<div className="success">{notice}</div>}
    <div className="grid">{(data?.drawers??[]).map(d=><article key={d.id} className="panel">
     <small>{d.is_default?t('mainDrawer'):t('extraDrawer')}</small>
-    <h3>{d.name}</h3><div className="metric">{money(d.balance_millimes,locale)}</div>
+    <h3>{d.name}</h3>{d.branch_name&&<small>{t('branch')}: {d.branch_name}</small>}<div className="metric">{money(d.balance_millimes,locale)}</div>
     <small>{t('balanceCompare')}</small>
    </article>)}</div>
    {!data&&<p>{t('loadingCash')}</p>}
@@ -149,6 +152,9 @@ export default function CashLedgerView({token,role}:Props){
     <form className="stack" onSubmit={e=>void addDrawer(e)}>
      <label htmlFor="cash-new-drawer-name">{t('drawerName')}</label>
      <input id="cash-new-drawer-name" value={newDrawer} onChange={e=>setNewDrawer(e.target.value)} maxLength={80} required placeholder="Caisse Terrasse"/>
+     <label htmlFor="cash-new-drawer-branch">{t('branch')}</label>
+     <select id="cash-new-drawer-branch" value={newDrawerBranch} onChange={e=>setNewDrawerBranch(e.target.value)}><option value="">{t('globalRestaurant')}</option>{(data?.branches??[]).map(branch=><option key={branch.id} value={branch.id}>{branch.name}</option>)}</select>
+     {newDrawerBranch&&<label>{t('ownerPassword')}<input type="password" autoComplete="current-password" required value={newDrawerPassword} onChange={e=>setNewDrawerPassword(e.target.value)}/></label>}
      <button disabled={busy}>{t('createDrawer')}</button>
     </form>
     <p>{t('maxDrawers')}</p>

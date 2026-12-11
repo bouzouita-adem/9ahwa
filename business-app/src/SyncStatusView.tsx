@@ -12,12 +12,19 @@ type SyncBranch={
   active_device_uuid:string|null
   pending_outbox:number
   pending_control_events:number
+  pending_financial_events:number
   acknowledged_events:number
   events_needing_attention:number
   control_events_needing_attention:number
+  financial_events_needing_attention:number
+  financial_reported_sequence:number
+  financial_watermark_acknowledged_sequence:number
+  financial_watermark_acknowledged_at:string|null
+  financial_watermark_error_code:string|null
   pending_conflicts:number
   assigned_approvers:SyncApprover[]
   last_acknowledged_at:string|null
+  last_financial_acknowledged_at:string|null
 }
 type ManagerOption={id:number;name:string;role:string;is_active:boolean|number}
 type OverrideState={
@@ -189,13 +196,18 @@ export default function SyncStatusView({token,role}:{token:string;role:string}){
         <div className="row"><h3>{branch.branch_name}</h3><span className="pill">{branch.active?t('syncBranchActive'):t('syncBranchInactive')}</span></div>
         <div className="row"><span>{t('syncPending')}</span><strong>{branch.pending_outbox}</strong></div>
         <div className="row"><span>{t('syncPendingControl')}</span><strong>{branch.pending_control_events}</strong></div>
+        <div className="row"><span>{t('syncFinancialPending')}</span><strong>{branch.pending_financial_events}</strong></div>
+        <div className="row"><span>{t('syncFinancialWatermark')}</span><strong>{branch.financial_watermark_acknowledged_sequence}/{branch.financial_reported_sequence}</strong></div>
+        {branch.financial_watermark_error_code&&<div className="error" role="alert">{t('syncFinancialWatermarkError')}</div>}
         <div className="row"><span>{t('syncAcknowledged')}</span><strong>{branch.acknowledged_events}</strong></div>
         <div className="row"><span>{t('syncNeedsAttention')}</span><strong>{branch.events_needing_attention}</strong></div>
         {branch.control_events_needing_attention>0&&<div className="error" role="alert">{t('syncControlNeedsAttention',{count:branch.control_events_needing_attention})}</div>}
+        {branch.financial_events_needing_attention>0&&<div className="error" role="alert">{t('syncFinancialAttention')}: {branch.financial_events_needing_attention}</div>}
         <div className="row"><span>{t('syncPendingConflicts')}</span><strong>{branch.pending_conflicts}</strong></div>
         <small>{branch.last_acknowledged_at
           ? `${t('syncLastAcknowledged')}: ${new Date(branch.last_acknowledged_at).toLocaleString()}`
           : t('syncNoAcknowledgement')}</small>
+        {branch.last_financial_acknowledged_at&&<small>{t('syncFinancialLastAck')}: {new Date(branch.last_financial_acknowledged_at).toLocaleString()}</small>}
         <div className="stack">
           <strong>{t('syncApprovers')}</strong>
           {branch.assigned_approvers.length===0&&<small>{t('syncNoApprovers')}</small>}

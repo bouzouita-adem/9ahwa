@@ -216,6 +216,10 @@ final class SyncEnrollmentController extends Controller
             DB::table('sync_enrollment_attempts')->where('branch_id', $branchId)->update([
                 'status' => 'completed', 'installation_uuid' => $remote['installation_uuid'], 'updated_at' => now(),
             ]);
+            DB::table('sync_financial_sequences')->insertOrIgnore([
+                'restaurant_id' => $owner->restaurant_id, 'branch_id' => $branchId, 'last_sequence' => 0,
+                'watermark_report_uuid' => (string) Str::uuid(), 'created_at' => now(), 'updated_at' => now(),
+            ]);
             DB::table('sync_security_events')->insert([
                 'event_uuid' => (string) Str::uuid(), 'restaurant_id' => $owner->restaurant_id,
                 'branch_id' => $branchId, 'actor_id' => $owner->id,

@@ -3,12 +3,14 @@
 namespace App\Support;
 
 use App\Models\User;
+use App\Support\Sync\SyncFinancialOutboxService;
 use Illuminate\Support\Facades\DB;
 
 final class FinancialAudit
 {
     private const ALLOWED_DETAILS = [
         'cash_movement' => ['kind', 'category', 'source_drawer_id', 'target_drawer_id'],
+        'cash_drawer_branch_assigned' => ['drawer_id', 'branch_id'],
         'payment_recorded' => ['method', 'table_id', 'visit_id', 'takeaway_order_id',
             'takeaway_pickup_number', 'cash_drawer_id'],
         'business_day_closed' => ['business_date', 'has_discrepancy'],
@@ -44,7 +46,8 @@ final class FinancialAudit
             ? null
             : hash('sha256', implode('|', [$restaurantId, $eventType, $subjectType ?? '', $requestId]));
 
-        DB::table('financial_audit_events')->insert([
+        $occurredAt = now();
+        $auditEventId = (int) DB::table('financial_audit_events')->insertGetId([
             'restaurant_id' => $restaurantId,
             'actor_id' => $actor->id,
             'approver_id' => $approverId,
@@ -55,7 +58,21 @@ final class FinancialAudit
             'operation_key' => $operationKey,
             'amount_millimes' => $amountMillimes,
             'details' => json_encode($safeDetails, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
-            'created_at' => now(),
+            'created_at' => $occurredAt,
         ]);
+
+        if (in_array($eventType, ['payment_recorded', 'cash_movement'], true)) {
+            app(SyncFinancialOutboxService::class)->record(
+                $restaurantId,
+                $actor,
+                $eventType,
+                $auditEventId,
+                $subjectId,
+                $approverId,
+                $amountMillimes,
+                $safeDetails,
+                $occurredAt->toDateTimeString(),
+            );
+        }
     }
 }

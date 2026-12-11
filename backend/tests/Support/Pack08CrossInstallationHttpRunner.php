@@ -104,11 +104,50 @@ try {
             'cloud_url' => localUrl($cloudPort), 'code' => $enrollmentCode,
         ], 201, $branchAuth);
 
+    $financialDrawer = jsonRequest($branchHttp, 'POST', localUrl($branchPort).'/api/business/cash/drawers', [
+        'name' => 'Synthetic branch cash', 'branch_id' => $branchSeed['branch_id'],
+        'current_password' => $ownerPassword,
+    ], 201, $branchAuth);
+    jsonRequest($branchHttp, 'POST', localUrl($branchPort).'/api/business/operations/tables/'
+        .$branchSeed['financial_table_id'].'/payments', [
+            'request_id' => uuid(), 'amount_millimes' => 2300,
+            'method' => 'cash', 'cash_drawer_id' => $financialDrawer['id'],
+        ], 200, $branchAuth);
+
     $firstDispatch = runArtisan($backend, $branchEnv, [
         'pack08:sync-dispatch', $branchUuid,
     ]);
     if (! str_contains($firstDispatch, '1 sent, 1 acknowledged')) {
         throw new RuntimeException('Branch outbox delivery was not acknowledged by the cloud installation.');
+    }
+    if (! str_contains($firstDispatch, 'Financial sync: 1 sent, 1 acknowledged, 0 scheduled for retry, 0 blocked')) {
+        throw new RuntimeException('The cross-installation financial event was not durably acknowledged.');
+    }
+    assertSqliteValue($cloudDb,
+        'SELECT count(*) FROM sync_financial_event_ledger WHERE branch_id = ? AND financial_type = ?',
+        [$cloudSeed['branch_id'], 'payment_recorded'], 1,
+        'Cloud did not durably receive the branch payment event.');
+    assertSqliteValue($cloudDb,
+        'SELECT count(*) FROM table_payments WHERE restaurant_id = ?',
+        [$cloudSeed['restaurant_id']], 0,
+        'Cloud financial replication created a second operational payment.');
+    assertSqliteValue($branchDb,
+        "SELECT status FROM sync_financial_outbox_events WHERE branch_sequence = 1",
+        [], 'acknowledged', 'Branch did not persist the financial receipt acknowledgement.');
+    assertSqliteValue($cloudDb,
+        'SELECT reported_sequence FROM sync_financial_branch_watermarks WHERE branch_id = ?',
+        [$cloudSeed['branch_id']], 1, 'Cloud did not record the branch financial sequence watermark.');
+    assertSqliteValue($branchDb,
+        'SELECT watermark_acknowledged_sequence FROM sync_financial_sequences WHERE branch_id = ?',
+        [$branchSeed['branch_id']], 1, 'Branch did not persist the cloud watermark acknowledgement.');
+    $financialReconciliation = getJsonRequest($cloudHttp, localUrl($cloudPort)
+        .'/api/group-owner/groups/'.$cloudSeed['group_id'].'/branches/'.$cloudSeed['branch_id']
+        .'/financial-reconciliation', 200, $cloudAuth);
+    if (($financialReconciliation['payments']['total_millimes'] ?? null) !== 2300
+        || ($financialReconciliation['reported_sequence_high_watermark'] ?? null) !== 1
+        || ($financialReconciliation['missing_event_count'] ?? null) !== 0
+        || ($financialReconciliation['reconciliation_status'] ?? null) !== 'in_sync') {
+        throw new RuntimeException('Cloud financial reconciliation did not decrypt and reconcile the acknowledged event.');
     }
     assertSqliteValue($cloudDb,
         'SELECT price_override_millimes FROM branch_product_overrides WHERE branch_id = ? AND product_id = ?',
@@ -209,8 +248,9 @@ try {
         [$cloudSeed['branch_id'], $installationUuid], 'revoked',
         'Cloud did not revoke the old branch installation credential.');
 
-    $successMessage = "PASS: two independent SQLite installations synchronized branch and cloud price events; "
-        ."the conflicting price stayed local for approval, rotated keys were acknowledged, and the old installation was revoked.\n";
+    $successMessage = "PASS: two independent SQLite installations synchronized and reconciled an encrypted cash payment and branch/cloud price events; "
+        ."the cloud stored only an append-only financial receipt, the conflicting price stayed local for approval, "
+        .'rotated keys were acknowledged, and the old installation was revoked.' . "\n";
 } catch (Throwable $exception) {
     fwrite(STDERR, "FAIL: isolated cross-install synchronization verification did not complete. "
         ."No protected database was targeted.\n");
@@ -356,6 +396,22 @@ function initializeFixture(string $backend, string $mode): void
         'restaurant_id' => $restaurantId, 'name' => 'Synthetic Main Branch', 'active' => true,
         'sync_uuid' => $branchUuid, 'created_at' => $now, 'updated_at' => $now,
     ]);
+    $financialTableId = null;
+    if ($mode === 'branch') {
+        $visitId = uuid();
+        $financialTableId = DB::table('dining_tables')->insertGetId([
+            'restaurant_id' => $restaurantId, 'branch_id' => $branchId, 'name' => 'Financial sync table',
+            'qr_token' => bin2hex(random_bytes(24)), 'visit_id' => $visitId,
+            'pin_hash' => Hash::make('Synthetic-visit-pin-82'), 'visit_expires_at' => now()->addHours(4),
+            'created_at' => $now, 'updated_at' => $now,
+        ]);
+        DB::table('restaurant_orders')->insert([
+            'restaurant_id' => $restaurantId, 'branch_id' => $branchId, 'table_id' => $financialTableId,
+            'visit_id' => $visitId, 'request_id' => uuid(), 'status' => 'served',
+            'total_millimes' => 2300, 'tracking_hash' => hash('sha256', random_bytes(32)),
+            'created_at' => $now, 'updated_at' => $now,
+        ]);
+    }
     $foreignBranchId = null;
     if ($mode === 'cloud') {
         $groupOwnerPassword = requiredEnv('RESTOFLOW_PACK08_GROUP_OWNER_PASSWORD');
@@ -394,7 +450,7 @@ function initializeFixture(string $backend, string $mode): void
         'restaurant_id' => $restaurantId, 'owner_id' => $ownerId,
         'branch_id' => $branchId, 'product_one_id' => $productIds[0],
         'product_two_id' => $productIds[1], 'group_id' => $groupId,
-        'foreign_branch_id' => $foreignBranchId,
+        'foreign_branch_id' => $foreignBranchId, 'financial_table_id' => $financialTableId,
     ];
     fwrite(STDOUT, json_encode($result, JSON_THROW_ON_ERROR)."\n");
 }
@@ -449,6 +505,8 @@ function readFixture(string $path, array $environment): array
     $restaurant = $pdo->query("SELECT id FROM restaurants WHERE slug = 'pack08-sync-cafe'")->fetchColumn();
     $branch = $pdo->query("SELECT id FROM restaurant_branches WHERE restaurant_id = ".(int) $restaurant
         ." AND name = 'Synthetic Main Branch'")->fetchColumn();
+    $financialTable = $pdo->query("SELECT id FROM dining_tables WHERE restaurant_id = ".(int) $restaurant
+        ." AND name = 'Financial sync table'")->fetchColumn();
     $products = $pdo->query('SELECT id FROM menu_products WHERE restaurant_id = '.(int) $restaurant
         .' ORDER BY id ASC LIMIT 2')->fetchAll(PDO::FETCH_COLUMN);
     $group = $pdo->query("SELECT id FROM restaurant_groups WHERE slug = 'pack08-sync-group'")->fetchColumn();
@@ -462,7 +520,8 @@ function readFixture(string $path, array $environment): array
 
     return ['restaurant_id' => (int) $restaurant, 'branch_id' => (int) $branch,
         'product_one_id' => (int) $products[0], 'product_two_id' => (int) $products[1],
-        'group_id' => (int) $group, 'foreign_branch_id' => (int) $foreignBranch];
+        'group_id' => (int) $group, 'foreign_branch_id' => (int) $foreignBranch,
+        'financial_table_id' => (int) $financialTable];
 }
 
 function startServer(string $backend, int $port, array $environment, string $logPath)
@@ -540,6 +599,18 @@ function jsonRequest(
     requireStatus($result['status'], $expectedStatus, 'Unexpected local API response.');
 
     return $result['json'];
+}
+
+/** @param array<string, string> $headers @return array<string, mixed> */
+function getJsonRequest(Client $client, string $url, int $expectedStatus, array $headers = []): array
+{
+    $response = $client->get($url, [
+        'headers' => array_merge(['Accept' => 'application/json'], $headers),
+    ]);
+    $decoded = json_decode((string) $response->getBody(), true);
+    requireStatus($response->getStatusCode(), $expectedStatus, 'Unexpected local API response.');
+
+    return is_array($decoded) ? $decoded : [];
 }
 
 function rawJsonRequest(
