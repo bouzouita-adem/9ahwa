@@ -104,6 +104,10 @@ final class GroupOwnerController extends Controller
                 'branch_name' => $branch->branch_name, 'active' => (bool) $branch->branch_active,
                 'installation_uuid' => $device?->installation_uuid,
                 'installation_status' => $device?->status,
+                'last_sync_at' => $device?->last_seen_at,
+                'sync_stale' => $device === null || $device->last_seen_at === null
+                    || \Illuminate\Support\Carbon::parse($device->last_seen_at)->lessThanOrEqualTo(
+                        now()->subMinutes((int) config('pack08.sync_stale_after_minutes', 1440))),
                 'enrollment_pending' => $pendingEnrollment,
                 'pending_cloud_events' => DB::table('sync_outbox_events')->where('branch_id', $branch->branch_id)
                     ->where('authority_scope', 'group_owner')->where('status', '!=', 'acknowledged')->count(),

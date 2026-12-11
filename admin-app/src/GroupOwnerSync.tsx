@@ -3,7 +3,7 @@ import {api,errorText,money,secureUuidV4} from './api'
 import {useAdminLocale} from './locale-context'
 
 type Group={id:number;name:string;slug:string}
-type Branch={restaurant_id:number;restaurant_name:string;branch_id:number;branch_uuid:string|null;branch_name:string;active:boolean;installation_uuid:string|null;installation_status:string|null;enrollment_pending:boolean;pending_cloud_events:number;pending_conflicts:number}
+type Branch={restaurant_id:number;restaurant_name:string;branch_id:number;branch_uuid:string|null;branch_name:string;active:boolean;installation_uuid:string|null;installation_status:string|null;last_sync_at:string|null;sync_stale:boolean;enrollment_pending:boolean;pending_cloud_events:number;pending_conflicts:number}
 type Product={id:number;uuid:string|null;name:string;base_price_millimes:number;version:number;price_override_millimes:number|null}
 type Override={version:number;name_override:string|null;price_override_millimes:number|null;available_override:boolean|null}
 type Conflict={event_uuid:string;branch_id:number;branch_name:string;product_name:string;base_version:number;incoming_version:number;current:Override;incoming:Omit<Override,'version'>;reviewable:boolean}
@@ -19,10 +19,15 @@ const financialText={
  fr:{reconciliation:'Rapprochement des événements financiers',financialEvents:'Événements financiers reçus',paymentTotal:'Total des paiements reçus',movementTotal:'Total brut des mouvements de caisse',sequence:'Séquence cloud',missingSequence:'Événements manquants dans la séquence',lastFinancialReceipt:'Dernière réception financière',noFinancialEvents:'Aucun événement financier reçu.',reportedSequence:'Séquence annoncée par la succursale',unreported:'Aucun état de séquence reçu',notReceived:'Événements pas encore reçus',reconciliationStatus:'État du rapprochement',inSync:'Synchronisé',needsSync:'Événements pas encore reçus',watermarkReceived:'Dernier état reçu de la succursale'},
  ar:{reconciliation:'مطابقة الأحداث المالية',financialEvents:'الأحداث المالية المستلمة',paymentTotal:'إجمالي أحداث الدفع',movementTotal:'إجمالي حركات الصندوق',sequence:'تسلسل السحابة',missingSequence:'أحداث مفقودة من التسلسل',lastFinancialReceipt:'آخر استلام مالي',noFinancialEvents:'لم يتم استلام أحداث مالية.',reportedSequence:'التسلسل المعلن من الفرع',unreported:'لم يتم استلام تقرير تسلسل',notReceived:'أحداث لم تصل بعد',reconciliationStatus:'حالة المطابقة',inSync:'متزامن',needsSync:'أحداث لم تصل بعد',watermarkReceived:'آخر تقرير تسلسل من الفرع'},
 }
+const syncStatusText={
+ en:{lastSync:'Last branch contact',neverSynced:'No branch contact recorded',stale:'Branch has not checked in recently'},
+ fr:{lastSync:'Dernier contact de la succursale',neverSynced:'Aucun contact de succursale enregistré',stale:'La succursale ne s’est pas connectée récemment'},
+ ar:{lastSync:'آخر اتصال بالفرع',neverSynced:'لم يتم تسجيل اتصال بالفرع',stale:'لم يتصل الفرع مؤخراً'},
+}
 
 export default function GroupOwnerSync({token}:{token:string}){
  const {locale}=useAdminLocale()
- const t=(key:string)=>text[locale][key as keyof typeof text.en]??financialText[locale][key as keyof typeof financialText.en]??text.fr[key as keyof typeof text.fr]??financialText.fr[key as keyof typeof financialText.fr]??key
+ const t=(key:string)=>text[locale][key as keyof typeof text.en]??financialText[locale][key as keyof typeof financialText.en]??syncStatusText[locale][key as keyof typeof syncStatusText.en]??text.fr[key as keyof typeof text.fr]??financialText.fr[key as keyof typeof financialText.fr]??syncStatusText.fr[key as keyof typeof syncStatusText.fr]??key
  const [groups,setGroups]=useState<Group[]>([]),[groupId,setGroupId]=useState<number|null>(null)
  const [branches,setBranches]=useState<Branch[]>([]),[branchId,setBranchId]=useState<number|null>(null)
  const [products,setProducts]=useState<Product[]>([]),[productScope,setProductScope]=useState<string|null>(null),[productId,setProductId]=useState<number|null>(null)
@@ -106,7 +111,7 @@ export default function GroupOwnerSync({token}:{token:string}){
   {groups.length===0?<div className="panel">{t('noGroups')}</div>:<>
    <section className="panel stack"><label>{t('groups')}<select value={groupId??''} onChange={event=>setGroupId(event.target.value?Number(event.target.value):null)}>{groups.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
     {branches.length===0?<p>{t('noBranches')}</p>:<label>{t('branches')}<select value={branchId??''} onChange={event=>setBranchId(event.target.value?Number(event.target.value):null)}>{branches.map(row=><option key={row.branch_id} value={row.branch_id}>{row.restaurant_name} · {row.branch_name}</option>)}</select></label>}
-    {branch&&<div className="grid"><div className="panel"><small>{t('status')}</small><strong>{branch.active?t('active'):t('inactive')}</strong></div><div className="panel"><small>{t('installation')}</small><strong>{branch.installation_uuid??(branch.enrollment_pending?t('enrollmentPending'):t('notEnrolled'))}</strong></div><div className="panel"><small>{t('pendingCloud')}</small><strong>{branch.pending_cloud_events}</strong></div><div className="panel"><small>{t('pendingConflicts')}</small><strong>{branch.pending_conflicts}</strong></div></div>}
+    {branch&&<div className="grid"><div className="panel"><small>{t('status')}</small><strong>{branch.active?t('active'):t('inactive')}</strong></div><div className="panel"><small>{t('installation')}</small><strong>{branch.installation_uuid??(branch.enrollment_pending?t('enrollmentPending'):t('notEnrolled'))}</strong></div><div className="panel"><small>{t('pendingCloud')}</small><strong>{branch.pending_cloud_events}</strong></div><div className="panel"><small>{t('pendingConflicts')}</small><strong>{branch.pending_conflicts}</strong></div><div className="panel"><small>{t('lastSync')}</small><strong>{branch.last_sync_at?new Date(branch.last_sync_at).toLocaleString():t('neverSynced')}</strong>{branch.sync_stale&&<p role="status">{t('stale')}</p>}</div></div>}
    </section>
    {branch&&financial&&<section className="panel stack"><h3>{t('reconciliation')}</h3>
     <div className="row"><span>{t('reconciliationStatus')}</span><strong>{financial.reconciliation_status==='in_sync'?t('inSync'):financial.reconciliation_status==='not_reported'?t('unreported'):t('needsSync')}</strong></div>

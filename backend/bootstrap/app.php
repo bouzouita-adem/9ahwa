@@ -4,6 +4,7 @@ use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
+use Illuminate\Console\Scheduling\Schedule;
 use App\Http\Middleware\PreventApiResponseCaching;
 
 return Application::configure(basePath: dirname(__DIR__))
@@ -13,6 +14,13 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
     )
+    ->withSchedule(function (Schedule $schedule): void {
+        if (config('pack08.installation_role') === 'branch') {
+            $schedule->command('pack08:sync-dispatch-all --limit=50')
+                ->everyMinute()
+                ->withoutOverlapping();
+        }
+    })
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->api(append: [PreventApiResponseCaching::class]);
 

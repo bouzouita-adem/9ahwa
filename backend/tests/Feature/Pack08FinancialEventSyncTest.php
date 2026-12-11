@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -493,6 +494,104 @@ class Pack08FinancialEventSyncTest extends TestCase
         Auth::forgetGuards();
         $this->withToken($foreignToken)->getJson(
             '/api/group-owner/groups/'.$groupId.'/branches/'.$branchId.'/financial-reconciliation')->assertNotFound();
+    }
+
+    public function test_group_owner_branch_status_reports_stale_installations_without_exposing_secrets(): void
+    {
+        config(['pack08.installation_role' => 'cloud', 'pack08.sync_stale_after_minutes' => 30]);
+        $owner = $this->owner();
+        $restaurantId = (int) $owner->restaurant_id;
+        $groupId = (int) DB::table('restaurant_groups')->insertGetId([
+            'slug' => 'pack08-stale-status-group', 'name' => 'Synthetic stale status group',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('restaurants')->where('id', $restaurantId)->update(['group_id' => $groupId]);
+        $branchUuid = (string) Str::uuid();
+        $branchId = (int) DB::table('restaurant_branches')->insertGetId([
+            'restaurant_id' => $restaurantId, 'name' => 'Stale status branch', 'active' => true,
+            'sync_uuid' => $branchUuid, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $groupOwner = User::create(['name' => 'Synthetic status owner',
+            'email' => 'pack08-status-owner@demo.test', 'password' => 'synthetic-status-password']);
+        $groupOwner->forceFill(['role' => 'group_owner', 'restaurant_id' => null, 'is_active' => true])->save();
+        DB::table('restaurant_group_owners')->insert([
+            'group_id' => $groupId, 'user_id' => $groupOwner->id, 'assigned_by' => $groupOwner->id,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $installationUuid = (string) Str::uuid();
+        DB::table('sync_devices')->insert([
+            'device_uuid' => $installationUuid, 'installation_uuid' => $installationUuid,
+            'restaurant_id' => $restaurantId, 'branch_id' => $branchId,
+            'authority_branch_id' => $branchId, 'created_by' => $owner->id,
+            'token_hash' => hash('sha256', Str::random(64)), 'status' => 'active',
+            'last_seen_at' => now()->subHour(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $token = $groupOwner->createToken('pack08-status-test', ['admin'])->plainTextToken;
+
+        $this->withToken($token)->getJson('/api/group-owner/groups/'.$groupId.'/branches')
+            ->assertOk()->assertJsonPath('branches.0.branch_id', $branchId)
+            ->assertJsonPath('branches.0.installation_uuid', $installationUuid)
+            ->assertJsonPath('branches.0.sync_stale', true)
+            ->assertJsonPath('branches.0.pending_cloud_events', 0)
+            ->assertJsonMissingPath('branches.0.token_hash');
+    }
+
+    public function test_sync_retry_scheduler_is_registered_and_dispatch_command_fails_closed_on_cloud(): void
+    {
+        $scheduled = collect($this->app->make(Schedule::class)->events())
+            ->first(fn ($event): bool => str_contains($event->command, 'pack08:sync-dispatch-all'));
+        $this->assertNotNull($scheduled);
+        $this->assertSame('* * * * *', $scheduled->getExpression());
+
+        config(['pack08.installation_role' => 'cloud']);
+        $this->artisan('pack08:sync-dispatch-all')->assertFailed();
+    }
+
+    public function test_sync_retry_command_is_safe_when_no_branch_installations_are_enrolled(): void
+    {
+        config(['pack08.installation_role' => 'branch']);
+
+        $this->artisan('pack08:sync-dispatch-all')
+            ->expectsOutput('Synchronization retry completed for 0 branch installations; 0 reported an error.')
+            ->assertSuccessful();
+    }
+
+    public function test_sync_retry_command_dispatches_an_enrolled_active_branch(): void
+    {
+        config(['pack08.installation_role' => 'branch']);
+        $owner = $this->owner();
+        $scope = $this->enrolledBranch($owner);
+        $drawerId = $this->branchDrawer($owner, $scope['branch_id']);
+        $table = $this->servedTable($scope, $scope['branch_id']);
+        $this->pay($owner, $table, $drawerId, (string) Str::uuid());
+        $event = DB::table('sync_financial_outbox_events')->firstOrFail();
+        $branchUuid = (string) DB::table('restaurant_branches')->where('id', $scope['branch_id'])->value('sync_uuid');
+
+        Http::fake(function ($request) use ($event, $branchUuid) {
+            if (str_ends_with($request->url(), '/api/sync/v1/financial-events')) {
+                return Http::response([
+                    'event_uuid' => $event->event_uuid,
+                    'payload_hash' => $event->payload_hash,
+                    'receipt' => 'durably_received',
+                ], 202);
+            }
+            if (str_ends_with($request->url(), '/api/sync/v1/financial-watermarks')) {
+                return Http::response([
+                    'report_uuid' => $request['report_uuid'],
+                    'branch_uuid' => $branchUuid,
+                    'last_sequence' => $request['last_sequence'],
+                    'receipt' => 'durably_recorded',
+                ], 202);
+            }
+
+            return Http::response([], 404);
+        });
+
+        $this->artisan('pack08:sync-dispatch-all')->assertSuccessful();
+        $this->assertDatabaseHas('sync_financial_outbox_events', [
+            'id' => $event->id, 'status' => 'acknowledged',
+        ]);
+        Http::assertSent(fn ($request): bool => str_ends_with($request->url(), '/api/sync/v1/financial-events'));
     }
 
     private function insertLedgerEvent(
