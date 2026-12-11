@@ -19,6 +19,11 @@ return Application::configure(basePath: dirname(__DIR__))
             $schedule->command('pack08:sync-dispatch-all --limit=50')
                 ->everyMinute()
                 ->withoutOverlapping();
+            if (config('pack08.backups.enabled')) {
+                $schedule->command('pack08:backup-create')
+                    ->dailyAt((string) config('pack08.backups.schedule_time', '02:15'))
+                    ->withoutOverlapping();
+            }
         }
     })
     ->withMiddleware(function (Middleware $middleware): void {

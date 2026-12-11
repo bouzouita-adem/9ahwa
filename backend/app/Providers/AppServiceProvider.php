@@ -3,6 +3,8 @@
 namespace App\Providers;
 
 use App\Support\ExactOriginCorsService;
+use App\Support\Backup\BackupKeyProvider;
+use App\Support\Backup\ProcessBackupKeyRing;
 use App\Contracts\PrinterAdapter;
 use Fruitcake\Cors\CorsService;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -19,6 +21,7 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->bind(CorsService::class, ExactOriginCorsService::class);
+        $this->app->singleton(BackupKeyProvider::class, ProcessBackupKeyRing::class);
         $this->app->bind(PrinterAdapter::class, SimulatedPrinterAdapter::class);
     }
 
