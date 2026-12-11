@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use RuntimeException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class SyncController extends Controller
 {
@@ -155,7 +156,7 @@ class SyncController extends Controller
             try {
                 $incoming = $applier->decodePayload($event, (int) $record->restaurant_id,
                     (int) $record->branch_id, $cipher);
-            } catch (RuntimeException) {
+            } catch (RuntimeException|HttpExceptionInterface) {
                 $incoming = null;
                 $reviewable = false;
             }
@@ -227,8 +228,11 @@ class SyncController extends Controller
             $event = DB::table('sync_inbox_events')->where('id', $candidate->event_id)
                 ->lockForUpdate()->firstOrFail();
 
-            $incoming = $applier->decodePayload((array) $event, (int) $actor->restaurant_id,
-                (int) $branch->id, $cipher);
+            $incoming = null;
+            if ($data['decision'] === 'approve') {
+                $incoming = $applier->decodePayload((array) $event, (int) $actor->restaurant_id,
+                    (int) $branch->id, $cipher);
+            }
             $current = $applier->stateForProduct((int) $branch->id, (int) $product->id);
             abort_unless((int) $current['version'] === (int) $data['reviewed_version'], 409,
                 'The menu changed after this conflict was reviewed. Refresh and review it again.');
@@ -240,6 +244,7 @@ class SyncController extends Controller
                     ->where('aggregate_type', 'menu_product')->where('aggregate_uuid', $event->aggregate_uuid)
                     ->where('aggregate_version', $nextVersion)->exists(), 409,
                     'A different local event already uses the next version; keep this conflict pending for review.');
+                abort_unless(is_array($incoming), 422, 'Sync event payload cannot be approved.');
                 $resolvedVersion = $applier->applyApprovedState((int) $branch->id, (int) $product->id,
                     (int) $data['reviewed_version'], $incoming);
                 $outbox->recordBranchPriceChange((int) $actor->restaurant_id, (int) $branch->id,

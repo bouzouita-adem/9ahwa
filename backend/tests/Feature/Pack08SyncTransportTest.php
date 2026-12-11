@@ -632,6 +632,56 @@ class Pack08SyncTransportTest extends TestCase
         $this->assertDatabaseCount('sync_inbox_conflicts', 0);
     }
 
+    public function test_unreadable_conflict_stays_visible_and_can_be_rejected_without_decryption(): void
+    {
+        $owner = $this->owner('moka');
+        $scope = $this->createBranchProduct($owner);
+        $this->saveOverride($owner, $scope, [
+            'name_override' => null, 'description_override' => null,
+            'price_override_millimes' => 4400, 'available_override' => true,
+        ]);
+        $device = $this->provisionDevice($owner, $scope['branch_id']);
+        $restaurantUuid = (string) DB::table('restaurants')->where('id', $scope['restaurant_id'])->value('sync_uuid');
+        $branchUuid = (string) DB::table('restaurant_branches')->where('id', $scope['branch_id'])->value('sync_uuid');
+        $productUuid = (string) DB::table('menu_products')->where('id', $scope['product_id'])->value('sync_uuid');
+        $encrypted = app(BranchSyncCipher::class)->encrypt($scope['restaurant_id'], $scope['branch_id'],
+            (int) $owner->id, [
+                'operation' => 'branch_product_override.changed', 'product_uuid' => $productUuid,
+                'name_override' => null, 'description_override' => null,
+                'price_override_millimes' => 1200, 'available_override' => true,
+            ]);
+        $eventUuid = (string) Str::uuid();
+        $envelope = [
+            'event_uuid' => $eventUuid, 'idempotency_key' => (string) Str::uuid(),
+            'event_type' => 'branch_product_override.changed', 'schema_version' => 1,
+            'restaurant_uuid' => $restaurantUuid, 'branch_uuid' => $branchUuid,
+            'aggregate_type' => 'menu_product', 'aggregate_uuid' => $productUuid,
+            'base_version' => 0, 'aggregate_version' => 1, 'key_version' => $encrypted['key_version'],
+            'nonce' => $encrypted['nonce'], 'payload_ciphertext' => $encrypted['ciphertext'],
+            'payload_hash' => $encrypted['payload_hash'],
+        ];
+        $this->withToken($device['device_token'])->postJson('/api/sync/v1/events', $envelope)
+            ->assertAccepted()->assertJsonPath('receipt', 'conflict_pending');
+
+        DB::table('sync_inbox_events')->where('event_uuid', $eventUuid)->update([
+            'payload_hash' => str_repeat('0', 64),
+        ]);
+
+        $this->asBusiness($owner)->getJson('/api/business/sync/conflicts')->assertOk()
+            ->assertJsonPath('conflicts.0.reviewable', false);
+        $this->asBusiness($owner)->postJson('/api/business/sync/conflicts/'.$eventUuid.'/decision', [
+            'decision' => 'approve', 'reviewed_version' => 1,
+        ])->assertUnprocessable();
+        $this->asBusiness($owner)->postJson('/api/business/sync/conflicts/'.$eventUuid.'/decision', [
+            'decision' => 'reject', 'reviewed_version' => 1,
+        ])->assertOk()->assertJsonPath('decision', 'reject');
+
+        $this->assertSame(4400, (int) DB::table('branch_product_overrides')->where('branch_id', $scope['branch_id'])
+            ->value('price_override_millimes'));
+        $this->assertDatabaseHas('sync_inbox_conflicts', ['status' => 'rejected']);
+        $this->assertDatabaseHas('sync_conflict_decisions', ['event_uuid' => $eventUuid, 'decision' => 'reject']);
+    }
+
     public function test_rejecting_a_conflict_keeps_dependent_successors_blocked_until_approval(): void
     {
         $owner = $this->owner('moka');
