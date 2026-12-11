@@ -102,7 +102,8 @@ final class PrinterManagementController extends Controller
         $data = $request->validate(['name' => ['required', 'string', 'max:100',
             Rule::unique('restaurant_branches', 'name')->where('restaurant_id', $restaurantId)]]);
         $id = DB::table('restaurant_branches')->insertGetId($data + [
-            'restaurant_id' => $restaurantId, 'active' => true, 'created_at' => now(), 'updated_at' => now(),
+            'restaurant_id' => $restaurantId, 'sync_uuid' => (string) \Illuminate\Support\Str::uuid(),
+            'active' => true, 'created_at' => now(), 'updated_at' => now(),
         ]);
         return response()->json(['id' => (int) $id], 201);
     }

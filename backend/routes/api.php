@@ -13,7 +13,9 @@ use App\Http\Controllers\FloorPlanController as FloorPlan;
 use App\Http\Controllers\TableReservationController as Reservations;
 use App\Http\Controllers\CustomerFeedbackController as Feedback;
 use App\Http\Controllers\TableSessionController as TableSessions;
+use App\Http\Controllers\SyncController as Sync;
 Route::get('/health',fn()=>['status'=>'ok','service'=>'restoflow-v3']);
+Route::post('/sync/v1/events',[Sync::class,'ingest'])->middleware('throttle:sync-ingest');
 Route::post('/login/{space}',[RF::class,'login'])->whereIn('space',['business','admin'])->middleware('throttle:8,1');
 Route::post('/business/manager-invitations/accept',[ManagerOnboarding::class,'acceptInvitation'])->middleware('throttle:manager-invitation-accept');
 Route::get('/menu/{token}',[RF::class,'menu'])->middleware('throttle:120,1');
@@ -36,6 +38,10 @@ Route::middleware(['auth:sanctum','throttle:120,1'])->group(function(){
         Route::get('/saas/groups/{groupId}/report',[SaaSAdmin::class,'groupReport'])->whereNumber('groupId');
     });
     Route::prefix('business')->group(function(){
+        Route::get('/sync/status',[Sync::class,'status']);
+        Route::post('/sync/branches/{branchId}/devices',[Sync::class,'provisionDevice'])->whereNumber('branchId')->middleware('throttle:sync-provision');
+        Route::post('/sync/devices/{deviceUuid}/revoke',[Sync::class,'revokeDevice'])->whereUuid('deviceUuid')->middleware('throttle:sync-provision');
+        Route::post('/sync/branches/{branchId}/rotate-key',[Sync::class,'rotateBranchKey'])->whereNumber('branchId')->middleware('throttle:sync-provision');
         Route::get('/printing',[Printing::class,'index']);
         Route::post('/printing/branches',[Printing::class,'createBranch'])->middleware('throttle:12,1');
         Route::patch('/printing/branches/{id}',[Printing::class,'updateBranch'])->whereNumber('id');

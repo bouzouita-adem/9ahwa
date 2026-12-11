@@ -51,7 +51,7 @@ class RestoFlowController extends Controller {
     public function logout(Request $r){$r->user()->currentAccessToken()->delete();return response()->noContent();}
     public function user(Request $r){return $r->user()->only(['id','name','email','role','restaurant_id']);}
     public function restaurants(Request $r){$this->admin($r);return DB::table('restaurants')->select('id','name','slug','active','created_at')->orderByDesc('id')->get();}
-    public function createRestaurant(Request $r){$this->admin($r);$v=$r->validate(['name'=>'required|string|max:100','slug'=>'required|alpha_dash:ascii|max:80|unique:restaurants,slug','email'=>'required|email|max:255|unique:users,email','password'=>'required|string|min:12|max:128']);return DB::transaction(function()use($v){$id=DB::table('restaurants')->insertGetId(['name'=>$v['name'],'slug'=>$v['slug'],'created_at'=>now(),'updated_at'=>now()]);DB::table('cash_drawers')->insert(['restaurant_id'=>$id,'name'=>'Caisse principale','is_default'=>true,'active'=>true,'created_at'=>now(),'updated_at'=>now()]);DB::table('users')->insert(['name'=>$v['name'],'email'=>$v['email'],'password'=>Hash::make($v['password']),'restaurant_id'=>$id,'role'=>'owner','created_at'=>now(),'updated_at'=>now()]);return response()->json(['id'=>$id],201);});}
+    public function createRestaurant(Request $r){$this->admin($r);$v=$r->validate(['name'=>'required|string|max:100','slug'=>'required|alpha_dash:ascii|max:80|unique:restaurants,slug','email'=>'required|email|max:255|unique:users,email','password'=>'required|string|min:12|max:128']);return DB::transaction(function()use($v){$id=DB::table('restaurants')->insertGetId(['name'=>$v['name'],'slug'=>$v['slug'],'sync_uuid'=>(string)Str::uuid(),'created_at'=>now(),'updated_at'=>now()]);DB::table('cash_drawers')->insert(['restaurant_id'=>$id,'name'=>'Caisse principale','is_default'=>true,'active'=>true,'created_at'=>now(),'updated_at'=>now()]);DB::table('users')->insert(['name'=>$v['name'],'email'=>$v['email'],'password'=>Hash::make($v['password']),'restaurant_id'=>$id,'role'=>'owner','created_at'=>now(),'updated_at'=>now()]);return response()->json(['id'=>$id],201);});}
     public function updateRestaurant(Request $r,int $id){$this->admin($r);$v=$r->validate(['active'=>'required|boolean']);DB::transaction(function()use($id,$v){abort_unless(DB::table('restaurants')->where('id',$id)->lockForUpdate()->first(),404);DB::table('restaurants')->where('id',$id)->update(['active'=>$v['active'],'updated_at'=>now()]);});return response()->noContent();}
     private function orderList(int $id)
     {
@@ -182,7 +182,7 @@ class RestoFlowController extends Controller {
         abort_unless(Schema::hasTable('branch_product_overrides'), 503,
             'La personnalisation par succursale n’est pas encore installée.');
     }
-    public function createProduct(Request $r){$id=$this->tenant($r);$v=$this->productData($r,$id);$v['station']=$v['station']??'kitchen';return response()->json(['id'=>DB::table('menu_products')->insertGetId($v+['restaurant_id'=>$id,'created_at'=>now(),'updated_at'=>now()])],201);}
+    public function createProduct(Request $r){$id=$this->tenant($r);$v=$this->productData($r,$id);$v['station']=$v['station']??'kitchen';return response()->json(['id'=>DB::table('menu_products')->insertGetId($v+['restaurant_id'=>$id,'sync_uuid'=>(string)Str::uuid(),'created_at'=>now(),'updated_at'=>now()])],201);}
     public function updateProduct(Request $r,int $id){$tenant=$this->tenant($r);$q=DB::table('menu_products')->where('restaurant_id',$tenant)->where('id',$id);abort_unless($q->exists(),404);$v=$this->productData($r,$tenant);$q->update($v+['updated_at'=>now()]);return response()->noContent();}
 
     public function centralCatalog(Request $r): array
@@ -225,7 +225,7 @@ class RestoFlowController extends Controller {
                 'restaurant_id' => $restaurantId, 'central_catalog_item_id' => (int) $item->id,
                 'category_id' => (int) $category->id, 'name' => $data['name'],
                 'description' => $data['description'] ?? null, 'price_millimes' => (int) $data['price_millimes'],
-                'available' => (bool) $data['available'], 'station' => $item->station,
+                'available' => (bool) $data['available'], 'station' => $item->station, 'sync_uuid' => (string) Str::uuid(),
                 'created_at' => now(), 'updated_at' => now(),
             ]);
         });
@@ -261,7 +261,12 @@ class RestoFlowController extends Controller {
         return ['branch' => $branch, 'products' => $products];
     }
 
-    public function saveBranchProductOverride(Request $r, int $branchId, int $productId): \Illuminate\Http\Response
+    public function saveBranchProductOverride(
+        Request $r,
+        int $branchId,
+        int $productId,
+        \App\Support\Sync\SyncOutboxService $syncOutbox,
+    ): \Illuminate\Http\Response
     {
         $restaurantId = $this->tenant($r);
         SaasEntitlements::requireFeature($restaurantId, 'multi_branch');
@@ -273,7 +278,12 @@ class RestoFlowController extends Controller {
             'available_override' => ['present', 'nullable', 'boolean'],
         ]);
 
-        DB::transaction(function () use ($restaurantId, $branchId, $productId, $data): void {
+        $idempotencyKey = $r->header('Idempotency-Key');
+        if ($idempotencyKey !== null) {
+            validator(['idempotency_key' => $idempotencyKey], ['idempotency_key' => ['uuid']])->validate();
+        }
+
+        DB::transaction(function () use ($restaurantId, $branchId, $productId, $data, $idempotencyKey, $r, $syncOutbox): void {
             $branch = DB::table('restaurant_branches')->where('restaurant_id', $restaurantId)
                 ->where('id', $branchId)->where('active', true)->lockForUpdate()->first();
             abort_unless($branch, 404);
@@ -285,18 +295,46 @@ class RestoFlowController extends Controller {
             $values = array_intersect_key($data, array_flip([
                 'name_override', 'description_override', 'price_override_millimes', 'available_override',
             ]));
-            if (count(array_filter($values, static fn ($value): bool => $value !== null)) === 0) {
-                if ($override) DB::table('branch_product_overrides')->where('id', $override->id)->delete();
+            $state = [
+                'name_override' => $values['name_override'] === null ? null : (string) $values['name_override'],
+                'description_override' => $values['description_override'] === null ? null : (string) $values['description_override'],
+                'price_override_millimes' => $values['price_override_millimes'] === null ? null : (int) $values['price_override_millimes'],
+                'available_override' => $values['available_override'] === null ? null : (bool) $values['available_override'],
+            ];
+            $current = $override ? [
+                'name_override' => $override->name_override,
+                'description_override' => $override->description_override,
+                'price_override_millimes' => $override->price_override_millimes === null ? null : (int) $override->price_override_millimes,
+                'available_override' => $override->available_override === null ? null : (bool) $override->available_override,
+            ] : [
+                'name_override' => null,
+                'description_override' => null,
+                'price_override_millimes' => null,
+                'available_override' => null,
+            ];
+            if ($current === $state) {
                 return;
             }
+
+            $baseVersion = $override ? (int) $override->sync_version : 0;
+            $newVersion = $baseVersion + 1;
             if ($override) {
-                DB::table('branch_product_overrides')->where('id', $override->id)->update($values + ['updated_at' => now()]);
+                DB::table('branch_product_overrides')->where('id', $override->id)->update($state + [
+                    'sync_version' => $newVersion, 'updated_at' => now(),
+                ]);
             } else {
-                DB::table('branch_product_overrides')->insert($values + [
+                DB::table('branch_product_overrides')->insert($state + [
                     'branch_id' => $branchId, 'product_id' => $productId,
+                    'sync_uuid' => (string) \Illuminate\Support\Str::uuid(),
+                    'sync_version' => $newVersion,
                     'created_at' => now(), 'updated_at' => now(),
                 ]);
             }
+
+            $syncOutbox->recordBranchPriceChange(
+                $restaurantId, $branchId, $productId, (int) $r->user()->id,
+                $baseVersion, $newVersion, $state, $idempotencyKey,
+            );
         });
 
         return response()->noContent();

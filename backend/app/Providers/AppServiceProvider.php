@@ -93,5 +93,25 @@ class AppServiceProvider extends ServiceProvider
                 Limit::perHour(5)->by('pack05-activation:owner:'.($user?->id ?? $request->ip())),
             ];
         });
+
+        RateLimiter::for('sync-ingest', function (Request $request) {
+            $token = $request->bearerToken();
+            $identity = is_string($token) && $token !== ''
+                ? hash('sha256', $token)
+                : 'unauthenticated:'.$request->ip();
+
+            return [
+                Limit::perMinute(120)->by('sync-device:'.$identity),
+                Limit::perMinute(600)->by('sync-ingest-ip:'.$request->ip()),
+            ];
+        });
+
+        RateLimiter::for('sync-provision', function (Request $request) {
+            $user = $request->user();
+            return [
+                Limit::perHour(10)->by('sync-provision:restaurant:'.($user?->restaurant_id ?? 'unknown')),
+                Limit::perHour(5)->by('sync-provision:actor:'.($user?->id ?? $request->ip())),
+            ];
+        });
     }
 }

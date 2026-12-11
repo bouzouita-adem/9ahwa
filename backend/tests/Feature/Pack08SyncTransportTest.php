@@ -1,0 +1,582 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use App\Support\Sync\BranchSyncCipher;
+use App\Support\Sync\SyncOutboxDispatcher;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
+use LogicException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
+use Tests\TestCase;
+
+class Pack08SyncTransportTest extends TestCase
+{
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['database.default' => 'sqlite', 'database.connections.sqlite.database' => ':memory:',
+            'database.connections.sqlite.url' => null, 'cache.default' => 'array', 'queue.default' => 'sync']);
+        DB::purge('sqlite');
+        $this->assertSame(':memory:', DB::connection()->getDatabaseName());
+        $this->artisan('migrate', ['--database' => 'sqlite'])->assertSuccessful();
+        Artisan::call('db:seed', ['--class' => 'Database\\Seeders\\RestoFlowDemoSeeder', '--force' => true]);
+        DB::table('users')->where('role', 'owner')->update(['password' => Hash::make('Pack08-owner-pass')]);
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
+    private function restaurant(string $slug): int
+    {
+        return (int) DB::table('restaurants')->where('slug', $slug)->value('id');
+    }
+
+    private function owner(string $slug): User
+    {
+        return User::query()->where('restaurant_id', $this->restaurant($slug))->where('role', 'owner')->firstOrFail();
+    }
+
+    private function asBusiness(User $user): self
+    {
+        Auth::forgetGuards();
+
+        return $this->withToken($user->createToken('pack08-tests', ['business'])->plainTextToken);
+    }
+
+    /** @return array{branch_id:int,product_id:int,restaurant_id:int} */
+    private function createBranchProduct(User $owner): array
+    {
+        $restaurantId = (int) $owner->restaurant_id;
+        $product = DB::table('menu_products')->where('restaurant_id', $restaurantId)->firstOrFail();
+        $branchId = $this->asBusiness($owner)->postJson('/api/business/printing/branches', [
+            'name' => 'Pack08 '.Str::random(8),
+        ])->assertCreated()->json('id');
+
+        return ['branch_id' => (int) $branchId, 'product_id' => (int) $product->id, 'restaurant_id' => $restaurantId];
+    }
+
+    private function saveOverride(User $owner, array $scope, array $changes, ?string $idempotencyKey = null): void
+    {
+        $request = $this->asBusiness($owner)->withHeaders($idempotencyKey
+            ? ['Idempotency-Key' => $idempotencyKey] : []);
+        $request->putJson('/api/business/branches/'.$scope['branch_id'].'/products/'.$scope['product_id'].'/override', $changes)
+            ->assertNoContent();
+    }
+
+    private function provisionDevice(User $owner, int $branchId): array
+    {
+        return $this->asBusiness($owner)->postJson('/api/business/sync/branches/'.$branchId.'/devices', [
+            'current_password' => 'Pack08-owner-pass',
+        ])
+            ->assertCreated()->json();
+    }
+
+    private function outboxEnvelope(int $outboxId): array
+    {
+        $row = DB::table('sync_outbox_events')->where('id', $outboxId)->firstOrFail();
+
+        return [
+            'event_uuid' => $row->event_uuid, 'idempotency_key' => $row->idempotency_key,
+            'event_type' => $row->event_type, 'schema_version' => (int) $row->schema_version,
+            'restaurant_uuid' => $row->restaurant_uuid, 'branch_uuid' => $row->branch_uuid,
+            'aggregate_type' => $row->aggregate_type, 'aggregate_uuid' => $row->aggregate_uuid,
+            'base_version' => (int) $row->base_version, 'aggregate_version' => (int) $row->aggregate_version,
+            'key_version' => (int) $row->key_version, 'nonce' => $row->nonce,
+            'payload_ciphertext' => $row->payload_ciphertext, 'payload_hash' => $row->payload_hash,
+        ];
+    }
+
+    public function test_branch_override_creates_encrypted_versioned_outbox_atomically(): void
+    {
+        $owner = $this->owner('moka');
+        $scope = $this->createBranchProduct($owner);
+        $this->saveOverride($owner, $scope, [
+            'name_override' => 'Private menu label', 'description_override' => 'Private description',
+            'price_override_millimes' => 4700, 'available_override' => true,
+        ]);
+
+        $event = DB::table('sync_outbox_events')->where('branch_id', $scope['branch_id'])->firstOrFail();
+        $override = DB::table('branch_product_overrides')->where('branch_id', $scope['branch_id'])->firstOrFail();
+        $this->assertSame(1, (int) $override->sync_version);
+        $this->assertSame(0, (int) $event->base_version);
+        $this->assertSame(1, (int) $event->aggregate_version);
+        $this->assertSame('pending', $event->status);
+        $this->assertSame(hash('sha256', $event->nonce."\0".$event->payload_ciphertext), $event->payload_hash);
+        $this->assertStringNotContainsString('Private menu label', $event->payload_ciphertext);
+        $this->assertStringNotContainsString('Private description', $event->payload_ciphertext);
+        $this->assertNotSame('Private menu label', $event->payload_ciphertext);
+        $this->assertDatabaseCount('sync_branch_keys', 1);
+        $this->assertDatabaseHas('sync_branch_keys', [
+            'restaurant_id' => $scope['restaurant_id'], 'branch_id' => $scope['branch_id'],
+            'key_version' => 1, 'active' => true,
+        ]);
+        $this->assertDatabaseHas('sync_security_events', [
+            'branch_id' => $scope['branch_id'], 'actor_id' => $owner->id, 'event_type' => 'branch_key_created',
+        ]);
+        $this->saveOverride($owner, $scope, [
+            'name_override' => 'Private menu label', 'description_override' => 'Private description',
+            'price_override_millimes' => 4700, 'available_override' => true,
+        ]);
+        $this->assertSame(1, DB::table('sync_outbox_events')->where('branch_id', $scope['branch_id'])->count());
+    }
+
+    public function test_owner_manager_sync_access_is_tenant_scoped_and_cashier_is_denied(): void
+    {
+        $owner = $this->owner('moka');
+        $this->asBusiness($owner)->getJson('/api/business/sync/status')->assertOk()
+            ->assertJsonStructure(['branches']);
+        $foreignOwner = $this->owner('roma');
+        $branch = $this->createBranchProduct($foreignOwner);
+        $this->asBusiness($owner)->postJson('/api/business/sync/branches/'.$branch['branch_id'].'/devices', [
+            'current_password' => 'Pack08-owner-pass',
+        ])
+            ->assertNotFound();
+
+        $cashier = User::create(['name' => 'Synthetic cashier', 'email' => 'pack08-cashier@demo.test',
+            'password' => 'synthetic-password']);
+        $cashier->restaurant_id = $owner->restaurant_id;
+        $cashier->role = 'cashier';
+        $cashier->is_active = true;
+        $cashier->save();
+        $this->asBusiness($cashier)->getJson('/api/business/sync/status')->assertForbidden();
+        $this->asBusiness($cashier)->postJson('/api/business/sync/branches/'.$branch['branch_id'].'/devices', [])
+            ->assertForbidden();
+    }
+
+    public function test_device_provisioning_requires_fresh_owner_password(): void
+    {
+        $owner = $this->owner('moka');
+        $scope = $this->createBranchProduct($owner);
+
+        $this->asBusiness($owner)->postJson('/api/business/sync/branches/'.$scope['branch_id'].'/devices', [
+            'current_password' => 'incorrect-synthetic-password',
+        ])->assertForbidden();
+        $this->assertDatabaseCount('sync_devices', 0);
+        $this->assertDatabaseCount('sync_security_events', 0);
+    }
+
+    public function test_device_revocation_and_key_rotation_require_fresh_owner_password(): void
+    {
+        $owner = $this->owner('moka');
+        $scope = $this->createBranchProduct($owner);
+        $this->saveOverride($owner, $scope, [
+            'name_override' => null, 'description_override' => null,
+            'price_override_millimes' => 4400, 'available_override' => true,
+        ]);
+        $device = $this->provisionDevice($owner, $scope['branch_id']);
+        $eventCount = DB::table('sync_security_events')->count();
+
+        $this->asBusiness($owner)->postJson('/api/business/sync/devices/'.$device['device_uuid'].'/revoke', [
+            'current_password' => 'incorrect-synthetic-password',
+        ])->assertForbidden();
+        $this->asBusiness($owner)->postJson('/api/business/sync/branches/'.$scope['branch_id'].'/rotate-key', [
+            'current_password' => 'incorrect-synthetic-password',
+        ])->assertForbidden();
+
+        $this->assertDatabaseHas('sync_devices', ['device_uuid' => $device['device_uuid'], 'status' => 'active']);
+        $this->assertDatabaseCount('sync_branch_keys', 1);
+        $this->assertSame($eventCount, DB::table('sync_security_events')->count());
+    }
+
+    public function test_only_one_active_branch_authority_exists_and_owner_can_reauthorize_device(): void
+    {
+        $owner = $this->owner('moka');
+        $scope = $this->createBranchProduct($owner);
+        $first = $this->provisionDevice($owner, $scope['branch_id']);
+        $this->asBusiness($owner)->postJson('/api/business/sync/branches/'.$scope['branch_id'].'/devices', [
+            'current_password' => 'Pack08-owner-pass',
+        ])
+            ->assertStatus(409);
+
+        $this->asBusiness($owner)->postJson('/api/business/sync/devices/'.$first['device_uuid'].'/revoke', [
+            'current_password' => 'Pack08-owner-pass',
+        ])
+            ->assertNoContent();
+        $this->withToken($first['device_token'])->postJson('/api/sync/v1/events', [])->assertUnauthorized();
+        $second = $this->provisionDevice($owner, $scope['branch_id']);
+        $this->assertNotSame($first['device_uuid'], $second['device_uuid']);
+        $this->assertDatabaseHas('sync_devices', [
+            'device_uuid' => $first['device_uuid'], 'status' => 'revoked', 'authority_branch_id' => null,
+        ]);
+        $this->assertSame(3, DB::table('sync_security_events')->where('branch_id', $scope['branch_id'])->count());
+    }
+
+    public function test_each_branch_uses_separate_encryption_key_material(): void
+    {
+        $owner = $this->owner('moka');
+        $first = $this->createBranchProduct($owner);
+        $second = $this->createBranchProduct($owner);
+        foreach ([$first, $second] as $scope) {
+            $this->saveOverride($owner, $scope, [
+                'name_override' => null, 'description_override' => null,
+                'price_override_millimes' => 4000, 'available_override' => true,
+            ]);
+        }
+
+        $keys = DB::table('sync_branch_keys')->orderBy('branch_id')->get();
+        $this->assertSame(2, $keys->count());
+        $this->assertNotSame($keys[0]->wrapped_key, $keys[1]->wrapped_key);
+        $this->assertNotSame($keys[0]->branch_id, $keys[1]->branch_id);
+    }
+
+    public function test_outbox_write_and_price_change_roll_back_together_when_idempotency_key_conflicts(): void
+    {
+        $owner = $this->owner('moka');
+        $scope = $this->createBranchProduct($owner);
+        $key = (string) Str::uuid();
+        $this->saveOverride($owner, $scope, [
+            'name_override' => null, 'description_override' => null,
+            'price_override_millimes' => 4100, 'available_override' => true,
+        ], $key);
+
+        $this->asBusiness($owner)->withHeaders(['Idempotency-Key' => $key])
+            ->putJson('/api/business/branches/'.$scope['branch_id'].'/products/'.$scope['product_id'].'/override', [
+                'name_override' => null, 'description_override' => null,
+                'price_override_millimes' => 5100, 'available_override' => true,
+            ])->assertStatus(409);
+
+        $override = DB::table('branch_product_overrides')->where('branch_id', $scope['branch_id'])->firstOrFail();
+        $this->assertSame(4100, (int) $override->price_override_millimes);
+        $this->assertSame(1, (int) $override->sync_version);
+        $this->assertSame(1, DB::table('sync_outbox_events')->where('branch_id', $scope['branch_id'])->count());
+    }
+
+    public function test_sequential_shared_price_changes_keep_a_monotonic_version_chain(): void
+    {
+        $owner = $this->owner('moka');
+        $scope = $this->createBranchProduct($owner);
+        foreach ([4200, 4600] as $price) {
+            $this->saveOverride($owner, $scope, [
+                'name_override' => null, 'description_override' => null,
+                'price_override_millimes' => $price, 'available_override' => true,
+            ]);
+        }
+
+        $events = DB::table('sync_outbox_events')->where('branch_id', $scope['branch_id'])
+            ->orderBy('aggregate_version')->get();
+        $this->assertSame([1, 2], $events->pluck('aggregate_version')->map(fn ($version): int => (int) $version)->all());
+        $this->assertSame([0, 1], $events->pluck('base_version')->map(fn ($version): int => (int) $version)->all());
+        $this->assertSame(2, (int) DB::table('branch_product_overrides')->where('branch_id', $scope['branch_id'])
+            ->value('sync_version'));
+    }
+
+    public function test_scoped_device_ingests_encrypted_events_idempotently_and_rejects_cross_tenant_replay(): void
+    {
+        $owner = $this->owner('moka');
+        $scope = $this->createBranchProduct($owner);
+        $this->saveOverride($owner, $scope, [
+            'name_override' => 'Branch product', 'description_override' => null,
+            'price_override_millimes' => 4200, 'available_override' => true,
+        ]);
+        $outboxId = (int) DB::table('sync_outbox_events')->where('branch_id', $scope['branch_id'])->value('id');
+        $device = $this->provisionDevice($owner, $scope['branch_id']);
+        $envelope = $this->outboxEnvelope($outboxId);
+
+        $this->withToken($device['device_token'])->postJson('/api/sync/v1/events', $envelope)
+            ->assertAccepted()->assertJsonPath('receipt', 'durably_received')->assertJsonPath('applied', false);
+        $this->withToken($device['device_token'])->postJson('/api/sync/v1/events', $envelope)
+            ->assertOk()->assertJsonPath('receipt', 'duplicate')->assertJsonPath('applied', false);
+        $this->assertDatabaseCount('sync_inbox_events', 1);
+
+        $roma = $this->owner('roma');
+        $foreign = $this->createBranchProduct($roma);
+        $this->provisionDevice($roma, $foreign['branch_id']);
+        $badScope = $envelope;
+        $badScope['restaurant_uuid'] = DB::table('restaurants')->where('id', $foreign['restaurant_id'])->value('sync_uuid');
+        $badScope['branch_uuid'] = DB::table('restaurant_branches')->where('id', $foreign['branch_id'])->value('sync_uuid');
+        $this->withToken($device['device_token'])->postJson('/api/sync/v1/events', $badScope)->assertForbidden();
+        $this->assertDatabaseCount('sync_inbox_events', 1);
+
+        $this->withToken(str_repeat('x', 64))->postJson('/api/sync/v1/events', $envelope)->assertUnauthorized();
+    }
+
+    public function test_conflicting_replay_and_unsupported_financial_event_are_rejected(): void
+    {
+        $owner = $this->owner('moka');
+        $scope = $this->createBranchProduct($owner);
+        $this->saveOverride($owner, $scope, [
+            'name_override' => 'Branch product', 'description_override' => null,
+            'price_override_millimes' => 4200, 'available_override' => true,
+        ]);
+        $eventId = (int) DB::table('sync_outbox_events')->where('branch_id', $scope['branch_id'])->value('id');
+        $device = $this->provisionDevice($owner, $scope['branch_id']);
+        $envelope = $this->outboxEnvelope($eventId);
+        $this->withToken($device['device_token'])->postJson('/api/sync/v1/events', $envelope)->assertAccepted();
+
+        $conflict = $envelope;
+        $conflict['payload_ciphertext'] = base64_encode(random_bytes(48));
+        $conflict['payload_hash'] = hash('sha256', $conflict['nonce']."\0".$conflict['payload_ciphertext']);
+        $this->withToken($device['device_token'])->postJson('/api/sync/v1/events', $conflict)->assertStatus(409);
+
+        $unsupported = $envelope;
+        $unsupported['event_uuid'] = (string) Str::uuid();
+        $unsupported['idempotency_key'] = (string) Str::uuid();
+        $unsupported['event_type'] = 'payment.created';
+        $this->withToken($device['device_token'])->postJson('/api/sync/v1/events', $unsupported)->assertUnprocessable();
+        $this->assertDatabaseCount('sync_inbox_events', 1);
+    }
+
+    public function test_out_of_order_events_are_durably_stored_but_never_applied(): void
+    {
+        $owner = $this->owner('moka');
+        $scope = $this->createBranchProduct($owner);
+        $this->saveOverride($owner, $scope, [
+            'name_override' => null, 'description_override' => null,
+            'price_override_millimes' => 4300, 'available_override' => true,
+        ]);
+        $outboxId = (int) DB::table('sync_outbox_events')->where('branch_id', $scope['branch_id'])->value('id');
+        $device = $this->provisionDevice($owner, $scope['branch_id']);
+        $envelope = $this->outboxEnvelope($outboxId);
+        $envelope['event_uuid'] = (string) Str::uuid();
+        $envelope['idempotency_key'] = (string) Str::uuid();
+        $envelope['base_version'] = 5;
+        $envelope['aggregate_version'] = 6;
+
+        $this->withToken($device['device_token'])->postJson('/api/sync/v1/events', $envelope)
+            ->assertAccepted()->assertJsonPath('applied', false);
+        $this->assertSame(4300, (int) DB::table('branch_product_overrides')->where('branch_id', $scope['branch_id'])
+            ->value('price_override_millimes'));
+        $this->assertSame('received', DB::table('sync_inbox_events')->value('status'));
+    }
+
+    public function test_received_remote_price_change_does_not_replace_current_local_price(): void
+    {
+        $owner = $this->owner('moka');
+        $scope = $this->createBranchProduct($owner);
+        $this->saveOverride($owner, $scope, [
+            'name_override' => null, 'description_override' => null,
+            'price_override_millimes' => 4400, 'available_override' => true,
+        ]);
+        $device = $this->provisionDevice($owner, $scope['branch_id']);
+        $restaurantUuid = (string) DB::table('restaurants')->where('id', $scope['restaurant_id'])->value('sync_uuid');
+        $branchUuid = (string) DB::table('restaurant_branches')->where('id', $scope['branch_id'])->value('sync_uuid');
+        $productUuid = (string) DB::table('menu_products')->where('id', $scope['product_id'])->value('sync_uuid');
+        $encrypted = app(BranchSyncCipher::class)->encrypt($scope['restaurant_id'], $scope['branch_id'],
+            (int) $owner->id, [
+                'operation' => 'branch_product_override.changed', 'product_uuid' => $productUuid,
+                'name_override' => null, 'description_override' => null,
+                'price_override_millimes' => 1200, 'available_override' => true,
+            ]);
+        $envelope = [
+            'event_uuid' => (string) Str::uuid(), 'idempotency_key' => (string) Str::uuid(),
+            'event_type' => 'branch_product_override.changed', 'schema_version' => 1,
+            'restaurant_uuid' => $restaurantUuid, 'branch_uuid' => $branchUuid,
+            'aggregate_type' => 'menu_product', 'aggregate_uuid' => $productUuid,
+            'base_version' => 1, 'aggregate_version' => 2, 'key_version' => $encrypted['key_version'],
+            'nonce' => $encrypted['nonce'], 'payload_ciphertext' => $encrypted['ciphertext'],
+            'payload_hash' => $encrypted['payload_hash'],
+        ];
+
+        $this->withToken($device['device_token'])->postJson('/api/sync/v1/events', $envelope)
+            ->assertAccepted()->assertJsonPath('applied', false);
+        $this->assertSame(4400, (int) DB::table('branch_product_overrides')->where('branch_id', $scope['branch_id'])
+            ->value('price_override_millimes'));
+        $this->assertSame(1, (int) DB::table('branch_product_overrides')->where('branch_id', $scope['branch_id'])
+            ->value('sync_version'));
+    }
+
+    public function test_sync_ingestion_rate_limit_is_scoped_to_device(): void
+    {
+        $owner = $this->owner('moka');
+        $scope = $this->createBranchProduct($owner);
+        $this->saveOverride($owner, $scope, [
+            'name_override' => null, 'description_override' => null,
+            'price_override_millimes' => 3900, 'available_override' => true,
+        ]);
+        $outboxId = (int) DB::table('sync_outbox_events')->where('branch_id', $scope['branch_id'])->value('id');
+        $device = $this->provisionDevice($owner, $scope['branch_id']);
+        $envelope = $this->outboxEnvelope($outboxId);
+        for ($attempt = 0; $attempt < 120; $attempt++) {
+            $response = $this->withToken($device['device_token'])->postJson('/api/sync/v1/events', $envelope);
+            $this->assertContains($response->getStatusCode(), [202, 200]);
+        }
+        $this->withToken($device['device_token'])->postJson('/api/sync/v1/events', $envelope)->assertTooManyRequests();
+    }
+
+    public function test_dispatch_retries_after_interrupted_ack_with_same_stable_event(): void
+    {
+        $owner = $this->owner('moka');
+        $scope = $this->createBranchProduct($owner);
+        $this->saveOverride($owner, $scope, [
+            'name_override' => null, 'description_override' => null,
+            'price_override_millimes' => 3800, 'available_override' => true,
+        ]);
+        $branchUuid = (string) DB::table('restaurant_branches')->where('id', $scope['branch_id'])->value('sync_uuid');
+        $event = DB::table('sync_outbox_events')->where('branch_id', $scope['branch_id'])->firstOrFail();
+        $device = $this->provisionDevice($owner, $scope['branch_id']);
+        Http::preventStrayRequests();
+        Http::fakeSequence()
+            ->push(['error' => 'temporary'], 503)
+            ->push(['event_uuid' => $event->event_uuid, 'payload_hash' => $event->payload_hash,
+                'receipt' => 'durably_received', 'applied' => false], 202);
+
+        $dispatcher = app(SyncOutboxDispatcher::class);
+        $first = $dispatcher->dispatchBranch($branchUuid, $device['device_token'], 'https://sync.example.test');
+        $this->assertSame(['sent' => 1, 'acknowledged' => 0, 'retried' => 1], $first);
+        $this->assertSame('pending', DB::table('sync_outbox_events')->where('id', $event->id)->value('status'));
+        $this->assertSame('remote_rejected', DB::table('sync_outbox_events')->where('id', $event->id)->value('last_error_code'));
+
+        Carbon::setTestNow(now()->addSeconds(16));
+        $second = $dispatcher->dispatchBranch($branchUuid, $device['device_token'], 'https://sync.example.test');
+        $this->assertSame(['sent' => 1, 'acknowledged' => 1, 'retried' => 0], $second);
+        $this->assertSame('acknowledged', DB::table('sync_outbox_events')->where('id', $event->id)->value('status'));
+        $this->assertSame(2, Http::recorded(fn () => true)->count());
+        Http::assertSent(fn ($request) => $request->url() === 'https://sync.example.test/api/sync/v1/events'
+            && $request['event_uuid'] === $event->event_uuid);
+    }
+
+    public function test_conflicting_remote_event_is_blocked_for_review_instead_of_retried_or_overwritten(): void
+    {
+        $owner = $this->owner('moka');
+        $scope = $this->createBranchProduct($owner);
+        $this->saveOverride($owner, $scope, [
+            'name_override' => null, 'description_override' => null,
+            'price_override_millimes' => 3900, 'available_override' => true,
+        ]);
+        $branchUuid = (string) DB::table('restaurant_branches')->where('id', $scope['branch_id'])->value('sync_uuid');
+        $event = DB::table('sync_outbox_events')->where('branch_id', $scope['branch_id'])->firstOrFail();
+        $device = $this->provisionDevice($owner, $scope['branch_id']);
+        Http::fake(['https://sync.example.test/*' => Http::response(['error' => 'conflict'], 409)]);
+
+        $dispatcher = app(SyncOutboxDispatcher::class);
+        $result = $dispatcher->dispatchBranch($branchUuid, $device['device_token'], 'https://sync.example.test');
+        $this->assertSame(['sent' => 1, 'acknowledged' => 0, 'retried' => 1], $result);
+        $stored = DB::table('sync_outbox_events')->where('id', $event->id)->firstOrFail();
+        $this->assertSame('blocked', $stored->status);
+        $this->assertSame('remote_conflict', $stored->last_error_code);
+        $this->assertNull($stored->next_attempt_at);
+
+        Carbon::setTestNow(now()->addHours(3));
+        $this->assertSame(['sent' => 0, 'acknowledged' => 0, 'retried' => 0],
+            $dispatcher->dispatchBranch($branchUuid, $device['device_token'], 'https://sync.example.test'));
+        $this->assertSame(3900, (int) DB::table('branch_product_overrides')->where('branch_id', $scope['branch_id'])
+            ->value('price_override_millimes'));
+    }
+
+    public function test_dispatch_does_not_follow_redirects_with_device_authorization(): void
+    {
+        $owner = $this->owner('moka');
+        $scope = $this->createBranchProduct($owner);
+        $this->saveOverride($owner, $scope, [
+            'name_override' => null, 'description_override' => null,
+            'price_override_millimes' => 3900, 'available_override' => true,
+        ]);
+        $branchUuid = (string) DB::table('restaurant_branches')->where('id', $scope['branch_id'])->value('sync_uuid');
+        $event = DB::table('sync_outbox_events')->where('branch_id', $scope['branch_id'])->firstOrFail();
+        $device = $this->provisionDevice($owner, $scope['branch_id']);
+        $allowRedirects = null;
+        Http::fake(function ($request, array $options) use (&$allowRedirects) {
+            $allowRedirects = $options['allow_redirects'] ?? null;
+
+            return Http::response('', 302, ['Location' => 'https://attacker.example.test/capture']);
+        });
+
+        $result = app(SyncOutboxDispatcher::class)->dispatchBranch(
+            $branchUuid, $device['device_token'], 'https://sync.example.test');
+
+        $this->assertSame(['sent' => 1, 'acknowledged' => 0, 'retried' => 1], $result);
+        $this->assertSame('blocked', DB::table('sync_outbox_events')->where('id', $event->id)->value('status'));
+        $this->assertFalse($allowRedirects);
+        $this->assertSame(1, Http::recorded(fn () => true)->count());
+    }
+
+    public function test_dispatch_rejects_cloud_urls_with_embedded_credentials_or_query_values(): void
+    {
+        $owner = $this->owner('moka');
+        $scope = $this->createBranchProduct($owner);
+        $this->saveOverride($owner, $scope, [
+            'name_override' => null, 'description_override' => null,
+            'price_override_millimes' => 3900, 'available_override' => true,
+        ]);
+        $branchUuid = (string) DB::table('restaurant_branches')->where('id', $scope['branch_id'])->value('sync_uuid');
+        $device = $this->provisionDevice($owner, $scope['branch_id']);
+        Http::preventStrayRequests();
+        $this->expectException(HttpException::class);
+
+        app(SyncOutboxDispatcher::class)->dispatchBranch(
+            $branchUuid, $device['device_token'], 'https://sync.example.test/?credential=synthetic');
+    }
+
+    public function test_dispatch_recovers_after_network_disconnection(): void
+    {
+        $owner = $this->owner('moka');
+        $scope = $this->createBranchProduct($owner);
+        $this->saveOverride($owner, $scope, [
+            'name_override' => null, 'description_override' => null,
+            'price_override_millimes' => 3900, 'available_override' => true,
+        ]);
+        $branchUuid = (string) DB::table('restaurant_branches')->where('id', $scope['branch_id'])->value('sync_uuid');
+        $event = DB::table('sync_outbox_events')->where('branch_id', $scope['branch_id'])->firstOrFail();
+        $device = $this->provisionDevice($owner, $scope['branch_id']);
+        $connected = false;
+        Http::fake(function () use (&$connected, $event) {
+            if (! $connected) {
+                throw new ConnectionException('simulated offline network');
+            }
+
+            return Http::response([
+                'event_uuid' => $event->event_uuid, 'payload_hash' => $event->payload_hash,
+                'receipt' => 'durably_received', 'applied' => false,
+            ], 202);
+        });
+
+        $first = app(SyncOutboxDispatcher::class)->dispatchBranch(
+            $branchUuid, $device['device_token'], 'https://sync.example.test');
+        $this->assertSame(['sent' => 1, 'acknowledged' => 0, 'retried' => 1], $first);
+        $this->assertSame('connection_failed', DB::table('sync_outbox_events')->where('id', $event->id)->value('last_error_code'));
+
+        Carbon::setTestNow(now()->addSeconds(16));
+        $connected = true;
+        $second = app(SyncOutboxDispatcher::class)->dispatchBranch(
+            $branchUuid, $device['device_token'], 'https://sync.example.test');
+        $this->assertSame(['sent' => 1, 'acknowledged' => 1, 'retried' => 0], $second);
+        $this->assertSame('acknowledged', DB::table('sync_outbox_events')->where('id', $event->id)->value('status'));
+    }
+
+    public function test_key_rotation_keeps_old_versions_and_blocks_pending_event_loss(): void
+    {
+        $owner = $this->owner('moka');
+        $scope = $this->createBranchProduct($owner);
+        $this->saveOverride($owner, $scope, [
+            'name_override' => null, 'description_override' => null,
+            'price_override_millimes' => 3800, 'available_override' => true,
+        ]);
+        $cipher = app(BranchSyncCipher::class);
+        $this->expectException(HttpException::class);
+        try {
+            $cipher->rotate($scope['restaurant_id'], $scope['branch_id'], (int) $owner->id);
+        } finally {
+            DB::table('sync_outbox_events')->where('branch_id', $scope['branch_id'])->update(['status' => 'acknowledged']);
+            $version = $cipher->rotate($scope['restaurant_id'], $scope['branch_id'], (int) $owner->id);
+            $this->assertSame(2, $version);
+            $this->assertDatabaseCount('sync_branch_keys', 2);
+            $this->assertDatabaseHas('sync_branch_keys', ['branch_id' => $scope['branch_id'],
+                'key_version' => 1, 'active' => false, 'active_branch_id' => null]);
+            $this->assertDatabaseHas('sync_branch_keys', ['branch_id' => $scope['branch_id'],
+                'key_version' => 2, 'active' => true, 'active_branch_id' => $scope['branch_id']]);
+        }
+    }
+
+    public function test_sync_transport_migration_refuses_destructive_rollback(): void
+    {
+        $migration = require database_path('migrations/2026_12_11_033601_create_pack08_sync_transport.php');
+        try {
+            $migration->down();
+            $this->fail('Pack 08 sync history must not be removed through rollback.');
+        } catch (LogicException) {
+            $this->assertTrue(DB::getSchemaBuilder()->hasTable('sync_outbox_events'));
+            $this->assertTrue(DB::getSchemaBuilder()->hasTable('sync_inbox_events'));
+        }
+    }
+}
