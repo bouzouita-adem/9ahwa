@@ -11,7 +11,9 @@ use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
-use App\Support\SimulatedPrinterAdapter;
+use App\Support\ConfiguredPrinterAdapter;
+use App\Support\Printing\PrinterTransport;
+use App\Support\Printing\TcpPrinterTransport;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -22,7 +24,8 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->bind(CorsService::class, ExactOriginCorsService::class);
         $this->app->singleton(BackupKeyProvider::class, ProcessBackupKeyRing::class);
-        $this->app->bind(PrinterAdapter::class, SimulatedPrinterAdapter::class);
+        $this->app->bind(PrinterAdapter::class, ConfiguredPrinterAdapter::class);
+        $this->app->bind(PrinterTransport::class, TcpPrinterTransport::class);
     }
 
     /**

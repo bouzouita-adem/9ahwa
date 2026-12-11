@@ -1,28 +1,25 @@
-# Pack 07 — Thermal Printing (Simulated)
+# Pack 07 — Thermal Printing
 
-## What this checkpoint contains
+## Current implementation status
 
-- Owners can create restaurant branches, simulated printers, and station/category/product routing rules.
-- Dining tables and takeaway orders can be assigned to an active branch. Existing records default to the restaurant-wide scope.
-- A branch-specific route takes priority over restaurant-wide routes. Within each scope, product rules take priority over category rules, which take priority over station rules. A compatible active printer for the station is the fallback.
-- Accepted orders enqueue preparation tickets. Rejections/cancellations enqueue cancellation tickets. Owners and waiters can adjust item quantities before preparation is complete and before payment; the server recalculates from saved unit prices and creates a station-scoped modification ticket.
-- Cash/card-terminal payments may enqueue an optional receipt after the payment and financial audit commit. A receipt queue failure does not roll back the payment.
-- The Business App's **Impression** view shows branch/printer/routing configuration, recent jobs, sanitized failure codes, retry actions, and test tickets.
+Pack 07 has a guarded network ESC/POS output slice in addition to the existing simulated adapter. Physical output is disabled by default. Enabling it requires an administrator process setting and an explicit list of private IPv4 printer subnets; there is no DNS resolution, network discovery, firewall modification, or public/loopback address support. The adapter sends to the standard raw ESC/POS TCP port 9100.
 
-## Hardware limitation
+The process configuration names are `RESTOFLOW_PRINTING_NETWORK_ENABLED`, `RESTOFLOW_PRINTING_NETWORK_CIDRS`, and `RESTOFLOW_PRINTING_CONNECT_TIMEOUT`. Leave output disabled unless the operator has verified the trusted printer subnet and device protocol; do not copy a guessed network range into deployment settings.
 
-Only `SimulatedPrinterAdapter` is registered. A job marked **Simulé** confirms queue processing only; it does not communicate with a printer. Hardware discovery, USB/network drivers, paper sizing, character encoding, printer-side deduplication, and real receipt behavior remain unimplemented. The adapter contract requires physical implementations to honor the job operation key as an idempotency key.
+The Business App owner-only printer settings can configure a network printer address that falls within the configured subnet, assign it to an existing Bar, Kitchen, or receipt station, and configure the existing branch/category/product routing. Existing routing, FIFO queueing, automatic preparation/modification/cancellation tickets, and optional payment receipts are reused. Configuration changes, dispatch outcomes, and manual retry confirmations are recorded in an append-only printer audit table.
 
-## Queue processing
+Ticket rendering uses a constrained ESC/POS CP858 profile. Control characters are removed from dynamic labels; unsupported text, including text not representable in CP858, blocks the ticket rather than silently corrupting it. A successful TCP write is reported as **sent**, not as physically printed. If a write may have started but delivery is uncertain, the job enters `delivery_unknown` and will not be retried automatically. An owner must explicitly confirm that it was not printed before retrying. Connect failures before any write remain retryable with bounded backoff.
 
-Each accepted order or ticket dispatches `ProcessPrintQueue` after its source transaction commits. With `QUEUE_CONNECTION=sync`, local requests process the ticket inline. With an asynchronous queue connection, a Laravel queue worker must be running. The worker claims jobs in FIFO ID order under a row lock, applies bounded retries with exponential backoff, and stores only fixed error codes. Competing workers serialize on the oldest queued row; throughput and lock behavior still need MariaDB load verification.
+The migration `2026_12_11_010000_add_guarded_network_printing` is additive and forward-only. It adds a host to printer configuration, a network-send timestamp, and append-only printer audit events. It has not been applied to any database.
 
-Unrouted preparation/cancellation tickets remain `blocked` so staff can configure a route or printer and retry them. Payment receipts are optional and are omitted when no active receipt printer is available.
+## Safety and verification boundary
 
-## Verification boundary
+- Default production behavior remains simulated and makes no physical connection.
+- Automated tests use fake transports and isolated SQLite fixtures; they do not connect to printers or protected restaurant databases.
+- Network printer hardware, device-specific ESC/POS behavior, paper dimensions, cutter behavior, physical delivery, and MariaDB DDL/locking have not been verified.
+- USB support and automatic printer discovery are not implemented. USB requires a separately reviewed, trusted local device agent; the Laravel web process will not scan or open arbitrary host devices.
+- TCP 9100 provides no printer acknowledgement or exactly-once delivery. A successful socket write is not proof that paper was produced. Ambiguous sends require operator review to avoid duplicate tickets.
+- CP858 does not cover all languages/font profiles. Hardware profile negotiation and Arabic printing are not implemented.
+- No public network address, arbitrary port, or hostname can be configured through this slice. Network availability and firewall rules remain the operator's responsibility.
 
-- Business, Client, and Admin production builds must pass before review.
-- `Pack07PrintingTest` covers owner/tenant isolation, branch route priority, dine-in and takeaway tickets, missing routes, quantity-edit retries, paid-order immutability, sanitized adapter failures, and receipt idempotency/failure isolation.
-- Laravel runtime tests have not run in the current workspace because PHP 8.5.5 is blocked by Windows Application Control and PHP 8.4 lacks required PHPUnit extensions.
-- The additive migration is `2026_12_09_020000_add_printing_branches_and_queue.php`. It has not been applied to any database. MariaDB DDL, FK/index compatibility, lock behavior, and recovery procedures still need an isolated test-schema rehearsal.
-- Browser E2E has not been run for Pack 07. No original database, Moka/Roma records, or printer hardware were accessed.
+Do not enable physical output until the exact private printer subnet, printer protocol/profile, operating network boundary, and a supervised physical test have been reviewed. This slice is not evidence of hardware compatibility or production readiness.

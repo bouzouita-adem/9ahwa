@@ -233,7 +233,7 @@ test('localizes exact financial, reservation, and order workflow errors', () => 
     [422, 'Un produit ou une catégorie doit être sélectionné.', 'printerRouteSelectionRequired'],
     [422, 'Le poste du produit et celui de la règle doivent correspondre.', 'printerProductStationMismatch'],
     [422, 'La catégorie ne contient aucun produit pour ce poste.', 'printerCategoryHasNoStationProducts'],
-    [422, 'Choisissez une imprimante simulée active du même établissement, poste et périmètre.', 'printerUnavailableForScope'],
+    [422, 'Choisissez une imprimante active compatible avec le même établissement, poste et périmètre.', 'printerUnavailableForScope'],
     [409, 'Seuls les tickets bloqués ou en échec peuvent être relancés.', 'printerJobNotRetryable'],
     [422, 'Sélectionnez une imprimante active.', 'activePrinterRequired'],
     [422, 'L’imprimante doit appartenir au même poste et périmètre.', 'printerScopeMismatch'],

@@ -5,6 +5,10 @@ namespace Tests\Feature;
 use App\Contracts\PrinterAdapter;
 use App\Models\User;
 use App\Support\PrintQueueProcessor;
+use App\Support\Printing\PrinterAddressPolicy;
+use App\Support\Printing\EscPosTicketRenderer;
+use App\Support\Printing\PrintDeliveryUnknown;
+use App\Support\Printing\PrinterTransport;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -98,6 +102,10 @@ class Pack07PrintingTest extends TestCase
         $product = DB::table('menu_products')->where('restaurant_id', $restaurant)->firstOrFail();
         $category = DB::table('menu_categories')->where('restaurant_id', $restaurant)->firstOrFail();
         $branchId = $this->auth($owner)->postJson('/api/business/printing/branches', ['name' => 'Centre'])->assertCreated()->json('id');
+        $this->assertDatabaseHas('printer_audit_events', [
+            'restaurant_id' => $restaurant, 'branch_id' => $branchId,
+            'actor_id' => $owner->id, 'event_type' => 'branch_created',
+        ]);
         $globalPrinter = $this->postJson('/api/business/printing/printers', ['name' => 'Cuisine globale', 'station' => 'kitchen'])->assertCreated()->json('id');
         $branchPrinter = $this->postJson('/api/business/printing/printers', [
             'name' => 'Cuisine Centre', 'station' => 'kitchen', 'branch_id' => $branchId,
@@ -264,7 +272,8 @@ class Pack07PrintingTest extends TestCase
         $this->assertStringNotContainsString('sensitive transport', $job->last_error);
         $this->assertSame(1, (int) $job->attempt_count);
         $counts = app(PrintQueueProcessor::class)->processPending(1);
-        $this->assertSame(['printed' => 0, 'failed' => 0, 'blocked' => 0, 'retried' => 0], $counts);
+        $this->assertSame(['printed' => 0, 'sent' => 0, 'failed' => 0, 'blocked' => 0, 'retried' => 0,
+            'delivery_unknown' => 0], $counts);
     }
 
     public function test_scheduled_print_queue_processes_retries_after_backoff(): void
@@ -349,7 +358,8 @@ class Pack07PrintingTest extends TestCase
 
         $counts = app(PrintQueueProcessor::class)->processPending(1);
 
-        $this->assertSame(['printed' => 0, 'failed' => 1, 'blocked' => 0, 'retried' => 0], $counts);
+        $this->assertSame(['printed' => 0, 'sent' => 0, 'failed' => 1, 'blocked' => 0, 'retried' => 0,
+            'delivery_unknown' => 0], $counts);
         $job = DB::table('print_jobs')->where('id', $jobId)->firstOrFail();
         $this->assertSame('failed', $job->status);
         $this->assertSame('PRINT_WORKER_TIMEOUT', $job->last_error);
@@ -415,5 +425,169 @@ class Pack07PrintingTest extends TestCase
         $this->assertArrayNotHasKey('customer_email', $payload);
         $this->assertSame(1, DB::table('print_jobs')->where('ticket_type', 'receipt')->count());
         $this->assertSame(1, DB::table('table_payments')->where('restaurant_id', $restaurant)->count());
+    }
+
+    public function test_network_printer_requires_an_explicit_private_subnet_and_records_safe_audit_events(): void
+    {
+        $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
+        $restaurant = $this->restaurant('moka');
+        $owner = $this->owner($restaurant);
+        $this->auth($owner)->postJson('/api/business/printing/printers', [
+            'name' => 'LAN printer', 'station' => 'kitchen', 'adapter' => 'network_escpos',
+            'host' => '192.168.50.25',
+        ])->assertUnprocessable();
+        config(['printing.network_enabled' => true, 'printing.network_cidrs' => ['192.168.50.0/24']]);
+
+        $this->auth($owner)->postJson('/api/business/printing/printers', [
+            'name' => 'LAN printer', 'station' => 'kitchen', 'adapter' => 'network_escpos',
+            'host' => '192.168.51.25',
+        ])->assertUnprocessable();
+        $printerId = $this->auth($owner)->postJson('/api/business/printing/printers', [
+            'name' => 'LAN printer', 'station' => 'kitchen', 'adapter' => 'network_escpos',
+            'host' => '192.168.50.25',
+        ])->assertCreated()->json('id');
+
+        $transport = new class implements PrinterTransport {
+            public ?string $address = null;
+            public ?int $port = null;
+            public ?string $bytes = null;
+
+            public function send(string $address, int $port, string $bytes): void
+            {
+                $this->address = $address;
+                $this->port = $port;
+                $this->bytes = $bytes;
+            }
+        };
+        app()->instance(PrinterTransport::class, $transport);
+        $this->auth($owner)->postJson('/api/business/printing/printers/'.$printerId.'/test')->assertOk();
+
+        $job = DB::table('print_jobs')->where('printer_id', $printerId)->firstOrFail();
+        $this->assertSame('sent', $job->status);
+        $this->assertNotNull($job->sent_at);
+        $this->assertNull($job->printed_at);
+        $this->assertSame('192.168.50.25', $transport->address);
+        $this->assertSame(9100, $transport->port);
+        $this->assertStringStartsWith("\x1B@\x1Bt\x13", (string) $transport->bytes);
+        $this->assertStringContainsString('TEST', (string) $transport->bytes);
+        $this->assertStringEndsWith("\x1D\x56\x00", (string) $transport->bytes);
+        $audit = DB::table('printer_audit_events')->where('event_type', 'print_sent')->firstOrFail();
+        $details = json_decode($audit->details, true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame('network_escpos', $details['adapter']);
+        $this->assertArrayNotHasKey('host', $details);
+        $this->assertArrayNotHasKey('payload', $details);
+        $this->assertFalse(PrinterAddressPolicy::isAllowed('127.0.0.1', ['127.0.0.0/8']));
+        $this->assertFalse(PrinterAddressPolicy::isAllowed('203.0.113.8', ['203.0.113.0/24']));
+        $escapedTicket = app(EscPosTicketRenderer::class)->render([
+            'ticket_type' => 'test', 'location' => "synthetic\x1B@location",
+            'lines' => [['name' => "Dish\x1DV0", 'quantity' => 1, 'options' => []]],
+        ], str_repeat('a', 64));
+        $ticketText = substr($escapedTicket, 5, -3);
+        $this->assertStringNotContainsString("\x1B", $ticketText);
+        $this->assertStringNotContainsString("\x1D", $ticketText);
+    }
+
+    public function test_uncertain_network_delivery_is_not_retried_without_owner_confirmation(): void
+    {
+        $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
+        $restaurant = $this->restaurant('moka');
+        $owner = $this->owner($restaurant);
+        config(['printing.network_enabled' => true, 'printing.network_cidrs' => ['192.168.50.0/24']]);
+        $printerId = $this->auth($owner)->postJson('/api/business/printing/printers', [
+            'name' => 'LAN printer', 'station' => 'kitchen', 'adapter' => 'network_escpos',
+            'host' => '192.168.50.25',
+        ])->assertCreated()->json('id');
+        $transport = new class implements PrinterTransport {
+            public int $calls = 0;
+
+            public function send(string $address, int $port, string $bytes): void
+            {
+                $this->calls++;
+                if ($this->calls === 1) {
+                    throw new PrintDeliveryUnknown('PRINT_DELIVERY_UNKNOWN');
+                }
+            }
+        };
+        app()->instance(PrinterTransport::class, $transport);
+        $this->auth($owner)->postJson('/api/business/printing/printers/'.$printerId.'/test')->assertOk();
+        $job = DB::table('print_jobs')->where('printer_id', $printerId)->firstOrFail();
+        $this->assertSame('delivery_unknown', $job->status);
+        $this->assertSame('PRINT_DELIVERY_UNKNOWN', $job->last_error);
+        $this->assertSame(1, $transport->calls);
+        app(PrintQueueProcessor::class)->processPending(1);
+        $this->assertSame(1, $transport->calls);
+
+        $this->auth($owner)->postJson('/api/business/printing/jobs/'.$job->id.'/retry', [
+            'printer_id' => $printerId,
+        ])->assertConflict();
+        $this->auth($owner)->postJson('/api/business/printing/jobs/'.$job->id.'/retry', [
+            'printer_id' => $printerId, 'confirmed_not_printed' => true,
+        ])->assertNoContent();
+        $this->assertSame('sent', DB::table('print_jobs')->where('id', $job->id)->value('status'));
+        $this->assertSame(2, $transport->calls);
+        $this->assertDatabaseHas('printer_audit_events', [
+            'restaurant_id' => $restaurant, 'actor_id' => $owner->id, 'print_job_id' => $job->id,
+            'event_type' => 'print_retry_confirmed',
+        ]);
+    }
+
+    public function test_stale_network_print_claim_becomes_delivery_unknown_instead_of_being_resent(): void
+    {
+        $restaurant = $this->restaurant('moka');
+        $owner = $this->owner($restaurant);
+        config(['printing.network_enabled' => true, 'printing.network_cidrs' => ['192.168.50.0/24']]);
+        $printerId = $this->auth($owner)->postJson('/api/business/printing/printers', [
+            'name' => 'LAN printer', 'station' => 'kitchen', 'adapter' => 'network_escpos',
+            'host' => '192.168.50.25',
+        ])->assertCreated()->json('id');
+        $jobId = (int) DB::table('print_jobs')->insertGetId([
+            'restaurant_id' => $restaurant, 'branch_id' => null, 'printer_id' => $printerId,
+            'actor_id' => $owner->id, 'source_type' => 'system', 'source_id' => null,
+            'ticket_type' => 'test', 'station' => 'kitchen', 'operation_key' => hash('sha256', Str::uuid()),
+            'status' => 'printing', 'payload' => json_encode(['ticket_type' => 'test', 'lines' => []], JSON_THROW_ON_ERROR),
+            'attempt_count' => 1, 'max_attempts' => 5, 'processing_at' => now()->subMinutes(3),
+            'next_attempt_at' => null, 'last_error' => null, 'created_at' => now()->subMinutes(3), 'updated_at' => now(),
+        ]);
+
+        $result = app(PrintQueueProcessor::class)->processPending(1);
+        $this->assertSame(1, $result['delivery_unknown']);
+        $this->assertSame('delivery_unknown', DB::table('print_jobs')->where('id', $jobId)->value('status'));
+        $this->assertSame('PRINT_DELIVERY_UNKNOWN', DB::table('print_jobs')->where('id', $jobId)->value('last_error'));
+        $this->assertDatabaseHas('printer_audit_events', [
+            'restaurant_id' => $restaurant, 'print_job_id' => $jobId, 'event_type' => 'print_delivery_unknown',
+        ]);
+    }
+
+    public function test_successful_network_write_with_audit_failure_is_not_retried(): void
+    {
+        $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
+        $restaurant = $this->restaurant('moka');
+        $owner = $this->owner($restaurant);
+        config(['printing.network_enabled' => true, 'printing.network_cidrs' => ['192.168.50.0/24']]);
+        $printerId = $this->auth($owner)->postJson('/api/business/printing/printers', [
+            'name' => 'LAN printer', 'station' => 'kitchen', 'adapter' => 'network_escpos',
+            'host' => '192.168.50.25',
+        ])->assertCreated()->json('id');
+        $transport = new class implements PrinterTransport {
+            public int $calls = 0;
+
+            public function send(string $address, int $port, string $bytes): void
+            {
+                $this->calls++;
+            }
+        };
+        app()->instance(PrinterTransport::class, $transport);
+        DB::unprepared("CREATE TRIGGER fail_print_sent_audit BEFORE INSERT ON printer_audit_events WHEN NEW.event_type = 'print_sent' BEGIN SELECT RAISE(ABORT, 'synthetic audit outage'); END");
+
+        $this->auth($owner)->postJson('/api/business/printing/printers/'.$printerId.'/test')->assertOk();
+        $job = DB::table('print_jobs')->where('printer_id', $printerId)->firstOrFail();
+        $this->assertSame('delivery_unknown', $job->status);
+        $this->assertSame('PRINT_DELIVERY_UNKNOWN', $job->last_error);
+        $this->assertSame(1, $transport->calls);
+        app(PrintQueueProcessor::class)->processPending(1);
+        $this->assertSame(1, $transport->calls);
+        $this->assertDatabaseHas('printer_audit_events', [
+            'restaurant_id' => $restaurant, 'print_job_id' => $job->id, 'event_type' => 'print_delivery_unknown',
+        ]);
     }
 }
