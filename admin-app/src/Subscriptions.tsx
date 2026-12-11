@@ -15,6 +15,7 @@ type Event = {id:number;target_type:string;event_type:string;created_at:string;a
 
 const features:Record<string,string>={multi_branch:'featureMulti',thermal_printing:'featurePrinting',advanced_reporting:'featureReports',offline_sync:'featureOffline',reservations:'featureReservations',loyalty:'featureLoyalty',central_catalog:'featureCatalog',group_reporting:'featureGroupReports'}
 const statuses:Record<string,string>={trial:'trial',active:'activeStatus',past_due:'pastDue',suspended:'suspended',cancelled:'cancelled',expired:'expired'}
+const attentionStatuses=new Set(['past_due','suspended','expired'])
 const dateValue=(value:string|null)=>value?value.replace(' ','T').slice(0,16):''
 
 function PlanEditor({plan,token,onSaved}:{plan:Plan;token:string;onSaved:()=>void}){
@@ -54,7 +55,7 @@ function SubscriptionEditor({restaurant,plans,featureKeys,token,onSaved}:{restau
  }
  async function loadEvents(){setError('');try{setEvents(await api<Event[]>(`/admin/saas/restaurants/${restaurant.id}/events`,'GET',undefined,token))}catch(e){setError(errorText(e))}}
  const currentPrice=restaurant.custom_price_millimes??restaurant.base_price_millimes
- return <details className="panel">
+ return <details className="panel" id={`subscription-${restaurant.id}`}>
     <summary className="row"><strong>{restaurant.name}</strong><span className="pill">{restaurant.subscription_status?t(statuses[restaurant.subscription_status]??restaurant.subscription_status):t('noSubscription')}</span><small>{restaurant.branch_count} · {restaurant.plan_name??t('noPlan')} · {currentPrice==null?t('basePriceBlank'):money(currentPrice,locale)+t('monthly')}</small></summary>
   <form className="stack" onSubmit={save} style={{marginTop:16}}>
    <div className="two"><label>{t('plan')}<select value={planId} onChange={e=>setPlanId(e.target.value)}><option value="">{t('noPlan')}</option>{plans.filter(p=>Boolean(p.active)||p.id===Number(planId)).map(p=><option key={p.id} value={p.id}>{p.name} · {p.slug}</option>)}</select></label>
@@ -78,9 +79,11 @@ export default function Subscriptions({token}:{token:string}){
  useEffect(()=>{let live=true;Promise.all([api<Snapshot>('/admin/saas/dashboard','GET',undefined,token),api<Plan[]>('/admin/saas/plans','GET',undefined,token)]).then(([dashboard,planRows])=>{if(live){setSnapshot(dashboard);setPlans(planRows)}}).catch(e=>{if(live)setError(errorText(e))});return()=>{live=false}},[token])
  async function createPlan(e:FormEvent<HTMLFormElement>){e.preventDefault();const form=e.currentTarget;const data=new FormData(form);const feature_flags=Object.fromEntries(Object.keys(features).map(key=>[key,data.get(`feature-${key}`)==='on']));setBusy(true);setError('');try{await api('/admin/saas/plans','POST',{name:data.get('name'),slug:data.get('slug'),description:data.get('description')||null,base_price_millimes:data.get('price')?Number(data.get('price')):null,feature_flags,active:true},token);form.reset();await refresh()}catch(e){setError(errorText(e))}finally{setBusy(false)}}
  if(!snapshot)return <section className="panel">{error||'…'}</section>
+ const attentionRestaurants=snapshot.restaurants.filter(restaurant=>attentionStatuses.has(restaurant.subscription_status??''))
  return <section className="stack">
   <header className="row"><div><h2>{t('saasManagement')}</h2><p>{t('manualPricing')}</p></div><button type="button" className="secondary" onClick={()=>void refresh()}>{t('refresh')}</button></header>
   {error&&<div className="error" role="alert">{error}</div>}
+  {attentionRestaurants.length>0&&<section className="panel" role="status" aria-live="polite"><h3>{t('subscriptionAttention')}</h3><p>{t('subscriptionAttentionDetail')}</p><ul>{attentionRestaurants.map(restaurant=><li key={restaurant.id}><a href={`#subscription-${restaurant.id}`}>{restaurant.name} · {t(statuses[restaurant.subscription_status??'']??restaurant.subscription_status??'status')}</a></li>)}</ul></section>}
   <div className="grid">{Object.entries(snapshot.status_counts).map(([key,count])=><article className="panel" key={key}><small>{key==='legacy'?t('noAssignedPlan'):t(statuses[key]??key)}</small><div className="metric">{count}</div></article>)}</div>
   <details className="panel"><summary><strong>{t('createPlan')}</strong></summary><form className="stack" onSubmit={createPlan} style={{marginTop:16}}><div className="two"><label>{t('name')}<input name="name" required maxLength={80}/></label><label>{t('slug')}<input name="slug" required maxLength={40} pattern="[A-Za-z0-9_-]+"/></label></div><label>{t('description')}<input name="description" maxLength={255}/></label><label>{t('baseMonthlyPrice')}<input name="price" type="number" min="0" step="1"/></label><div className="two">{Object.entries(features).map(([key,label])=><label className="row" key={key}>{t(label)}<input name={`feature-${key}`} style={{width:'auto'}} type="checkbox"/></label>)}</div><button disabled={busy}>{t('createPlan')}</button></form></details>
   <h3>{t('plan')}</h3>{plans.map(plan=><PlanEditor key={`${plan.id}:${plan.name}:${plan.slug}:${plan.base_price_millimes}:${JSON.stringify(plan.feature_flags)}:${plan.active}`} plan={plan} token={token} onSaved={()=>void refresh()}/>)}
