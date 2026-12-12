@@ -9,6 +9,7 @@ use App\Http\Controllers\ManagerOnboardingController as ManagerOnboarding;
 use App\Http\Controllers\TakeawayController as Takeaway;
 use App\Http\Controllers\PrinterManagementController as Printing;
 use App\Http\Controllers\SaaSAdminController as SaaSAdmin;
+use App\Http\Controllers\SubscriptionNoticeController as SubscriptionNotices;
 use App\Http\Controllers\FloorPlanController as FloorPlan;
 use App\Http\Controllers\TableReservationController as Reservations;
 use App\Http\Controllers\CustomerFeedbackController as Feedback;
@@ -60,6 +61,7 @@ Route::middleware(['auth:sanctum','throttle:120,1'])->group(function(){
         Route::get('/saas/groups/{groupId}/report',[SaaSAdmin::class,'groupReport'])->whereNumber('groupId');
     });
     Route::prefix('business')->group(function(){
+        Route::get('/subscription/notices',[SubscriptionNotices::class,'index']);
         Route::get('/sync/status',[Sync::class,'status']);
         Route::post('/sync/branches/{branchId}/enroll',[SyncEnrollment::class,'enrollBranch'])->whereNumber('branchId')->middleware('throttle:sync-provision');
         Route::post('/sync/branches/{branchId}/devices',[Sync::class,'provisionDevice'])->whereNumber('branchId')->middleware('throttle:sync-provision');

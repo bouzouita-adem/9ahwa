@@ -579,10 +579,21 @@ class SaaSAdminTest extends TestCase
         $this->as($admin, 'admin')->putJson('/api/admin/saas/restaurants/'.$restaurantId.'/subscription', $payload)
             ->assertOk()->assertJsonPath('duplicate', false)->assertJsonPath('subscription.status', 'active')
             ->assertJsonPath('subscription.custom_price_millimes', 42000);
+        $this->assertSame(1, DB::table('saas_subscription_notices')->where('restaurant_id', $restaurantId)->count());
         $this->as($admin, 'admin')->putJson('/api/admin/saas/restaurants/'.$restaurantId.'/subscription', $payload)
             ->assertOk()->assertJsonPath('duplicate', true);
+        $this->assertSame(1, DB::table('saas_subscription_notices')->where('restaurant_id', $restaurantId)->count());
         $this->assertSame(1, DB::table('saas_admin_events')->where('restaurant_id', $restaurantId)
             ->where('target_type', 'subscription')->count());
+
+        $this->as($owner, 'business')->getJson('/api/business/subscription/notices')
+            ->assertOk()->assertJsonPath('data.0.event_type', 'subscription_created')
+            ->assertJsonPath('data.0.to_status', 'active')
+            ->assertJsonMissingPath('data.0.custom_price_millimes')
+            ->assertJsonMissingPath('data.0.request_id');
+        $otherOwner = $this->user('roma@restoflow.test');
+        $this->as($otherOwner, 'business')->getJson('/api/business/subscription/notices?restaurant_id='.$restaurantId)
+            ->assertOk()->assertJsonCount(0, 'data');
 
         $conflict = $payload;
         $conflict['custom_price_millimes'] = 43000;
@@ -672,6 +683,8 @@ class SaaSAdminTest extends TestCase
             ->where('event_type', 'subscription_expired')->count());
         $this->assertNull(DB::table('saas_admin_events')->where('restaurant_id', $restaurantId)
             ->where('event_type', 'subscription_expired')->value('actor_id'));
+        $this->assertSame(1, DB::table('saas_subscription_notices')->where('restaurant_id', $restaurantId)
+            ->where('event_type', 'subscription_expired')->count());
     }
 
     public function test_subscription_change_rolls_back_when_audit_event_insert_fails(): void
@@ -689,6 +702,48 @@ class SaaSAdminTest extends TestCase
 
         $this->assertDatabaseMissing('restaurant_subscriptions', ['restaurant_id' => $restaurantId]);
         $this->assertDatabaseMissing('saas_admin_events', ['restaurant_id' => $restaurantId]);
+        $this->assertDatabaseMissing('saas_subscription_notices', ['restaurant_id' => $restaurantId]);
+    }
+
+    public function test_subscription_notices_reject_staff_and_only_expose_allowlisted_fields(): void
+    {
+        $owner = $this->user('moka@restoflow.test');
+        $restaurantId = (int) $owner->restaurant_id;
+        $planId = (int) DB::table('subscription_plans')->where('slug', 'basic')->value('id');
+        $subscriptionId = (int) DB::table('restaurant_subscriptions')->insertGetId([
+            'restaurant_id' => $restaurantId, 'plan_id' => $planId, 'status' => 'trial',
+            'trial_ends_at' => now()->addDay(), 'feature_overrides' => '{}',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        for ($index = 0; $index < 21; $index++) {
+            app(\App\Support\SaasSubscriptionNotices::class)->record(
+                $restaurantId, $subscriptionId, (string) Str::uuid(), 'subscription_created', null, 'trial'
+            );
+        }
+
+        $this->as($owner, 'business')->getJson('/api/business/subscription/notices')
+            ->assertOk()->assertJsonCount(20, 'data')->assertJsonPath('last_page', 2)
+            ->assertJsonStructure(['data' => [[
+                'id', 'event_type', 'from_status', 'to_status', 'created_at',
+            ]]])
+            ->assertJsonMissingPath('data.0.actor_id')
+            ->assertJsonMissingPath('data.0.payload_hash')
+            ->assertJsonMissingPath('data.0.password')
+            ->assertJsonMissingPath('data.0.payment_millimes');
+
+        $this->as($owner, 'business')->getJson('/api/business/subscription/notices?page=2')
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('current_page', 2);
+
+        $cashier = new User;
+        $cashier->forceFill([
+            'name' => 'Synthetic cashier', 'email' => 'notice-cashier@pack09.test',
+            'password' => Hash::make(self::DEMO_PASSWORD_FIXTURE), 'restaurant_id' => $restaurantId,
+            'role' => 'cashier', 'is_active' => true,
+        ])->save();
+        $this->as($cashier, 'business')->getJson('/api/business/subscription/notices')->assertForbidden();
+
+        $admin = $this->user('admin@restoflow.test');
+        $this->as($admin, 'admin')->getJson('/api/business/subscription/notices')->assertForbidden();
     }
 
     public function test_group_reports_are_super_admin_only_and_aggregate_only_member_payments(): void

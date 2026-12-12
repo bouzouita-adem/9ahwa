@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Support\SaasSubscriptionNotices;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -506,6 +507,14 @@ final class SaaSAdminController extends Controller
                     : ($before['plan_id'] !== $after['plan_id'] ? 'subscription_plan_changed' : 'subscription_terms_changed'));
             $this->recordAdminEvent((int) $admin->id, $restaurantId, 'subscription', $subscriptionId,
                 $eventType, $before, $after, $data['request_id'], $payloadHash);
+            app(SaasSubscriptionNotices::class)->record(
+                $restaurantId,
+                $subscriptionId,
+                $data['request_id'],
+                $eventType,
+                $before['status'] ?? null,
+                $after['status'],
+            );
 
             return ['subscription' => $after, 'duplicate' => false];
         });

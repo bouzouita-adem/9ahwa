@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Support\SaasSubscriptionNotices;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -57,18 +58,27 @@ final class ExpireSubscriptionsCommand extends Command
                 ]);
                 $after = $before;
                 $after['status'] = 'expired';
+                $requestId = (string) Str::uuid();
                 DB::table('saas_admin_events')->insert([
                     'actor_id' => null,
                     'restaurant_id' => (int) $subscription->restaurant_id,
                     'target_type' => 'subscription',
                     'target_id' => (int) $subscription->id,
                     'event_type' => 'subscription_expired',
-                    'request_id' => (string) Str::uuid(),
+                    'request_id' => $requestId,
                     'payload_hash' => hash('sha256', 'subscription-expired|'.$subscription->id.'|'.$endAt),
                     'before_state' => json_encode($before, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
                     'after_state' => json_encode($after, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
                     'created_at' => now(),
                 ]);
+                app(SaasSubscriptionNotices::class)->record(
+                    (int) $subscription->restaurant_id,
+                    (int) $subscription->id,
+                    $requestId,
+                    'subscription_expired',
+                    (string) $subscription->status,
+                    'expired',
+                );
                 $expired++;
             });
         }
