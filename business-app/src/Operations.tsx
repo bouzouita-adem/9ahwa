@@ -5,8 +5,12 @@ import CashLedgerView from './CashLedgerView'
 import TakeawayView from './TakeawayView'
 import {useBusinessLocale} from './locale-context'
 import TableSessionActions from './TableSessionActions'
+import {operationsAlertText} from './operationsAlertText'
+import {foodDeclarationsText} from './foodDeclarationsText'
+import {countNewServiceActivity} from './operationsAlertTracking.mjs'
 
-type Item={id:number;name:string;quantity:number;station:'bar'|'kitchen';prep_status:string;selected_options:{name:string;group_name?:string|null;price_delta_millimes:number}[]}
+type FoodDeclarations={food_information:Record<string,string|null>|null;allergen_declarations:Record<string,string|null>|null}
+type Item={id:number;name:string;quantity:number;station:'bar'|'kitchen';prep_status:string;selected_options:{name:string;group_name?:string|null;price_delta_millimes:number}[];food_declarations_snapshot:{product:FoodDeclarations;options:(FoodDeclarations&{id:number})[]}|null}
 type Order={id:number;table_name:string;status:string;total_millimes:number;items:Item[]}
 type Bill={id:number;name:string;total_millimes:number;paid_millimes:number;due_millimes:number}
 type ServiceRequest={id:number;type:'call_server'|'request_bill';table_name:string;created_at:string}
@@ -48,6 +52,11 @@ export default function Operations({token,role,onLogout,mode='all'}:Props){
  const [drawers,setDrawers]=useState<Record<number,number>>({})
  const [orderQuantities,setOrderQuantities]=useState<Record<number,Record<number,string>>>({})
  const pendingPayments=useRef<Record<number,{fingerprint:string;requestId:string}>>({})
+ const previousServiceIds=useRef<{orders:Set<number>;requests:Set<number>}|null>(null)
+ const audioContext=useRef<AudioContext|null>(null)
+ const [visualAlerts,setVisualAlerts]=useState(true)
+ const [soundAlerts,setSoundAlerts]=useState(false)
+ const [activityAlert,setActivityAlert]=useState('')
  const isOwner=role==='owner'
  const canCash=(isOwner||role==='cashier')&&(mode==='all'||mode==='cashier')
  const canService=(isOwner||role==='waiter'||role==='cashier')&&(mode==='all'||mode==='service')
@@ -63,15 +72,39 @@ export default function Operations({token,role,onLogout,mode='all'}:Props){
   try{const [people,invites]=await Promise.all([api<Employee[]>('/business/employees','GET',undefined,token),api<ManagerInvitation[]>('/business/manager-invitations','GET',undefined,token)]);setEmployees(people);setInvitations(invites)}catch(e){setError(errorText(e))}
  },[isOwner,mode,setError,token])
  useEffect(()=>{let live=true
-  const reload=()=>api<Snapshot>('/business/operations','GET',undefined,token).then(d=>{if(live){setData(d);setClockNow(Date.now())}}).catch(e=>{if(live)setError(errorText(e))})
+  const reload=()=>api<Snapshot>('/business/operations','GET',undefined,token).then(d=>{if(live){
+   const orderIds=new Set(d.orders.map(order=>order.id))
+   const requestIds=new Set(d.requests.map(request=>request.id))
+   const previous=previousServiceIds.current
+   if(previous){
+    const {orders:newOrders,requests:newRequests}=countNewServiceActivity(previous,{orders:orderIds,requests:requestIds})
+    const count=newOrders+newRequests
+    if(count>0){
+     if(visualAlerts)setActivityAlert(operationsAlertText(locale,'newItems',{count}))
+     if(soundAlerts&&audioContext.current){
+      try{const context=audioContext.current;const oscillator=context.createOscillator();const gain=context.createGain();oscillator.frequency.value=880;gain.gain.value=0.08;oscillator.connect(gain);gain.connect(context.destination);oscillator.start();oscillator.stop(context.currentTime+0.16)}catch{/* Audio may be unavailable in this browser. */}
+     }
+    }
+   }
+   previousServiceIds.current={orders:orderIds,requests:requestIds}
+   setData(d);setClockNow(Date.now())
+  }}).catch(e=>{if(live)setError(errorText(e))})
   void reload();const timer=setInterval(reload,4000)
   return()=>{live=false;clearInterval(timer)}
- },[token])
+ },[locale,soundAlerts,token,visualAlerts])
  useEffect(()=>{if(mode!=='employees'||!isOwner)return;const timer=window.setTimeout(()=>void refreshEmployees(),0);return()=>window.clearTimeout(timer)},[isOwner,mode,refreshEmployees])
  async function perform(path:string, method:string, body?:unknown){
   setBusy(true);setError('');setNotice('')
   try{await api(path,method,body,token);await refresh();setNotice(t('ops_operation_saved'));return true}
   catch(e){setError(errorText(e));return false}finally{setBusy(false)}
+ }
+ async function enableSoundAlerts(){
+  try{
+   const context=audioContext.current??new AudioContext()
+   await context.resume()
+   audioContext.current=context
+   setSoundAlerts(value=>!value)
+  }catch{setError(operationsAlertText(locale,'soundOff'))}
  }
  async function saveOrderItems(order:Order){
   const items=order.items.map(item=>({item_id:item.id,quantity:Number(orderQuantities[order.id]?.[item.id]??item.quantity)}))
@@ -130,6 +163,13 @@ export default function Operations({token,role,onLogout,mode='all'}:Props){
   {!isOwner&&<header className="top"><div><div className="eyebrow">RestoFlow · {t('ops_personnel')}</div><h1>{data?.restaurant??t('ops_workspace')}</h1><p>{t('ops_connected',{role:roleLabel(role)})}</p></div><button className="secondary" onClick={onLogout}>{t('ops_logout')}</button></header>}
   {error&&<div className="error" role="alert">{error}</div>}
   {notice&&<div className="success">{notice}</div>}
+  {(canService||canPrepare)&&<section className="panel stack" aria-label={operationsAlertText(locale,'title')}>
+   <div className="row"><strong>{operationsAlertText(locale,'title')}</strong>
+    <button type="button" className="secondary" aria-pressed={visualAlerts} onClick={()=>setVisualAlerts(value=>!value)}>{operationsAlertText(locale,visualAlerts?'visualOn':'visualOff')}</button>
+    <button type="button" className="secondary" aria-pressed={soundAlerts} onClick={()=>void enableSoundAlerts()}>{operationsAlertText(locale,soundAlerts?'soundOn':'soundOff')}</button>
+   </div>
+   {activityAlert&&visualAlerts&&<p className="success" role="status" aria-live="polite">{activityAlert}</p>}
+  </section>}
   {!data?<div className="panel">{t('ops_loading')}</div>:<>
    {canService&&<section className="panel"><div className="row"><h2>{t('ops_requests')}</h2><span className="pill">{data.requests.length} {t('ops_waiting')}</span></div>
     <div className="grid">{data.requests.map(r=><div className="panel" key={r.id}><div className="eyebrow">{r.table_name}</div><h3>{roleLabel(r.type)}</h3><p><time dateTime={r.created_at} title={dateLabel(r.created_at)}>{requestAge(r.created_at)}</time></p><button disabled={busy} onClick={()=>void perform(`/business/operations/requests/${r.id}/resolve`,'POST')}>{t('ops_mark_resolved')}</button></div>)}</div>
@@ -139,7 +179,7 @@ export default function Operations({token,role,onLogout,mode='all'}:Props){
    {(canWaiter||canPrepare)&&<section className="panel"><div className="row"><h2>{t('ops_service_kitchen')}</h2><small>{t('ops_refresh_4s')}</small></div>
     <div className="grid">{data.orders.filter(o=>!['served','rejected'].includes(o.status)).map(o=><article className="panel stack" key={o.id}>
      <div className="row"><h3>{o.table_name} · #{o.id}</h3><span className="pill">{orderStatusKeys[o.status]?t(orderStatusKeys[o.status]):statusLabel[o.status]??o.status}</span></div>
-     {o.items.map(i=><div className="row line" key={i.id}><div><strong>{i.quantity} × {i.name}</strong>{i.selected_options?.length>0&&<p>{t('ops_options')}: {i.selected_options.map(option=>`${option.group_name?`${option.group_name}: `:''}${option.name}`).join(', ')}</p>}<p>{roleLabel(i.station)} · {i.prep_status==='ready'?t('ops_ready'):t('ops_to_prepare')}</p></div>
+     {o.items.map(i=><div className="row line" key={i.id}><div><strong>{i.quantity} × {i.name}</strong>{i.selected_options?.length>0&&<p>{t('ops_options')}: {i.selected_options.map(option=>`${option.group_name?`${option.group_name}: `:''}${option.name}`).join(', ')}</p>}{i.food_declarations_snapshot&&<details><summary>{foodDeclarationsText(locale,'edit')}</summary><p>{foodDeclarationsText(locale,'food')}: {i.food_declarations_snapshot.product.food_information?.[locale]||foodDeclarationsText(locale,'unknown')}</p><p>{foodDeclarationsText(locale,'allergens')}: {i.food_declarations_snapshot.product.allergen_declarations?.[locale]||foodDeclarationsText(locale,'unknown')}</p>{i.food_declarations_snapshot.options.map((option,index)=><div key={option.id}><strong>{i.selected_options[index]?.name??foodDeclarationsText(locale,'edit')}</strong><p>{foodDeclarationsText(locale,'food')}: {option.food_information?.[locale]||foodDeclarationsText(locale,'unknown')}</p><p>{foodDeclarationsText(locale,'allergens')}: {option.allergen_declarations?.[locale]||foodDeclarationsText(locale,'unknown')}</p></div>)}</details>}<p>{roleLabel(i.station)} · {i.prep_status==='ready'?t('ops_ready'):t('ops_to_prepare')}</p></div>
       {canWaiter&&['accepted','preparing'].includes(o.status)&&<input aria-label={t('ops_quantity_for',{item:i.name})} type="number" min="0" max="99" disabled={i.prep_status==='ready'} value={orderQuantities[o.id]?.[i.id]??String(i.quantity)} onChange={e=>setOrderQuantities(current=>({...current,[o.id]:{...current[o.id],[i.id]:e.target.value}}))}/>}
       {canPrepare&&(isOwner||role===i.station)&&i.prep_status!=='ready'&&['accepted','preparing'].includes(o.status)&&<button disabled={busy} onClick={()=>void perform(`/business/operations/items/${i.id}/ready`,'POST')}>{t('ops_ready')}</button>}
      </div>)}

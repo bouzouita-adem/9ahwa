@@ -230,9 +230,13 @@ class RestoFlowOperationsController extends Controller
             ->select('o.id', 'o.status', 'o.total_millimes', 'o.created_at', 't.name as table_name')
             ->orderByDesc('o.id')->limit(100)->get();
         $items = DB::table('restaurant_order_items')->whereIn('order_id', $orders->pluck('id'))
-            ->select('id', 'order_id', 'name', 'quantity', 'station', 'prep_status', 'selected_options')
+            ->select('id', 'order_id', 'name', 'quantity', 'station', 'prep_status', 'selected_options',
+                Schema::hasColumn('restaurant_order_items', 'food_declarations_snapshot')
+                    ? 'food_declarations_snapshot' : DB::raw('NULL as food_declarations_snapshot'))
             ->get()->map(function ($item) {
                 $item->selected_options = $item->selected_options ? json_decode($item->selected_options, true) : [];
+                $item->food_declarations_snapshot = $item->food_declarations_snapshot
+                    ? json_decode($item->food_declarations_snapshot, true, 512, JSON_THROW_ON_ERROR) : null;
                 return $item;
             })->groupBy('order_id');
         foreach ($orders as $order) {

@@ -13,6 +13,7 @@ use App\Support\SaasEntitlements;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use Throwable;
 
@@ -50,6 +51,8 @@ class TakeawayController extends Controller
             ->orderBy('id')->get()->map(function (object $item): object {
                 $item->selected_options = $item->selected_options
                     ? json_decode($item->selected_options, true, 512, JSON_THROW_ON_ERROR) : [];
+                $item->food_declarations_snapshot = $item->food_declarations_snapshot
+                    ? json_decode($item->food_declarations_snapshot, true, 512, JSON_THROW_ON_ERROR) : null;
 
                 return $item;
             })->all();
@@ -93,18 +96,51 @@ class TakeawayController extends Controller
         $products = in_array($user->role, ['owner', 'waiter', 'cashier'], true)
             ? DB::table('menu_products as p')->join('menu_categories as c', 'c.id', '=', 'p.category_id')
                 ->where('p.restaurant_id', $restaurantId)
-                ->select('p.id', 'p.name', 'p.description', 'p.price_millimes', 'p.available', 'p.station', 'c.name as category_name')
+                ->select(['p.id', 'p.name', 'p.description', 'p.price_millimes', 'p.available', 'p.station',
+                    'c.name as category_name',
+                    Schema::hasColumn('menu_products', 'food_information')
+                        ? 'p.food_information' : DB::raw('NULL as food_information'),
+                    Schema::hasColumn('menu_products', 'allergen_declarations')
+                        ? 'p.allergen_declarations' : DB::raw('NULL as allergen_declarations')])
                 ->orderBy('c.name')->orderBy('p.name')->get()->map(function (object $product) use ($restaurantId): object {
+                    $product->food_information = $product->food_information === null ? null
+                        : json_decode($product->food_information, true, 512, JSON_THROW_ON_ERROR);
+                    $product->allergen_declarations = $product->allergen_declarations === null ? null
+                        : json_decode($product->allergen_declarations, true, 512, JSON_THROW_ON_ERROR);
                     $product->options = DB::table('menu_product_options')->where('restaurant_id', $restaurantId)
                         ->where('product_id', $product->id)
-                        ->where('available', true)->orderBy('id')->get(['id', 'group_id', 'name', 'price_delta_millimes']);
+                        ->where('available', true)->orderBy('id')->get([
+                            'id', 'group_id', 'name', 'price_delta_millimes',
+                            Schema::hasColumn('menu_product_options', 'food_information')
+                                ? 'food_information' : DB::raw('NULL as food_information'),
+                            Schema::hasColumn('menu_product_options', 'allergen_declarations')
+                                ? 'allergen_declarations' : DB::raw('NULL as allergen_declarations'),
+                        ])->map(function (object $option): object {
+                            $option->food_information = $option->food_information === null ? null
+                                : json_decode($option->food_information, true, 512, JSON_THROW_ON_ERROR);
+                            $option->allergen_declarations = $option->allergen_declarations === null ? null
+                                : json_decode($option->allergen_declarations, true, 512, JSON_THROW_ON_ERROR);
+                            return $option;
+                        });
                     $product->option_groups = DB::table('menu_product_option_groups')->where('restaurant_id', $restaurantId)
                         ->where('product_id', $product->id)
                         ->orderBy('sort_order')->orderBy('id')->get()->map(function (object $group) use ($product, $restaurantId): object {
                             $group->options = DB::table('menu_product_options')->where('restaurant_id', $restaurantId)
                                 ->where('product_id', $product->id)
                                 ->where('group_id', $group->id)->where('available', true)->orderBy('id')
-                                ->get(['id', 'group_id', 'name', 'price_delta_millimes']);
+                                ->get([
+                                    'id', 'group_id', 'name', 'price_delta_millimes',
+                                    Schema::hasColumn('menu_product_options', 'food_information')
+                                        ? 'food_information' : DB::raw('NULL as food_information'),
+                                    Schema::hasColumn('menu_product_options', 'allergen_declarations')
+                                        ? 'allergen_declarations' : DB::raw('NULL as allergen_declarations'),
+                                ])->map(function (object $option): object {
+                                    $option->food_information = $option->food_information === null ? null
+                                        : json_decode($option->food_information, true, 512, JSON_THROW_ON_ERROR);
+                                    $option->allergen_declarations = $option->allergen_declarations === null ? null
+                                        : json_decode($option->allergen_declarations, true, 512, JSON_THROW_ON_ERROR);
+                                    return $option;
+                                });
                             return $group;
                         });
                     return $product;
@@ -221,6 +257,7 @@ class TakeawayController extends Controller
                     (int) $product->id, $item['option_ids']);
                 $options = $selectedOptions->keyBy('id');
                 $optionSnapshots = [];
+                $optionFoodSnapshots = [];
                 $unitPrice = (int) $product->price_millimes;
                 foreach ($item['option_ids'] as $optionId) {
                     $option = $options->get($optionId);
@@ -230,11 +267,19 @@ class TakeawayController extends Controller
                         'price_delta_millimes' => $priceDelta];
                     if ($option->group_name !== null) $snapshot['group_name'] = $option->group_name;
                     $optionSnapshots[] = $snapshot;
+                    $optionFoodSnapshots[] = [
+                        'id' => (int) $option->id,
+                        'food_information' => $option->food_information === null ? null
+                            : json_decode($option->food_information, true, 512, JSON_THROW_ON_ERROR),
+                        'allergen_declarations' => $option->allergen_declarations === null ? null
+                            : json_decode($option->allergen_declarations, true, 512, JSON_THROW_ON_ERROR),
+                    ];
                 }
                 $total += $unitPrice * $item['quantity'];
                 abort_if($total > 100000000, 422, 'Le total dépasse la limite autorisée.');
                 $pricedItems[] = ['product' => $product, 'quantity' => $item['quantity'],
-                    'unit_millimes' => $unitPrice, 'options' => $optionSnapshots];
+                    'unit_millimes' => $unitPrice, 'options' => $optionSnapshots,
+                    'option_food' => $optionFoodSnapshots];
             }
 
             $pickupNumber = (int) $restaurant->takeaway_next_pickup_number;
@@ -254,7 +299,7 @@ class TakeawayController extends Controller
                 'created_at' => now(), 'updated_at' => now(),
             ]);
             foreach ($pricedItems as $line) {
-                DB::table('takeaway_order_items')->insert([
+                $takeawayItem = [
                     'takeaway_order_id' => $orderId,
                     'product_id' => $line['product']->id,
                     'name' => $line['product']->name,
@@ -264,7 +309,19 @@ class TakeawayController extends Controller
                     'prep_status' => 'pending',
                     'selected_options' => json_encode($line['options'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
                     'created_at' => now(), 'updated_at' => now(),
-                ]);
+                ];
+                if (Schema::hasColumn('takeaway_order_items', 'food_declarations_snapshot')) {
+                    $takeawayItem['food_declarations_snapshot'] = json_encode([
+                        'product' => [
+                            'food_information' => $line['product']->food_information === null ? null
+                                : json_decode($line['product']->food_information, true, 512, JSON_THROW_ON_ERROR),
+                            'allergen_declarations' => $line['product']->allergen_declarations === null ? null
+                                : json_decode($line['product']->allergen_declarations, true, 512, JSON_THROW_ON_ERROR),
+                        ],
+                        'options' => $line['option_food'],
+                    ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+                }
+                DB::table('takeaway_order_items')->insert($takeawayItem);
             }
             return ['order' => DB::table('takeaway_orders')->where('id', $orderId)->first(), 'duplicate' => false];
         });

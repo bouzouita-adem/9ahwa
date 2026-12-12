@@ -2,8 +2,10 @@ import {useState} from 'react'
 import type {FormEvent} from 'react'
 import {api,errorText,money} from './api'
 import {useBusinessLocale} from './locale-context'
+import FoodDeclarationsEditor from './FoodDeclarationsEditor'
 
-type Option={id:number;name:string;price_delta_millimes:number;available:boolean|number;group_id:number|null}
+type LocalizedDeclaration={fr:string|null;en:string|null;ar:string|null}|null
+type Option={id:number;name:string;price_delta_millimes:number;available:boolean|number;group_id:number|null;food_information:LocalizedDeclaration;allergen_declarations:LocalizedDeclaration}
 type Group={id:number;name:string;selection_mode:'single'|'multiple';min_selections:number;max_selections:number|null;options:Option[]}
 type Props={productId:number;options:Option[];groups:Group[];token:string;onChange:()=>void}
 
@@ -40,9 +42,11 @@ export default function ProductOptions({productId,options,groups,token,onChange}
   try{await api(`/business/product-options/${option.id}`,'PATCH',{available:!option.available},token);onChange()}
   catch(e){setError(errorText(e))}finally{setBusy(false)}
  }
- function optionRows(items:Option[]){return items.map(option=><div className="row" key={option.id}>
-  <span>{option.name} · {money(option.price_delta_millimes,locale)}{!option.available&&<small> · {t('option_hidden')}</small>}</span>
-  <button type="button" className="secondary" disabled={busy} onClick={()=>void toggle(option)}>{option.available?t('option_hide'):t('option_reactivate')}</button>
+ function optionRows(items:Option[]){return items.map(option=><div className="panel stack" key={option.id}>
+  <div className="row"><span>{option.name} · {money(option.price_delta_millimes,locale)}{!option.available&&<small> · {t('option_hidden')}</small>}</span>
+   <button type="button" className="secondary" disabled={busy} onClick={()=>void toggle(option)}>{option.available?t('option_hide'):t('option_reactivate')}</button></div>
+  <FoodDeclarationsEditor endpoint={`/business/product-options/${option.id}/food-info`} token={token}
+   foodInformation={option.food_information} allergens={option.allergen_declarations} onSaved={onChange}/>
  </div>)}
  function optionForm(groupId:number|null){return <form className="row" onSubmit={e=>void add(e,groupId)}>
   <input name="name" aria-label={t('option_name')} placeholder={t('option_placeholder')} required maxLength={100}/>

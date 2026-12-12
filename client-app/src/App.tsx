@@ -4,10 +4,12 @@ import {api,ApiError,errorText,money,secureUuidV4} from './api'
 import {apiErrorMessages} from './apiErrors'
 import {initialLocale,translate} from './i18n'
 import type {Locale} from './i18n'
+import {foodDeclarationsText} from './foodDeclarationsText'
 
-type ProductOption={id:number;name:string;price_delta_millimes:number;group_id:number|null}
+type LocalizedDeclaration={fr:string|null;en:string|null;ar:string|null}|null
+type ProductOption={id:number;name:string;price_delta_millimes:number;group_id:number|null;food_information:LocalizedDeclaration;allergen_declarations:LocalizedDeclaration}
 type OptionGroup={id:number;name:string;selection_mode:'single'|'multiple';min_selections:number;max_selections:number|null;options:ProductOption[]}
-type Product={id:number;category_id:number;name:string;description:string|null;price_millimes:number;options:ProductOption[];option_groups:OptionGroup[]}
+type Product={id:number;category_id:number;name:string;description:string|null;food_information:LocalizedDeclaration;allergen_declarations:LocalizedDeclaration;price_millimes:number;options:ProductOption[];option_groups:OptionGroup[]}
 type Menu={restaurant:{name:string;color:string};table:{name:string;open:boolean};categories:{id:number;name:string}[];products:Product[]}
 type Order={id:number;status:string;total_millimes:number}
 
@@ -20,6 +22,7 @@ function optionIssue(product:Product,ids:number[],locale:Locale):string{
  }
  return ''
 }
+function localizedDeclaration(value:LocalizedDeclaration,locale:Locale):string{return value?.[locale]?.trim()??''}
 
 export default function App(){
  const [locale,setLocale]=useState<Locale>(initialLocale);const [qr,setQr]=useState(new URLSearchParams(location.search).get('t')??'')
@@ -63,12 +66,17 @@ export default function App(){
   <div className="tabs"><button type="button" aria-pressed={cat===0} className={cat===0?'active':''} onClick={()=>setCat(0)}>{t('all')}</button>{menu.categories.map(category=><button type="button" aria-pressed={cat===category.id} key={category.id} className={cat===category.id?'active':''} onClick={()=>setCat(category.id)}>{category.name}</button>)}</div>
   <div className="grid">{menu.products.filter(product=>!cat||product.category_id===cat).map(product=><article className="panel stack" key={product.id}>
    <div className="eyebrow">{t('discover')}</div><h2>{product.name}</h2><p>{product.description||t('prepared')}</p>
+   <section className="panel stack" aria-label={foodDeclarationsText(locale,'title')}>
+    <strong>{foodDeclarationsText(locale,'title')}</strong>
+    <div><b>{foodDeclarationsText(locale,'food')}:</b> {localizedDeclaration(product.food_information,locale)||<span className="error" role="note">{foodDeclarationsText(locale,'foodUnknown')}</span>}</div>
+    <div><b>{foodDeclarationsText(locale,'allergens')}:</b> {localizedDeclaration(product.allergen_declarations,locale)||<span className="error" role="note">{foodDeclarationsText(locale,'allergensUnknown')}</span>}</div>
+   </section>
    {(cart[product.id]??0)>0&&product.options.length>0&&<div className="stack">
     {(product.option_groups??[]).map(group=>{const selected=chosen[product.id]??[];const groupCount=selectedCount(group,selected);return <fieldset className="stack" key={group.id}><legend>{group.name} · {t(group.selection_mode==='single'?'singleChoice':'multipleChoices')} · {t('minimum')} {group.min_selections}{group.max_selections!==null?` · ${t('maximum')} ${group.max_selections}`:''}</legend>
      {group.selection_mode==='single'&&group.min_selections===0&&<label className="row"><span>{t('none')}</span><input style={{width:'auto'}} type="radio" name={`product-${product.id}-group-${group.id}`} checked={groupCount===0} onChange={()=>clearGroup(product,group)}/></label>}
-     {group.options.map(option=><label className="row" key={option.id}><span>{option.name} · +{money(option.price_delta_millimes,locale)}</span><input style={{width:'auto'}} type={group.selection_mode==='single'?'radio':'checkbox'} name={`product-${product.id}-group-${group.id}`} checked={selected.includes(option.id)} disabled={group.selection_mode==='multiple'&&group.max_selections!==null&&groupCount>=group.max_selections&&!selected.includes(option.id)} onChange={()=>toggleOption(product,option.id,group)}/></label>)}
+     {group.options.map(option=><label className="row" key={option.id}><span>{option.name} · +{money(option.price_delta_millimes,locale)}<small>{foodDeclarationsText(locale,'food')}: {localizedDeclaration(option.food_information,locale)||foodDeclarationsText(locale,'foodUnknown')}</small><small>{foodDeclarationsText(locale,'allergens')}: {localizedDeclaration(option.allergen_declarations,locale)||foodDeclarationsText(locale,'allergensUnknown')}</small></span><input style={{width:'auto'}} type={group.selection_mode==='single'?'radio':'checkbox'} name={`product-${product.id}-group-${group.id}`} checked={selected.includes(option.id)} disabled={group.selection_mode==='multiple'&&group.max_selections!==null&&groupCount>=group.max_selections&&!selected.includes(option.id)} onChange={()=>toggleOption(product,option.id,group)}/></label>)}
     </fieldset>})}
-    {product.options.filter(option=>option.group_id===null).length>0&&<fieldset className="stack"><legend>{t('freeExtras')}</legend>{product.options.filter(option=>option.group_id===null).map(option=><label className="row" key={option.id}><span>{option.name} · +{money(option.price_delta_millimes,locale)}</span><input style={{width:'auto'}} type="checkbox" checked={(chosen[product.id]??[]).includes(option.id)} onChange={()=>toggleOption(product,option.id)}/></label>)}</fieldset>}
+    {product.options.filter(option=>option.group_id===null).length>0&&<fieldset className="stack"><legend>{t('freeExtras')}</legend>{product.options.filter(option=>option.group_id===null).map(option=><label className="row" key={option.id}><span>{option.name} · +{money(option.price_delta_millimes,locale)}<small>{foodDeclarationsText(locale,'food')}: {localizedDeclaration(option.food_information,locale)||foodDeclarationsText(locale,'foodUnknown')}</small><small>{foodDeclarationsText(locale,'allergens')}: {localizedDeclaration(option.allergen_declarations,locale)||foodDeclarationsText(locale,'allergensUnknown')}</small></span><input style={{width:'auto'}} type="checkbox" checked={(chosen[product.id]??[]).includes(option.id)} onChange={()=>toggleOption(product,option.id)}/></label>)}</fieldset>}
     {optionIssue(product,chosen[product.id]??[],locale)&&<p className="error" role="status">{optionIssue(product,chosen[product.id]??[],locale)}</p>}
    </div>}
    <div className="row"><span className="price">{money(product.price_millimes,locale)}</span><div className="row"><button className="secondary" disabled={busy||!cart[product.id]} aria-label={t('removeOne',{product:product.name})} onClick={()=>add(product.id,-1)}>−</button><strong>{cart[product.id]??0}</strong><button disabled={busy} aria-label={t('addOne',{product:product.name})} onClick={()=>add(product.id,1)}>+</button></div></div>

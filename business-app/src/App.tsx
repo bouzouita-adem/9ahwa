@@ -7,6 +7,7 @@ import ClosingView from './ClosingView'
 import FinancialAuditView from './FinancialAuditView'
 import ManagerInvitationAccept from './ManagerInvitationAccept'
 import ProductOptions from './ProductOptions'
+import FoodDeclarationsEditor from './FoodDeclarationsEditor'
 import TakeawayView from './TakeawayView'
 import PrinterSettings from './PrinterSettings'
 import BranchProductCatalog from './BranchProductCatalog'
@@ -19,9 +20,10 @@ import SubscriptionNoticesView from './SubscriptionNoticesView'
 import {BusinessLocaleProvider,LanguagePicker} from './i18n'
 import {useBusinessLocale} from './locale-context'
 import {clientAppUrl,menuUrl} from './clientMenuUrl'
-type ProductOption={id:number;group_id:number|null;name:string;price_delta_millimes:number;available:boolean|number}
+type ProductOption={id:number;group_id:number|null;name:string;price_delta_millimes:number;available:boolean|number;food_information:LocalizedDeclaration;allergen_declarations:LocalizedDeclaration}
 type ProductOptionGroup={id:number;name:string;selection_mode:'single'|'multiple';min_selections:number;max_selections:number|null;options:ProductOption[]}
-type Product={id:number;category_id:number;name:string;description:string|null;price_millimes:number;available:boolean|number;station:'bar'|'kitchen';options:ProductOption[];option_groups:ProductOptionGroup[]}
+type LocalizedDeclaration={fr:string|null;en:string|null;ar:string|null}|null
+type Product={id:number;category_id:number;name:string;description:string|null;food_information:LocalizedDeclaration;allergen_declarations:LocalizedDeclaration;price_millimes:number;available:boolean|number;station:'bar'|'kitchen';options:ProductOption[];option_groups:ProductOptionGroup[]}
 type Branch={id:number;name:string}
 type Table={id:number;name:string;branch_id:number|null;zone_id:number|null;layout_x:number|null;layout_y:number|null;qr_token:string;visit_id:string|null;visit_expires_at:string|null}
 type FloorZone={id:number;branch_id:number|null;name:string;color:string;sort_order:number;price_overrides?:Record<number,number>}
@@ -92,6 +94,8 @@ function AppContent(){
    {data.products.map(p=><article className="panel stack" key={p.id}>
     <div className="row"><div><strong>{p.name}</strong><p>{money(p.price_millimes,locale)} · {p.available?t('available'):t('hidden')} · {t(p.station==='bar'?'bar':'kitchen')}</p></div><button className="secondary" onClick={()=>setEdit(p)}>{t('editProduct')}</button></div>
     <ProductOptions productId={p.id} options={p.options??[]} groups={p.option_groups??[]} token={token} onChange={()=>void refresh()}/>
+    <FoodDeclarationsEditor endpoint={`/business/products/${p.id}/food-info`} token={token}
+     foodInformation={p.food_information} allergens={p.allergen_declarations} onSaved={()=>void refresh()}/>
    </article>)}
   </section>
  </div>}

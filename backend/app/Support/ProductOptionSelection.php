@@ -4,6 +4,7 @@ namespace App\Support;
 
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 final class ProductOptionSelection
 {
@@ -14,14 +15,19 @@ final class ProductOptionSelection
         $groups = DB::table('menu_product_option_groups')->where('restaurant_id', $restaurantId)
             ->where('product_id', $productId)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
 
+        $optionColumns = [
+            'option.id', 'option.restaurant_id', 'option.product_id', 'option.group_id',
+            'option.name', 'option.price_delta_millimes', 'option_group.name as group_name',
+        ];
+        foreach (['food_information', 'allergen_declarations'] as $field) {
+            $optionColumns[] = Schema::hasColumn('menu_product_options', $field)
+                ? 'option.'.$field : DB::raw('NULL as '.$field);
+        }
         $selected = $ids === [] ? collect() : DB::table('menu_product_options as option')
             ->leftJoin('menu_product_option_groups as option_group', 'option_group.id', '=', 'option.group_id')
             ->where('option.restaurant_id', $restaurantId)->where('option.product_id', $productId)
             ->where('option.available', true)->whereIn('option.id', $ids)->orderBy('option.id')
-            ->lockForUpdate()->get([
-                'option.id', 'option.restaurant_id', 'option.product_id', 'option.group_id',
-                'option.name', 'option.price_delta_millimes', 'option_group.name as group_name',
-            ]);
+            ->lockForUpdate()->get($optionColumns);
 
         abort_unless($selected->count() === count($ids), 422,
             'Une option est indisponible ou ne correspond pas au produit sélectionné.');

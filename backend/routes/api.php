@@ -121,6 +121,8 @@ Route::middleware(['auth:sanctum','throttle:120,1'])->group(function(){
         Route::get('/branches/{branchId}/products',[RF::class,'branchProducts'])->whereNumber('branchId');
         Route::put('/branches/{branchId}/products/{productId}/override',[RF::class,'saveBranchProductOverride'])->whereNumber('branchId')->whereNumber('productId');
         Route::post('/products/{productId}/options',[RF::class,'createProductOption'])->whereNumber('productId');Route::patch('/product-options/{optionId}',[RF::class,'updateProductOption'])->whereNumber('optionId');
+        Route::patch('/products/{productId}/food-info',[RF::class,'updateProductFoodDeclarations'])->whereNumber('productId');
+        Route::patch('/product-options/{optionId}/food-info',[RF::class,'updateOptionFoodDeclarations'])->whereNumber('optionId');
         Route::post('/products/{productId}/option-groups',[RF::class,'createProductOptionGroup'])->whereNumber('productId');Route::patch('/option-groups/{groupId}',[RF::class,'updateProductOptionGroup'])->whereNumber('groupId');
         Route::post('/tables',[RF::class,'createTable']);Route::post('/tables/{id}/open',[RF::class,'openTable'])->whereNumber('id');Route::post('/tables/{id}/close',[RF::class,'closeTable'])->whereNumber('id');
         Route::post('/tables/{sourceTableId}/transfer',[TableSessions::class,'transfer'])->whereNumber('sourceTableId')->middleware('throttle:20,1');

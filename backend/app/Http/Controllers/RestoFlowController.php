@@ -130,12 +130,17 @@ class RestoFlowController extends Controller {
         $orders = DB::table('restaurant_orders as o')->join('dining_tables as t', 't.id', '=', 'o.table_id')
             ->where('o.restaurant_id', $id)->select('o.id', 'o.status', 'o.total_millimes', 'o.created_at', 't.name as table_name')
             ->orderByDesc('o.id')->limit(100)->get();
+        $itemColumns = ['id', 'order_id', 'product_id', 'name', 'quantity', 'unit_millimes', 'station',
+            'selected_options', Schema::hasColumn('restaurant_order_items', 'food_declarations_snapshot')
+                ? 'food_declarations_snapshot' : DB::raw('NULL as food_declarations_snapshot')];
         $items = DB::table('restaurant_order_items')->whereIn('order_id', $orders->pluck('id'))
-            ->select('id', 'order_id', 'product_id', 'name', 'quantity', 'unit_millimes', 'station', 'selected_options')
+            ->select($itemColumns)
             ->get()->groupBy('order_id');
         foreach ($orders as $order) {
             $order->items = $items->get($order->id, collect())->map(function ($item) {
                 $item->selected_options = $item->selected_options ? json_decode($item->selected_options, true) : [];
+                $item->food_declarations_snapshot = $item->food_declarations_snapshot
+                    ? json_decode($item->food_declarations_snapshot, true, 512, JSON_THROW_ON_ERROR) : null;
                 return $item;
             })->values();
         }
@@ -150,19 +155,96 @@ class RestoFlowController extends Controller {
         $optionQuery = DB::table('menu_product_options')->where('restaurant_id', $restaurantId)
             ->whereIn('product_id', $productIds)->orderBy('id');
         if ($availableOnly) $optionQuery->where('available', true);
-        $options = $optionQuery->get(['id', 'restaurant_id', 'product_id', 'group_id', 'name',
-            'price_delta_millimes', 'available'])->groupBy('product_id');
+        $optionColumns = ['id', 'restaurant_id', 'product_id', 'group_id', 'name',
+            'price_delta_millimes', 'available'];
+        foreach (['food_information', 'allergen_declarations'] as $field) {
+            $optionColumns[] = Schema::hasColumn('menu_product_options', $field)
+                ? $field : DB::raw('NULL as '.$field);
+        }
+        $options = $optionQuery->get($optionColumns)->groupBy('product_id');
         $groups = DB::table('menu_product_option_groups')->where('restaurant_id', $restaurantId)
             ->whereIn('product_id', $productIds)->orderBy('sort_order')->orderBy('id')->get()->groupBy('product_id');
 
         foreach ($products as $product) {
+            $this->decodeFoodDeclarations($product);
             $productOptions = $options->get($product->id, collect())->values();
+            foreach ($productOptions as $option) {
+                $this->decodeFoodDeclarations($option);
+            }
             $product->options = $productOptions;
             $product->option_groups = $groups->get($product->id, collect())->map(function (object $group) use ($productOptions) {
                 $group->options = $productOptions->where('group_id', (int) $group->id)->values();
                 return $group;
             })->values();
         }
+    }
+
+    private function decodeFoodDeclarations(object $record): void
+    {
+        foreach (['food_information', 'allergen_declarations'] as $field) {
+            $record->{$field} = is_string($record->{$field} ?? null)
+                ? json_decode($record->{$field}, true, 512, JSON_THROW_ON_ERROR)
+                : ($record->{$field} ?? null);
+        }
+    }
+
+    private function foodDeclarationData(Request $request): array
+    {
+        $data = $request->validate([
+            'food_information' => 'required|array:fr,en,ar',
+            'food_information.fr' => 'nullable|string|max:1000',
+            'food_information.en' => 'nullable|string|max:1000',
+            'food_information.ar' => 'nullable|string|max:1000',
+            'allergen_declarations' => 'required|array:fr,en,ar',
+            'allergen_declarations.fr' => 'nullable|string|max:1000',
+            'allergen_declarations.en' => 'nullable|string|max:1000',
+            'allergen_declarations.ar' => 'nullable|string|max:1000',
+        ]);
+
+        foreach (['food_information', 'allergen_declarations'] as $field) {
+            $data[$field] = json_encode(array_map(
+                static fn (?string $value): ?string => $value === null || trim($value) === '' ? null : trim($value),
+                $data[$field],
+            ), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        }
+
+        return $data;
+    }
+
+    public function updateProductFoodDeclarations(Request $request, int $productId)
+    {
+        $restaurantId = $this->tenant($request);
+        abort_unless(Schema::hasColumn('menu_products', 'food_information')
+            && Schema::hasColumn('menu_products', 'allergen_declarations'), 503,
+            'La migration des informations alimentaires n’est pas encore installée.');
+        $data = $this->foodDeclarationData($request);
+        DB::transaction(function () use ($restaurantId, $productId, $data): void {
+            $product = DB::table('menu_products')->where('restaurant_id', $restaurantId)
+                ->where('id', $productId)->lockForUpdate()->first();
+            abort_unless($product, 404);
+            DB::table('menu_products')->where('restaurant_id', $restaurantId)->where('id', $productId)
+                ->update($data + ['updated_at' => now()]);
+        });
+
+        return response()->noContent();
+    }
+
+    public function updateOptionFoodDeclarations(Request $request, int $optionId)
+    {
+        $restaurantId = $this->tenant($request);
+        abort_unless(Schema::hasColumn('menu_product_options', 'food_information')
+            && Schema::hasColumn('menu_product_options', 'allergen_declarations'), 503,
+            'La migration des informations alimentaires n’est pas encore installée.');
+        $data = $this->foodDeclarationData($request);
+        DB::transaction(function () use ($restaurantId, $optionId, $data): void {
+            $option = DB::table('menu_product_options')->where('restaurant_id', $restaurantId)
+                ->where('id', $optionId)->lockForUpdate()->first();
+            abort_unless($option, 404);
+            DB::table('menu_product_options')->where('restaurant_id', $restaurantId)->where('id', $optionId)
+                ->update($data + ['updated_at' => now()]);
+        });
+
+        return response()->noContent();
     }
 
     private function optionGroupData(Request $request, int $restaurantId, int $productId, ?int $ignoreId = null): array
@@ -640,8 +722,13 @@ class RestoFlowController extends Controller {
             abort_unless(DB::table('restaurant_branches')->where('restaurant_id', $restaurant->id)
                 ->where('id', $table->branch_id)->where('active', true)->exists(), 404);
         }
+        $productColumns = ['id', 'name', 'category_id', 'description', 'price_millimes', 'available'];
+        foreach (['food_information', 'allergen_declarations'] as $field) {
+            $productColumns[] = Schema::hasColumn('menu_products', $field)
+                ? $field : DB::raw('NULL as '.$field);
+        }
         $products = DB::table('menu_products')->where('restaurant_id', $restaurant->id)
-            ->select('id', 'name', 'category_id', 'description', 'price_millimes', 'available')->get();
+            ->select($productColumns)->get();
         $products = BranchProductCustomization::apply(
             $products, $table->branch_id === null ? null : (int) $table->branch_id
         )->filter(static fn (object $product): bool => (bool) $product->available)->values();
@@ -652,6 +739,13 @@ class RestoFlowController extends Controller {
             'table' => ['name' => $table->name, 'open' => $this->isOpen($table)],
             'categories' => DB::table('menu_categories')->where('restaurant_id', $restaurant->id)->select('id', 'name')->get(),
             'products' => $products];
+    }
+
+    private function decodeDeclarationValue(mixed $value): ?array
+    {
+        if ($value === null || $value === '') return null;
+        if (is_array($value)) return $value;
+        return json_decode((string) $value, true, 512, JSON_THROW_ON_ERROR);
     }
 
     public function placeOrder(Request $r, string $token)
@@ -700,12 +794,26 @@ class RestoFlowController extends Controller {
                 $total += $unit * $item['quantity'];
                 $orderItems[] = ['product_id' => $product->id, 'name' => $product->name,
                     'unit_millimes' => $unit, 'quantity' => $item['quantity'], 'station' => $product->station,
-                    'prep_status' => 'pending', 'selected_options' => $selected->map(function ($option): array {
+                    'prep_status' => 'pending',
+                    'selected_options' => $selected->map(function ($option): array {
                         $snapshot = ['id' => (int) $option->id, 'name' => $option->name,
                             'price_delta_millimes' => (int) $option->price_delta_millimes];
                         if ($option->group_name !== null) $snapshot['group_name'] = $option->group_name;
                         return $snapshot;
                     })->values()->toJson()];
+                if (Schema::hasColumn('restaurant_order_items', 'food_declarations_snapshot')) {
+                    $orderItems[array_key_last($orderItems)]['food_declarations_snapshot'] = json_encode([
+                        'product' => [
+                            'food_information' => $this->decodeDeclarationValue($product->food_information ?? null),
+                            'allergen_declarations' => $this->decodeDeclarationValue($product->allergen_declarations ?? null),
+                        ],
+                        'options' => $selected->map(fn ($option): array => [
+                            'id' => (int) $option->id,
+                            'food_information' => $this->decodeDeclarationValue($option->food_information ?? null),
+                            'allergen_declarations' => $this->decodeDeclarationValue($option->allergen_declarations ?? null),
+                        ])->values()->all(),
+                    ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+                }
             }
             $status = $restaurant->auto_accept ? 'accepted' : 'pending';
             $id = DB::table('restaurant_orders')->insertGetId([
