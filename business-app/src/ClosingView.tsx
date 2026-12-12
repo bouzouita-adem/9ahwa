@@ -40,7 +40,7 @@ function exportCsv(result:Result,t:Translator){
  const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8;'}))
  const link=document.createElement('a');link.href=url;link.download=`restoflow-closing-${r.business_date}.csv`;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)
 }
-export default function ClosingView({token}:{token:string}){
+export default function ClosingView({token,readOnly=false}:{token:string;readOnly?:boolean}){
  const {locale,t}=useBusinessLocale()
  const fmt=(amount:number)=>money(amount,locale)
  const [result,setResult]=useState<Result|null>(null)
@@ -106,7 +106,7 @@ export default function ClosingView({token}:{token:string}){
     <input id="rf-business-date" type="date" value={date} onChange={e=>setDate(e.target.value)} required style={{maxWidth:220}}/>
     <button disabled={busy||!date}>{t('showDay')}</button>
    </form>
-   {result?.cutoff_editable&&<form className="row" onSubmit={e=>void saveCutoff(e)}>
+   {!readOnly&&result?.cutoff_editable&&<form className="row" onSubmit={e=>void saveCutoff(e)}>
     <label htmlFor="rf-cutoff">{t('dayEnd')}</label>
     <input id="rf-cutoff" type="time" value={cutoff} onChange={e=>setCutoff(e.target.value)} required style={{maxWidth:150}}/>
     <button className="secondary" disabled={busy}>{t('saveSchedule')}</button>
@@ -140,7 +140,7 @@ export default function ClosingView({token}:{token:string}){
    <button className="secondary" disabled={busy} onClick={()=>exportCsv(result,t)}>{t('exportCsv')}</button>
    <button className="secondary" disabled={busy} onClick={()=>window.print()}>{t('printPdf')}</button>
   </div>}
-  {canClose&&<section className="panel rf-no-print">
+  {!readOnly&&canClose&&<section className="panel rf-no-print">
    <h2>{t('validateClose')}</h2>
    <p>{t('closeInstructions')}</p>
    <form className="stack" onSubmit={e=>void close(e)}>

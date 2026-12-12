@@ -19,6 +19,7 @@ use App\Http\Controllers\SyncEnrollmentController as SyncEnrollment;
 use App\Http\Controllers\SyncCloudController as SyncCloud;
 use App\Http\Controllers\SyncFinancialController as SyncFinancial;
 use App\Http\Controllers\BillingWebhookController as BillingWebhook;
+use App\Http\Controllers\SaasLicenseController as SaasLicense;
 Route::get('/health',fn()=>['status'=>'ok','service'=>'restoflow-v3']);
 // Public endpoint, but only explicitly registered provider adapters may accept events.
 Route::post('/billing/webhooks/{provider}', [BillingWebhook::class, 'receive'])
@@ -27,6 +28,8 @@ Route::post('/billing/webhooks/{provider}', [BillingWebhook::class, 'receive'])
 Route::post('/sync/v1/events',[Sync::class,'ingest'])->middleware('throttle:sync-ingest');
 Route::post('/sync/v1/financial-events',[SyncFinancial::class,'ingest'])->middleware('throttle:sync-ingest');
 Route::post('/sync/v1/financial-watermarks',[SyncFinancial::class,'reportWatermark'])->middleware('throttle:sync-ingest');
+Route::post('/sync/v1/license/grant',[SaasLicense::class,'issue'])->middleware('throttle:sync-ingest');
+Route::post('/sync/v1/license/apply',[SaasLicense::class,'apply'])->middleware('throttle:sync-ingest');
 Route::post('/sync/v1/keys',[SyncCloud::class,'installKeyRing'])->middleware('throttle:sync-ingest');
 Route::post('/sync/v1/devices/{installationUuid}/revoke',[SyncCloud::class,'revokeInstallation'])
     ->whereUuid('installationUuid')->middleware('throttle:sync-ingest');

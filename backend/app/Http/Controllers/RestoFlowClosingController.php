@@ -16,7 +16,7 @@ final class RestoFlowClosingController extends Controller
     {
         $user = $request->user();
         abort_unless($user && $user->restaurant_id && $user->is_active
-            && $user->role === 'owner' && $user->tokenCan('business'), 403);
+            && in_array($user->role, ['owner', 'accountant'], true) && $user->tokenCan('business'), 403);
         $restaurant = (int) $user->restaurant_id;
         abort_unless(DB::table('restaurants')->where('id', $restaurant)
             ->where('active', true)->exists(), 403);
@@ -84,6 +84,7 @@ final class RestoFlowClosingController extends Controller
     public function updateCutoff(Request $request)
     {
         [$restaurant, $user] = $this->identity($request);
+        abort_unless($user->role === 'owner', 403);
         $data = $request->validate([
             'cutoff_time' => ['required', 'string', 'regex:/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/'],
         ]);
@@ -115,6 +116,7 @@ final class RestoFlowClosingController extends Controller
     public function close(Request $request)
     {
         [$restaurant, $user] = $this->identity($request);
+        abort_unless($user->role === 'owner', 403);
         $data = $request->validate([
             'business_date' => 'required|date_format:Y-m-d',
             'request_id' => 'required|uuid',

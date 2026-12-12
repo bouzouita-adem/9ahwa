@@ -11,7 +11,7 @@ final class FinancialAuditController extends Controller
     {
         $user = $request->user();
         abort_unless($user && $user->restaurant_id && $user->is_active
-            && $user->tokenCan('business') && in_array($user->role, ['owner', 'manager'], true), 403);
+            && $user->tokenCan('business') && in_array($user->role, ['owner', 'manager', 'accountant'], true), 403);
         $restaurant = (int) $user->restaurant_id;
         abort_unless(DB::table('restaurants')->where('id', $restaurant)->where('active', true)->exists(), 403);
 

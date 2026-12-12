@@ -4,11 +4,13 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use App\Support\SaasEntitlements;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -17,6 +19,9 @@ class SaaSAdminTest extends TestCase
     private const DEMO_PASSWORD_FIXTURE = 'Synthetic-demo-seed-password-42!';
 
     private string $demoSeederOutput;
+
+    /** @var list<string> */
+    private array $licenseKeyFiles = [];
 
     protected function setUp(): void
     {
@@ -64,6 +69,9 @@ class SaaSAdminTest extends TestCase
     {
         $this->assertStringNotContainsString(self::DEMO_PASSWORD_FIXTURE, $this->demoSeederOutput);
         $this->assertStringNotContainsString('Password:', $this->demoSeederOutput);
+        $this->assertNotNull(DB::table('restaurants')->where('slug', 'moka')->value('sync_uuid'));
+        $this->assertNotNull(DB::table('menu_products')->where('restaurant_id',
+            DB::table('restaurants')->where('slug', 'moka')->value('id'))->value('sync_uuid'));
 
         $ownerPasswordHash = DB::table('users')->where('email', 'moka@restoflow.test')->value('password');
         $this->assertIsString($ownerPasswordHash);
@@ -80,6 +88,96 @@ class SaaSAdminTest extends TestCase
         Auth::forgetGuards();
 
         return $this->withToken($user->createToken('saas-test', [$ability])->plainTextToken);
+    }
+
+    protected function tearDown(): void
+    {
+        foreach ($this->licenseKeyFiles as $path) {
+            if (is_file($path)) {
+                unlink($path);
+            }
+        }
+        parent::tearDown();
+    }
+
+    /** @return array{private_key_path: string, new_private_key_path: string, old_key_id: string, new_key_id: string} */
+    private function configureOfflineLicenseKeys(): array
+    {
+        $keyFiles = [];
+        $createPair = function (string $prefix) use (&$keyFiles): array {
+            $keyPair = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048]);
+            $this->assertNotFalse($keyPair);
+            $privatePem = '';
+            $this->assertTrue(openssl_pkey_export($keyPair, $privatePem));
+            $details = openssl_pkey_get_details($keyPair);
+            $this->assertIsArray($details);
+            $privatePath = tempnam(sys_get_temp_dir(), 'rf-license-'.$prefix.'-private-');
+            $publicPath = tempnam(sys_get_temp_dir(), 'rf-license-'.$prefix.'-public-');
+            $this->assertNotFalse($privatePath);
+            $this->assertNotFalse($publicPath);
+            file_put_contents($privatePath, $privatePem);
+            file_put_contents($publicPath, $details['key']);
+            unset($privatePem);
+            $keyFiles[] = $privatePath;
+            $keyFiles[] = $publicPath;
+
+            return ['private' => $privatePath, 'public' => $publicPath];
+        };
+        $oldKey = $createPair('old');
+        $newKey = $createPair('new');
+        $this->licenseKeyFiles = $keyFiles;
+        $oldKeyId = 'synthetic-old-key';
+        $newKeyId = 'synthetic-new-key';
+        config(['saas.license' => [
+            'mode' => 'signed_grant', 'issuer_id' => (string) Str::uuid(),
+            'active_key_id' => $oldKeyId, 'signing_private_key_path' => $oldKey['private'],
+            'verification_keys' => [$oldKeyId => $oldKey['public'], $newKeyId => $newKey['public']],
+            'max_grant_days' => 7, 'clock_skew_seconds' => 120,
+        ]]);
+
+        return ['private_key_path' => $oldKey['private'], 'new_private_key_path' => $newKey['private'],
+            'old_key_id' => $oldKeyId, 'new_key_id' => $newKeyId];
+    }
+
+    /** @return array{branch_id: int, installation_uuid: string, device_uuid: string, device_token: string} */
+    private function enrolledSyntheticDevice(User $owner, string $cloudUrl = 'https://sync.example.test'): array
+    {
+        $restaurant = DB::table('restaurants')->where('id', $owner->restaurant_id)->firstOrFail();
+        $branchId = (int) DB::table('restaurant_branches')->insertGetId([
+            'restaurant_id' => $restaurant->id, 'name' => 'Synthetic license branch', 'active' => true,
+            'sync_uuid' => (string) Str::uuid(), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $installationUuid = (string) Str::uuid();
+        $deviceUuid = (string) Str::uuid();
+        $deviceToken = bin2hex(random_bytes(32));
+        DB::table('sync_devices')->insert([
+            'device_uuid' => $deviceUuid, 'restaurant_id' => $restaurant->id, 'branch_id' => $branchId,
+            'authority_branch_id' => null, 'created_by' => $owner->id, 'token_hash' => hash('sha256', $deviceToken),
+            'status' => 'active', 'last_seen_at' => null, 'installation_uuid' => $installationUuid,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        DB::table('sync_installation_secrets')->insert([
+            'branch_id' => $branchId, 'installation_uuid' => $installationUuid, 'cloud_url' => $cloudUrl,
+            'device_token_ciphertext' => Crypt::encryptString($deviceToken),
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        return ['branch_id' => $branchId, 'installation_uuid' => $installationUuid,
+            'device_uuid' => $deviceUuid, 'device_token' => $deviceToken];
+    }
+
+    private function setSyntheticSubscription(User $owner, array $features, string $status = 'active'): void
+    {
+        $planId = (int) DB::table('subscription_plans')->where('slug', 'basic')->value('id');
+        DB::table('subscription_plans')->where('id', $planId)->update([
+            'feature_flags' => json_encode($features, JSON_THROW_ON_ERROR),
+        ]);
+        DB::table('restaurant_subscriptions')->insert([
+            'restaurant_id' => $owner->restaurant_id, 'plan_id' => $planId, 'status' => $status,
+            'trial_ends_at' => null, 'period_starts_at' => now()->subDay(), 'period_ends_at' => now()->addDays(12),
+            'feature_overrides' => json_encode([], JSON_THROW_ON_ERROR), 'created_by' => $owner->id,
+            'updated_by' => $owner->id, 'created_at' => now(), 'updated_at' => now(),
+        ]);
     }
 
     public function test_only_active_super_admin_can_manage_plan_catalog(): void
@@ -161,19 +259,304 @@ class SaaSAdminTest extends TestCase
         ]);
     }
 
-    public function test_accountant_role_is_denied_by_default_until_a_read_only_policy_exists(): void
+    public function test_accountant_has_tenant_scoped_read_only_financial_access(): void
     {
         $owner = $this->user('moka@restoflow.test');
-        $accountant = User::create([
+        $romaOwner = $this->user('roma@restoflow.test');
+        $accountant = User::query()->forceCreate([
             'name' => 'Synthetic accountant', 'email' => 'accountant@example.test',
             'password' => Hash::make('Synthetic-accountant-password-83!'),
             'role' => 'accountant', 'restaurant_id' => $owner->restaurant_id, 'is_active' => true,
         ]);
+        \App\Support\FinancialAudit::record((int) $owner->restaurant_id, $owner, 'employee_role_changed',
+            subjectType: 'user', subjectId: (int) $accountant->id, details: ['to_role' => 'accountant']);
+        \App\Support\FinancialAudit::record((int) $romaOwner->restaurant_id, $romaOwner, 'employee_role_changed',
+            subjectType: 'user', subjectId: (int) $romaOwner->id, details: ['to_role' => 'cashier']);
 
         $this->postJson('/api/login/business', [
             'email' => $accountant->email, 'password' => 'Synthetic-accountant-password-83!',
-        ])->assertUnprocessable()->assertJsonValidationErrors('email');
-        $this->assertSame(0, $accountant->tokens()->count());
+        ])->assertOk()->assertJsonPath('user.role', 'accountant');
+        $this->as($accountant, 'business')->getJson('/api/business/audit')->assertOk()
+            ->assertJsonCount(1, 'data')->assertJsonPath('data.0.event_type', 'employee_role_changed');
+        $this->getJson('/api/business/closing/preview')->assertOk();
+        $this->getJson('/api/business/closing/history')->assertOk()->assertExactJson([]);
+
+        $this->getJson('/api/business/operations')->assertForbidden();
+        $this->getJson('/api/business/cash/overview')->assertForbidden();
+        $this->postJson('/api/business/cash/movements', [])->assertForbidden();
+        $this->patchJson('/api/business/closing/settings', ['cutoff_time' => '05:00'])->assertForbidden();
+        $this->postJson('/api/business/closing', [])->assertForbidden();
+        $this->postJson('/api/business/operations/tables/1/payments', [])->assertForbidden();
+        $this->postJson('/api/business/printing/printers', [])->assertForbidden();
+    }
+
+    public function test_owner_can_create_and_manage_accountant_without_granting_operational_permissions(): void
+    {
+        $owner = $this->user('moka@restoflow.test');
+        $this->as($owner, 'business')->postJson('/api/business/employees', [
+            'name' => 'Synthetic accountant', 'email' => 'created-accountant@example.test',
+            'password' => 'Synthetic-accountant-create-83!', 'role' => 'accountant',
+        ])->assertCreated();
+        $employee = User::where('email', 'created-accountant@example.test')->firstOrFail();
+        $this->assertSame('accountant', $employee->role);
+        $this->assertTrue(Hash::check('Synthetic-accountant-create-83!', $employee->password));
+
+        $this->patchJson('/api/business/employees/'.$employee->id, ['role' => 'cashier'])->assertNoContent();
+        $this->assertDatabaseMissing('personal_access_tokens', ['tokenable_id' => $employee->id]);
+        $this->assertSame('cashier', $employee->fresh()->role);
+    }
+
+    public function test_past_due_grace_is_configurable_bounded_and_never_applies_to_suspended_subscriptions(): void
+    {
+        config(['saas.lifecycle.grace_days' => 3]);
+        $admin = $this->user('admin@restoflow.test');
+        $owner = $this->user('moka@restoflow.test');
+        $restaurantId = (int) $owner->restaurant_id;
+        $planId = (int) DB::table('subscription_plans')->where('slug', 'basic')->value('id');
+        DB::table('subscription_plans')->where('id', $planId)->update([
+            'feature_flags' => json_encode(['thermal_printing' => true], JSON_THROW_ON_ERROR),
+        ]);
+        DB::table('restaurant_subscriptions')->insert([
+            'restaurant_id' => $restaurantId, 'plan_id' => $planId, 'status' => 'past_due',
+            'period_starts_at' => now()->subMonth(), 'period_ends_at' => now()->subDays(2),
+            'feature_overrides' => json_encode([], JSON_THROW_ON_ERROR), 'created_by' => $admin->id,
+            'updated_by' => $admin->id, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->as($owner, 'business')->getJson('/api/business/printing')->assertOk();
+
+        DB::table('restaurant_subscriptions')->where('restaurant_id', $restaurantId)
+            ->update(['period_ends_at' => now()->subDays(4)]);
+        $this->getJson('/api/business/printing')->assertForbidden();
+
+        DB::table('restaurant_subscriptions')->where('restaurant_id', $restaurantId)
+            ->update(['status' => 'suspended', 'period_ends_at' => now()->subDays(1)]);
+        $this->getJson('/api/business/printing')->assertForbidden();
+    }
+
+    public function test_expiry_command_respects_configured_past_due_grace_and_audits_transition(): void
+    {
+        config(['saas.lifecycle.grace_days' => 3]);
+        $admin = $this->user('admin@restoflow.test');
+        $mokaId = (int) DB::table('restaurants')->where('slug', 'moka')->value('id');
+        $romaId = (int) DB::table('restaurants')->where('slug', 'roma')->value('id');
+        $planId = (int) DB::table('subscription_plans')->where('slug', 'basic')->value('id');
+        foreach ([[$mokaId, 5], [$romaId, 2]] as [$restaurantId, $daysPastEnd]) {
+            DB::table('restaurant_subscriptions')->insert([
+                'restaurant_id' => $restaurantId, 'plan_id' => $planId, 'status' => 'past_due',
+                'period_starts_at' => now()->subMonth(), 'period_ends_at' => now()->subDays($daysPastEnd),
+                'feature_overrides' => json_encode([], JSON_THROW_ON_ERROR), 'created_by' => $admin->id,
+                'updated_by' => $admin->id, 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+
+        Artisan::call('subscriptions:expire');
+
+        $this->assertSame('expired', DB::table('restaurant_subscriptions')->where('restaurant_id', $mokaId)->value('status'));
+        $this->assertSame('past_due', DB::table('restaurant_subscriptions')->where('restaurant_id', $romaId)->value('status'));
+        $this->assertDatabaseHas('saas_admin_events', [
+            'restaurant_id' => $mokaId, 'event_type' => 'subscription_expired',
+        ]);
+    }
+
+    public function test_signed_offline_grants_are_scoped_encrypted_idempotent_and_survive_key_rotation(): void
+    {
+        $keys = $this->configureOfflineLicenseKeys();
+        $owner = $this->user('moka@restoflow.test');
+        $deviceData = $this->enrolledSyntheticDevice($owner);
+        $this->setSyntheticSubscription($owner, ['thermal_printing' => true, 'multi_branch' => false]);
+        config(['pack08.installation_role' => 'cloud']);
+        $device = DB::table('sync_devices')->where('installation_uuid', $deviceData['installation_uuid'])->firstOrFail();
+        $requestId = (string) Str::uuid();
+
+        $issued = $this->withToken($deviceData['device_token'])->postJson('/api/sync/v1/license/grant', [
+            'request_id' => $requestId,
+        ]);
+        $this->assertSame(201, $issued->status());
+        $this->assertStringContainsString('no-store', $issued->headers->get('Cache-Control'));
+        $grantToken = $issued->json('grant');
+        $this->assertIsString($grantToken);
+        $claims = app(\App\Support\OfflineLicenseGrant::class)->verify($grantToken, [
+            'restaurant_uuid' => (string) DB::table('restaurants')->where('id', $owner->restaurant_id)->value('sync_uuid'),
+            'branch_uuid' => DB::table('restaurant_branches')->where('id', $deviceData['branch_id'])->value('sync_uuid'),
+            'installation_uuid' => $deviceData['installation_uuid'], 'device_uuid' => $deviceData['device_uuid'],
+        ]);
+        $this->assertNotNull($claims);
+        $this->assertTrue($claims['features']['thermal_printing']);
+        $this->assertFalse($claims['features']['multi_branch']);
+        $this->assertLessThanOrEqual(7, now()->diffInDays(CarbonImmutable::createFromTimestamp($claims['exp']), false));
+        $this->assertDatabaseHas('saas_offline_license_grants', [
+            'grant_uuid' => $issued->json('grant_uuid'), 'installation_uuid' => $deviceData['installation_uuid'],
+        ]);
+        $stored = DB::table('saas_offline_license_grants')->where('grant_uuid', $issued->json('grant_uuid'))->firstOrFail();
+        $this->assertFalse(hash_equals($grantToken, $stored->token_ciphertext));
+        $audit = DB::table('saas_admin_events')->where('event_type', 'offline_license_issued')->firstOrFail();
+        $auditState = json_decode($audit->after_state, true, 16, JSON_THROW_ON_ERROR);
+        $this->assertArrayNotHasKey('grant', $auditState);
+        $this->assertArrayNotHasKey('device_token', $auditState);
+
+        $duplicate = $this->withToken($deviceData['device_token'])->postJson('/api/sync/v1/license/grant', [
+            'request_id' => $requestId,
+        ])->assertOk()->assertJsonPath('duplicate', true);
+        $duplicateGrant = $duplicate->json('grant');
+        $this->assertIsString($duplicateGrant);
+        $this->assertSame(hash('sha256', $grantToken), hash('sha256', $duplicateGrant));
+
+        config(['pack08.installation_role' => 'branch']);
+        $this->withToken($deviceData['device_token'])->postJson('/api/sync/v1/license/apply', [
+            'request_id' => $requestId, 'grant' => $grantToken,
+        ])->assertCreated()->assertJsonPath('duplicate', false);
+        $this->assertDatabaseCount('saas_offline_license_grants', 2);
+        $this->assertDatabaseHas('saas_offline_license_grants', [
+            'grant_uuid' => $issued->json('grant_uuid'), 'record_type' => 'installed',
+        ]);
+        $this->assertDatabaseHas('saas_admin_events', ['event_type' => 'offline_license_installed']);
+        $this->withToken($deviceData['device_token'])->postJson('/api/sync/v1/license/apply', [
+            'request_id' => $requestId, 'grant' => $grantToken,
+        ])->assertOk()->assertJsonPath('duplicate', true);
+        $this->as($owner, 'business')->getJson('/api/business/printing')->assertOk();
+
+        config(['pack08.installation_role' => 'cloud',
+            'saas.license.active_key_id' => $keys['new_key_id'],
+            'saas.license.signing_private_key_path' => $keys['new_private_key_path']]);
+        $rotatedRequestId = (string) Str::uuid();
+        $rotated = $this->withToken($deviceData['device_token'])->postJson('/api/sync/v1/license/grant', [
+            'request_id' => $rotatedRequestId,
+        ])->assertCreated();
+        $rotatedClaims = app(\App\Support\OfflineLicenseGrant::class)->verify($rotated->json('grant'), [
+            'installation_uuid' => $deviceData['installation_uuid'],
+        ]);
+        $this->assertNotNull($rotatedClaims);
+        $this->assertSame($rotated->json('grant_uuid'), $rotatedClaims['jti']);
+        $this->assertCount(2, config('saas.license.verification_keys'));
+        $rotationEvent = DB::table('saas_admin_events')->where('event_type', 'offline_license_key_rotated')->firstOrFail();
+        $rotationState = json_decode($rotationEvent->after_state, true, 16, JSON_THROW_ON_ERROR);
+        $this->assertSame($keys['new_key_id'], $rotationState['key_id']);
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $rotationState['public_key_fingerprint']);
+    }
+
+    public function test_offline_license_signing_fails_closed_when_active_public_key_does_not_match(): void
+    {
+        $keys = $this->configureOfflineLicenseKeys();
+        $owner = $this->user('moka@restoflow.test');
+        $deviceData = $this->enrolledSyntheticDevice($owner);
+        $this->setSyntheticSubscription($owner, ['thermal_printing' => true]);
+        config(['pack08.installation_role' => 'cloud',
+            'saas.license.active_key_id' => $keys['old_key_id'],
+            'saas.license.signing_private_key_path' => $keys['new_private_key_path']]);
+
+        $this->withToken($deviceData['device_token'])->postJson('/api/sync/v1/license/grant', [
+            'request_id' => (string) Str::uuid(),
+        ])->assertStatus(503);
+
+        $this->assertDatabaseCount('saas_offline_license_grants', 0);
+        $this->assertDatabaseCount('saas_license_signing_keys', 0);
+        $this->assertDatabaseMissing('saas_admin_events', ['event_type' => 'offline_license_issued']);
+    }
+
+    public function test_offline_license_issue_and_install_roll_back_when_audit_insertion_fails(): void
+    {
+        $this->configureOfflineLicenseKeys();
+        $owner = $this->user('moka@restoflow.test');
+        $deviceData = $this->enrolledSyntheticDevice($owner);
+        $this->setSyntheticSubscription($owner, ['thermal_printing' => true]);
+        DB::unprepared("CREATE TRIGGER fail_license_audit BEFORE INSERT ON saas_admin_events BEGIN SELECT RAISE(ABORT, 'synthetic audit failure'); END");
+
+        config(['pack08.installation_role' => 'cloud']);
+        $requestId = (string) Str::uuid();
+        $this->withToken($deviceData['device_token'])->postJson('/api/sync/v1/license/grant', [
+            'request_id' => $requestId,
+        ])->assertStatus(500);
+        $this->assertDatabaseCount('saas_offline_license_grants', 0);
+        $this->assertDatabaseCount('saas_license_signing_keys', 0);
+        DB::unprepared('DROP TRIGGER fail_license_audit');
+
+        $issued = $this->withToken($deviceData['device_token'])->postJson('/api/sync/v1/license/grant', [
+            'request_id' => $requestId,
+        ])->assertCreated();
+        config(['pack08.installation_role' => 'branch']);
+        DB::unprepared("CREATE TRIGGER fail_license_audit BEFORE INSERT ON saas_admin_events BEGIN SELECT RAISE(ABORT, 'synthetic audit failure'); END");
+        $this->withToken($deviceData['device_token'])->postJson('/api/sync/v1/license/apply', [
+            'request_id' => $requestId, 'grant' => $issued->json('grant'),
+        ])->assertStatus(500);
+        $this->assertDatabaseCount('saas_offline_license_grants', 1);
+        $this->assertDatabaseHas('saas_offline_license_grants', [
+            'grant_uuid' => $issued->json('grant_uuid'), 'record_type' => 'issued',
+        ]);
+        $this->assertDatabaseMissing('saas_offline_license_grants', [
+            'grant_uuid' => $issued->json('grant_uuid'), 'record_type' => 'installed',
+        ]);
+        DB::unprepared('DROP TRIGGER fail_license_audit');
+    }
+
+    public function test_offline_license_rejects_tampered_expired_and_cross_installation_grants(): void
+    {
+        $this->configureOfflineLicenseKeys();
+        $owner = $this->user('moka@restoflow.test');
+        $mokaDevice = $this->enrolledSyntheticDevice($owner);
+        $this->setSyntheticSubscription($owner, ['thermal_printing' => true]);
+        config(['pack08.installation_role' => 'cloud']);
+        $requestId = (string) Str::uuid();
+        $issued = $this->withToken($mokaDevice['device_token'])->postJson('/api/sync/v1/license/grant', [
+            'request_id' => $requestId,
+        ]);
+        $this->assertSame(201, $issued->status());
+        $token = $issued->json('grant');
+        $tokenParts = explode('.', $token);
+        $firstSignatureCharacter = $tokenParts[2][0];
+        $tokenParts[2] = ($firstSignatureCharacter === 'A' ? 'B' : 'A').substr($tokenParts[2], 1);
+        $tampered = implode('.', $tokenParts);
+        $this->assertNull(app(\App\Support\OfflineLicenseGrant::class)->verify($tampered));
+
+        // Change only unused base64url pad bits; equivalent decoded bytes must not create token aliases.
+        $parts = explode('.', $token);
+        $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+        $lastIndex = strpos($alphabet, substr($parts[2], -1));
+        $this->assertNotFalse($lastIndex);
+        $parts[2] = substr($parts[2], 0, -1).$alphabet[$lastIndex + 1];
+        $this->assertNull(app(\App\Support\OfflineLicenseGrant::class)->verify(implode('.', $parts)));
+
+        $roma = $this->user('roma@restoflow.test');
+        $romaDevice = $this->enrolledSyntheticDevice($roma);
+        config(['pack08.installation_role' => 'branch']);
+        $this->withToken($romaDevice['device_token'])->postJson('/api/sync/v1/license/apply', [
+            'request_id' => (string) Str::uuid(), 'grant' => $token,
+        ])->assertForbidden();
+        $this->assertDatabaseMissing('saas_offline_license_grants', [
+            'installation_uuid' => $romaDevice['installation_uuid'],
+        ]);
+
+        config(['pack08.installation_role' => 'cloud']);
+        $now = now()->timestamp;
+        $expired = app(\App\Support\OfflineLicenseGrant::class)->issue([
+            'iss' => config('saas.license.issuer_id'), 'aud' => 'restoflow-branch', 'jti' => (string) Str::uuid(),
+            'restaurant_uuid' => (string) DB::table('restaurants')->where('id', $owner->restaurant_id)->value('sync_uuid'),
+            'branch_uuid' => DB::table('restaurant_branches')->where('id', $mokaDevice['branch_id'])->value('sync_uuid'),
+            'installation_uuid' => $mokaDevice['installation_uuid'], 'device_uuid' => $mokaDevice['device_uuid'],
+            'plan_slug' => 'basic', 'features' => ['thermal_printing' => true],
+            'iat' => $now - 7200, 'nbf' => $now - 7200, 'exp' => $now - 3600,
+        ]);
+        $this->assertNull(app(\App\Support\OfflineLicenseGrant::class)->verify($expired));
+    }
+
+    public function test_offline_license_refresh_failure_is_redacted_and_retried_after_backoff(): void
+    {
+        config(['saas.license.mode' => 'signed_grant', 'pack08.installation_role' => 'branch',
+            'pack08.sync_cloud_url' => 'https://sync.example.test']);
+        $owner = $this->user('moka@restoflow.test');
+        $this->enrolledSyntheticDevice($owner);
+        \Illuminate\Support\Facades\Http::fake(['https://sync.example.test/*' =>
+            \Illuminate\Support\Facades\Http::response('sensitive upstream body', 503)]);
+
+        $result = app(\App\Support\SaasLicenseRefresh::class)->run();
+
+        $this->assertSame(['sent' => 1, 'refreshed' => 0, 'retried' => 1, 'failed' => 1], $result);
+        $state = DB::table('saas_license_refresh_states')->firstOrFail();
+        $this->assertSame('remote_unavailable', $state->last_error_code);
+        $this->assertGreaterThan(0, (int) $state->attempts);
+        $this->assertNotNull($state->next_attempt_at);
+        $this->assertNull($state->locked_until);
+        $this->assertStringNotContainsString('sensitive upstream body', json_encode($state, JSON_THROW_ON_ERROR));
+        $this->assertSame(0, DB::table('saas_offline_license_grants')->count());
     }
 
     public function test_subscription_update_is_idempotent_audited_and_enforces_feature_flags(): void

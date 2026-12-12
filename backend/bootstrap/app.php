@@ -14,8 +14,12 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
     )
+    ->withCommands()
     ->withSchedule(function (Schedule $schedule): void {
         if (config('pack08.installation_role') === 'branch') {
+            if (config('saas.license.mode') === 'signed_grant') {
+                $schedule->command('saas:licenses:refresh --limit=50')->everySixHours()->withoutOverlapping();
+            }
             $alertEmail = config('pack08.alert_email');
             $syncRetry = $schedule->command('pack08:sync-dispatch-all --limit=50')
                 ->everyMinute()

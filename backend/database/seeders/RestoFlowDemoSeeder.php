@@ -23,10 +23,17 @@ class RestoFlowDemoSeeder extends Seeder
             foreach (['moka' => 'Moka Café', 'roma' => 'Roma Pizza'] as $slug => $name) {
                 $id = DB::table('restaurants')->where('slug', $slug)->value('id');
                 if (! $id) {
-                    $id = DB::table('restaurants')->insertGetId(['slug' => $slug, 'name' => $name, 'created_at' => now(), 'updated_at' => now()]);
+                    $id = DB::table('restaurants')->insertGetId([
+                        'slug' => $slug, 'name' => $name, 'sync_uuid' => (string) Str::uuid(),
+                        'created_at' => now(), 'updated_at' => now(),
+                    ]);
                     $cat = DB::table('menu_categories')->insertGetId(['restaurant_id' => $id, 'name' => $slug === 'moka' ? 'Café & gourmandises' : 'Pizzas']);
                     foreach ($slug === 'moka' ? ['Espresso' => 3000, 'Cappuccino' => 6500, 'Croissant' => 3000] : ['Margherita' => 18000, 'Quatre fromages' => 24000] as $p => $price) {
-                        DB::table('menu_products')->insert(['restaurant_id' => $id, 'category_id' => $cat, 'name' => $p, 'price_millimes' => $price, 'created_at' => now(), 'updated_at' => now()]);
+                        DB::table('menu_products')->insert([
+                            'restaurant_id' => $id, 'category_id' => $cat, 'name' => $p,
+                            'price_millimes' => $price, 'sync_uuid' => (string) Str::uuid(),
+                            'created_at' => now(), 'updated_at' => now(),
+                        ]);
                     }
                     for ($i = 1; $i <= 3; $i++) {
                         DB::table('dining_tables')->insert(['restaurant_id' => $id, 'name' => 'Table '.$i, 'qr_token' => Str::random(48), 'created_at' => now(), 'updated_at' => now()]);

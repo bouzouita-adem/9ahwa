@@ -251,10 +251,9 @@ final class Pack08GroupOwnerIdentityTest extends TestCase
         $crossBranch['branch_uuid'] = (string) Str::uuid();
         $this->postJson('/api/sync/v1/enroll', $crossBranch)->assertStatus(409);
 
+        $productId = (int) DB::table('menu_products')->where('restaurant_id', $restaurantId)->orderBy('id')->value('id');
         $productUuid = (string) Str::uuid();
-        DB::table('menu_products')->where('restaurant_id', $restaurantId)->whereNull('sync_uuid')
-            ->orderBy('id')->limit(1)->update(['sync_uuid' => $productUuid]);
-        $productId = (int) DB::table('menu_products')->where('sync_uuid', $productUuid)->value('id');
+        DB::table('menu_products')->where('id', $productId)->update(['sync_uuid' => $productUuid]);
         $idempotencyKey = (string) Str::uuid();
         $pricePath = '/api/group-owner/groups/'.$groupId.'/branches/'.$branchId
             .'/products/'.$productUuid.'/price';
@@ -264,8 +263,8 @@ final class Pack08GroupOwnerIdentityTest extends TestCase
             'expected_version' => 0, 'price_override_millimes' => 6200,
             'idempotency_key' => $idempotencyKey,
         ];
-        $this->withToken($ownerToken)->putJson($pricePath, $priceRequest)->assertCreated()
-            ->assertJsonPath('version', 1)->assertJsonPath('duplicate', false);
+        $firstPriceResponse = $this->withToken($ownerToken)->putJson($pricePath, $priceRequest);
+        $firstPriceResponse->assertCreated()->assertJsonPath('version', 1)->assertJsonPath('duplicate', false);
         $centralEvent = DB::table('sync_outbox_events')->where('idempotency_key', $idempotencyKey)->firstOrFail();
         $this->assertSame('group_owner', $centralEvent->authority_scope);
         $this->assertDatabaseHas('sync_inbox_heads', [

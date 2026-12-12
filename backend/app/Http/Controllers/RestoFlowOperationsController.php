@@ -46,7 +46,7 @@ class RestoFlowOperationsController extends Controller
             'name' => 'required|string|max:100',
             'email' => 'required|email|max:255|unique:users,email',
             'password' => 'required|string|min:12|max:128',
-            'role' => ['required', Rule::in(['waiter', 'kitchen', 'bar', 'cashier'])],
+            'role' => ['required', Rule::in(['waiter', 'kitchen', 'bar', 'cashier', 'accountant'])],
         ]);
         $id = DB::transaction(function () use ($restaurant, $request, $data) {
             $id = DB::table('users')->insertGetId([
@@ -69,7 +69,7 @@ class RestoFlowOperationsController extends Controller
         [$restaurant] = $this->identity($request, ['owner']);
         $data = $request->validate([
             'is_active' => 'sometimes|required|boolean',
-            'role' => ['sometimes', 'required', Rule::in(['waiter', 'kitchen', 'bar', 'cashier', 'manager'])],
+            'role' => ['sometimes', 'required', Rule::in(['waiter', 'kitchen', 'bar', 'cashier', 'manager', 'accountant'])],
         ]);
         abort_unless(array_key_exists('is_active', $data) || array_key_exists('role', $data), 422);
         DB::transaction(function () use ($restaurant, $request, $data, $id) {
@@ -79,7 +79,7 @@ class RestoFlowOperationsController extends Controller
                 ->lockForUpdate()->find($request->user()->id);
             abort_unless($actor && $actor->is_active && $actor->role === 'owner', 403);
             $employee = User::query()->where('restaurant_id', $restaurant)
-                ->whereIn('role', ['waiter', 'kitchen', 'bar', 'cashier', 'manager'])
+                ->whereIn('role', ['waiter', 'kitchen', 'bar', 'cashier', 'manager', 'accountant'])
                 ->lockForUpdate()->find($id);
             abort_unless($employee, 404);
             if (($data['is_active'] ?? false) && $employee->role === 'manager') {
