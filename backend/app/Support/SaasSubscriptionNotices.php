@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 
 final class SaasSubscriptionNotices
@@ -29,7 +30,10 @@ final class SaasSubscriptionNotices
     ): void {
         if (! in_array($eventType, self::EVENTS, true)
             || ! in_array($toStatus, self::STATUSES, true)
-            || ($fromStatus !== null && ! in_array($fromStatus, self::STATUSES, true))) {
+            || ($fromStatus !== null && ! in_array($fromStatus, self::STATUSES, true))
+            || ! Str::isUuid($requestId)
+            || ! DB::table('restaurant_subscriptions')->where('id', $subscriptionId)
+                ->where('restaurant_id', $restaurantId)->exists()) {
             throw new InvalidArgumentException('Unsupported subscription notice data.');
         }
 

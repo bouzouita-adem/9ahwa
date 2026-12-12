@@ -746,6 +746,29 @@ class SaaSAdminTest extends TestCase
         $this->as($admin, 'admin')->getJson('/api/business/subscription/notices')->assertForbidden();
     }
 
+    public function test_subscription_notice_service_rejects_cross_tenant_subscription_ids(): void
+    {
+        $mokaId = (int) DB::table('restaurants')->where('slug', 'moka')->value('id');
+        $romaId = (int) DB::table('restaurants')->where('slug', 'roma')->value('id');
+        $planId = (int) DB::table('subscription_plans')->where('slug', 'basic')->value('id');
+        $subscriptionId = (int) DB::table('restaurant_subscriptions')->insertGetId([
+            'restaurant_id' => $mokaId, 'plan_id' => $planId, 'status' => 'trial',
+            'trial_ends_at' => now()->addDay(), 'feature_overrides' => '{}',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        try {
+            app(\App\Support\SaasSubscriptionNotices::class)->record(
+                $romaId, $subscriptionId, (string) Str::uuid(), 'subscription_created', null, 'trial'
+            );
+            $this->fail('A notice must not reference another tenant’s subscription.');
+        } catch (\InvalidArgumentException $exception) {
+            $this->assertSame('Unsupported subscription notice data.', $exception->getMessage());
+        }
+
+        $this->assertSame(0, DB::table('saas_subscription_notices')->count());
+    }
+
     public function test_group_reports_are_super_admin_only_and_aggregate_only_member_payments(): void
     {
         $admin = $this->user('admin@restoflow.test');
