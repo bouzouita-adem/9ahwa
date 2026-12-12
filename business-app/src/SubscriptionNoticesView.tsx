@@ -16,6 +16,7 @@ const eventKeys:Record<string,string>={
 export default function SubscriptionNoticesView({token}:{token:string}){
   const {locale,t}=useBusinessLocale()
   const [page,setPage]=useState(1)
+  const [refreshKey,setRefreshKey]=useState(0)
   const [result,setResult]=useState<Page|null>(null)
   const [error,setError]=useState('')
 
@@ -25,14 +26,15 @@ export default function SubscriptionNoticesView({token}:{token:string}){
       .then(value=>{if(active){setResult(value);setError('')}})
       .catch(reason=>{if(active)setError(errorText(reason))})
     return()=>{active=false}
-  },[page,token])
+  },[page,refreshKey,token])
 
   const statusName=(value:string|null)=>value===null?t('subscriptionNoticeNew'):t(`subStatus_${value}`)
   const currentResult=result?.current_page===page?result:null
   const dateLocale=locale==='fr'?'fr-TN':locale==='ar'?'ar-TN':'en-GB'
 
   return <section className="panel stack" aria-live="polite">
-    <div><h2>{t('subscriptionNoticesTitle')}</h2><p>{t('subscriptionNoticesHelp')}</p></div>
+    <div className="row"><div><h2>{t('subscriptionNoticesTitle')}</h2><p>{t('subscriptionNoticesHelp')}</p></div>
+      <button className="secondary" onClick={()=>{setError('');setRefreshKey(value=>value+1)}}>{t('refresh')}</button></div>
     {error&&<div className="error" role="alert">{error}</div>}
     {!currentResult&&!error&&<p>{t('loading')}</p>}
     {currentResult?.data.length===0&&<p>{t('subscriptionNoticesEmpty')}</p>}
