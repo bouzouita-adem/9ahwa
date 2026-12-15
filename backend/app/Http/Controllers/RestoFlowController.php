@@ -779,7 +779,8 @@ class RestoFlowController extends Controller
         $v = $r->validate([
             'pin' => 'required|string|regex:/^[0-9]{6}$/', 'request_id' => 'required|uuid',
             'tracking_token' => 'required|string|regex:/^[0-9a-f]{64}$/',
-        ] + $this->dineInItemRules());
+        ] + $this->dineInItemRules(allowConfigurations: true));
+        $v['items'] = $this->normalizeQrOrderItems($v['items']);
 
         return DB::transaction(function () use ($v, $token) {
             [$table, $restaurant] = $this->tableByToken($token, true);
@@ -797,13 +798,47 @@ class RestoFlowController extends Controller
         });
     }
 
-    private function dineInItemRules(): array
+    private function dineInItemRules(bool $allowConfigurations = false): array
     {
         return [
-            'items' => 'required|array|min:1|max:30', 'items.*.product_id' => 'required|integer|distinct',
+            'items' => 'required|array|min:1|max:30',
+            'items.*.product_id' => $allowConfigurations ? 'required|integer' : 'required|integer|distinct',
             'items.*.quantity' => 'required|integer|min:1|max:20',
-            'items.*.option_ids' => 'sometimes|array|max:20', 'items.*.option_ids.*' => 'integer|distinct',
+            'items.*.option_ids' => 'sometimes|array|max:20',
+            'items.*.option_ids.*' => $allowConfigurations ? 'integer' : 'integer|distinct',
         ];
+    }
+
+    private function normalizeQrOrderItems(array $items): array
+    {
+        $quantities = [];
+        $configurations = [];
+        foreach ($items as $index => $item) {
+            $productId = (int) $item['product_id'];
+            $quantity = (int) $item['quantity'];
+            $optionIds = array_map('intval', $item['option_ids'] ?? []);
+            if (count(array_unique($optionIds)) !== count($optionIds)) {
+                $attribute = 'items.'.$index.'.option_ids';
+                throw ValidationException::withMessages([
+                    $attribute => __('validation.distinct', ['attribute' => $attribute]),
+                ]);
+            }
+
+            $quantities[$productId] = ($quantities[$productId] ?? 0) + $quantity;
+            if ($quantities[$productId] > 20) {
+                $attribute = 'items.'.$index.'.quantity';
+                throw ValidationException::withMessages([
+                    $attribute => __('validation.max.numeric', ['attribute' => $attribute, 'max' => 20]),
+                ]);
+            }
+
+            sort($optionIds, SORT_NUMERIC);
+            $key = $productId.':'.implode(':', $optionIds);
+            $configurations[$key] ??= ['product_id' => $productId, 'quantity' => 0, 'option_ids' => $optionIds];
+            $configurations[$key]['quantity'] += $quantity;
+        }
+
+        return array_values($configurations);
     }
 
     private function staffRestaurant(Request $request, array $roles = EnforceEdition::LITE_ROLES): int

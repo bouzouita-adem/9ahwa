@@ -2,7 +2,18 @@
 
 Update this file at each pack boundary and whenever work is interrupted. On resume, read this file, then inspect `git status`, branch, and HEAD before changing anything. Keep failed, skipped, blocked, and unverified checks distinct from passed checks.
 
-## Active checkpoint — Lite QR declaration layout (2026-12-15)
+## Active checkpoint — Lite QR options and cart (2026-12-15)
+
+- **Goal.** Let QR customers select, switch, or clear optional extras and order one product in several configurations.
+- **Branch and baseline HEAD.** `feature/restoflow-lite-v1` at `035838e` before this checkpoint.
+- **Change.** QR product options use tappable cards with a pressed state. The cart shows separate quantities and prices per configuration. The QR API merges equivalent option sets, preserves the existing quantity limit across configurations, and prices each line from the existing menu. Staff order, takeaway, and payment code were unchanged.
+- **Browser verification.** `node scripts/qr-client-cart.browser.mjs` served the built Client and a synthetic API on loopback. All nine French, English, and Arabic cases passed at 320, 390, and 1280 CSS pixels. The run checked switching, deselection, the 44-pixel tap target, right-to-left layout and overflow, identical-line merging, separate lines, and submitted payloads.
+- **Automated verification.** All 82 Node regressions passed, including six QR cart cases. Client locale parity and accessible-control labels passed. ESLint, `tsc -b --force`, and production builds passed in Client, Business, and Admin. PHP syntax, Git whitespace checks, and local workflow checks passed.
+- **Laravel verification.** The final locked dependency suite used verified SQLite `:memory:` and passed 236 of 254 tests with 2,601 assertions. The focused Lite suite passed six tests with 129 assertions. The 18 opt-in MariaDB checks were skipped. The focused QR cases verified line prices, duplicate option rejection, the per-product cap, and idempotent replay.
+- **Boundaries.** Browser tests used a synthetic API. Hosted CI and MariaDB were outside this verification. The original V3 checkout, protected databases, and production dependency lockfile were preserved.
+- **Next task.** Resume the separate Lite pilot prerequisites in the extraction checkpoint when release work is in scope.
+
+## Lite QR declaration layout checkpoint (2026-12-15)
 
 - **Goal.** Keep food information and allergen warnings inside QR menu cards at mobile and desktop widths.
 - **Branch and baseline HEAD.** `feature/restoflow-lite-v1` at `0e1e13a` before this checkpoint.

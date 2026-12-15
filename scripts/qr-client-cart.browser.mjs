@@ -1,0 +1,169 @@
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+
+const dist = new URL('../client-app/dist/', import.meta.url);
+const menuPage = await readFile(new URL('index.html', dist));
+const without = { id: 10, name: 'بدون', price_delta_millimes: 0, group_id: 1, food_information: null, allergen_declarations: null };
+const cheese = {
+  ...without, id: 11, price_delta_millimes: 2500,
+  name: 'جبن إضافي محضّر مع اختيار الإضافة على العجين المخبوز حسب الطلب',
+};
+const menu = {
+  edition: 'lite',
+  restaurant: { name: 'Synthetic menu', color: '#176b58' },
+  table: { name: 'Browser regression', open: true },
+  categories: [],
+  products: [{
+    id: 1, category_id: 1, name: 'خبز مسطّح مع خيار الإضافات',
+    description: 'طبق تجريبي لاختبار تنسيق شاشة الطلب',
+    price_millimes: 18000, food_information: null, allergen_declarations: null,
+    options: [without, cheese],
+    option_groups: [{ id: 1, name: 'إضافة اختيارية', min_selections: 0, max_selections: 1,
+      selection_mode: 'multiple', options: [without, cheese] }],
+  }],
+};
+
+async function checkCartInBrowser() {
+  const report = document.querySelector('pre');
+  const frame = document.querySelector('iframe');
+  const outcomes = [];
+  const assert = (pass, message) => { if (!pass) throw new Error(message); };
+  async function until(predicate) {
+    for (let tries = 0; tries < 120; tries++) {
+      if (predicate()) return;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    throw new Error('The expected browser state did not appear.');
+  }
+
+  function verifyLayout(d, selectors, width, locale) {
+    for (const selector of selectors) {
+      for (const element of d.querySelectorAll(selector)) {
+        const parent = element.parentElement.getBoundingClientRect();
+        const rect = element.getBoundingClientRect();
+        assert(rect.left >= parent.left - 1 && rect.right <= parent.right + 1,
+          selector + ' escapes its container at ' + locale + ' ' + width + 'px');
+        assert(element.scrollWidth <= element.clientWidth + 1, selector + ' overflows its own text box.');
+      }
+    }
+  }
+
+  try {
+    for (const width of [320, 390, 1280]) {
+      frame.style.width = width + 'px';
+      for (const locale of ['fr', 'en', 'ar']) {
+        const identity = width + locale;
+        frame.src = '/?t=cart-fixture&test=' + identity;
+        await until(() => frame.contentWindow.location.search.endsWith('test=' + identity)
+          && frame.contentDocument?.querySelectorAll('.option-card').length === 3);
+        const d = frame.contentDocument;
+        const win = frame.contentWindow;
+        const picker = d.querySelector('.language-picker select');
+        if (picker.value !== locale) {
+          picker.value = locale;
+          picker.dispatchEvent(new win.Event('change', { bubbles: true }));
+        }
+        await until(() => win.innerWidth === width && d.documentElement.lang === locale);
+        assert(d.documentElement.dir === (locale === 'ar' ? 'rtl' : 'ltr'), 'Unexpected text direction.');
+
+        const [clear, explicitWithout, extra] = d.querySelectorAll('.option-card');
+        const pressed = button => button.getAttribute('aria-pressed') === 'true';
+        const add = d.querySelector('article > .row > button');
+        extra.click();
+        await until(() => pressed(extra));
+        explicitWithout.click();
+        await until(() => pressed(explicitWithout));
+        assert(!pressed(extra), 'Switching to Without left another choice selected.');
+        explicitWithout.click();
+        await until(() => pressed(clear));
+        assert(!pressed(explicitWithout), 'Tapping a selected optional choice did not deselect it.');
+
+        extra.click();
+        await until(() => pressed(extra));
+        add.click();
+        await until(() => d.querySelectorAll('.cart-line').length === 1);
+        add.click();
+        await until(() => d.querySelector('.cart-line-quantity strong').textContent === '2');
+        extra.click();
+        await until(() => pressed(clear));
+        add.click();
+        await until(() => d.querySelectorAll('.cart-line').length === 2);
+        assert(d.querySelector('.cart-line-quantity strong').textContent === '2', 'Adding the plain product changed the cheese line.');
+        verifyLayout(d, ['.option-card', '.option-copy', '.cart-line', '.cart-line-copy', '.cart-line-quantity'], width, locale);
+        assert(extra.getBoundingClientRect().height >= 44, 'Option tap target is under 44 CSS pixels.');
+
+        const pin = d.querySelector('#pin');
+        const nativeValue = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, 'value');
+        nativeValue.set.call(pin, '123456');
+        pin.dispatchEvent(new win.Event('input', { bubbles: true }));
+        const orderButton = d.querySelector('#cart > button');
+        await until(() => !orderButton.disabled);
+        orderButton.click();
+        await until(() => d.querySelectorAll('.cart-line').length === 0);
+        const { items } = await (await fetch('/captured-order')).json();
+        assert(JSON.stringify(items) === JSON.stringify([
+          { product_id: 1, quantity: 2, option_ids: [11] },
+          { product_id: 1, quantity: 1, option_ids: [] },
+        ]), 'Submitted lines lost their configuration or quantity.');
+        outcomes.push('PASS ' + locale + ' @ ' + width + 'px');
+      }
+    }
+    document.title = 'PASS QR cart browser checks (9/9)';
+    report.textContent = 'PASS 9/9 browser cases\n' + outcomes.join('\n');
+  } catch (error) {
+    document.title = 'FAIL QR cart browser checks';
+    report.textContent = 'FAIL after ' + outcomes.length + ' cases: ' + error.message + '\n' + outcomes.join('\n');
+  }
+  await fetch('/browser-result', { method: 'POST', body: report.textContent });
+}
+
+const page = '<!doctype html><meta charset="utf-8"><title>QR cart browser checks</title>'
+  + '<h1>QR option cards and cart</h1><pre>Running checks…</pre><iframe title="Synthetic menu" style="height:800px"></iframe>'
+  + '<script>(' + checkCartInBrowser.toString() + ')()</script>';
+let captured = { items: [] };
+let result = 'PENDING';
+const sendJson = (response, body, status = 200) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+async function requestBody(request) {
+  let body = '';
+  for await (const chunk of request) {
+    body += chunk;
+    if (body.length > 4096) throw new Error('Synthetic request is too large.');
+  }
+  return body;
+}
+
+createServer(async (request, response) => {
+  const pathname = new URL(request.url, 'http://127.0.0.1').pathname;
+  response.setHeader('Cache-Control', 'no-store');
+  try {
+    if (request.method === 'POST' && pathname === '/api/menu/cart-fixture/orders') {
+      captured = JSON.parse(await requestBody(request));
+      return sendJson(response, { id: 1, status: 'pending', total_millimes: 59000 }, 201);
+    }
+    if (request.method === 'POST' && pathname === '/api/tracking') {
+      return sendJson(response, { id: 1, status: 'pending', total_millimes: 59000 });
+    }
+    if (request.method === 'POST' && pathname === '/browser-result') {
+      result = await requestBody(request);
+      return response.writeHead(204).end();
+    }
+    if (request.method !== 'GET') return response.writeHead(405).end();
+    if (pathname === '/browser-result') return response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }).end(result);
+    if (pathname === '/captured-order') return sendJson(response, { items: captured.items });
+    if (pathname === '/api/health') return sendJson(response, { status: 'ok', edition: 'lite' });
+    if (pathname === '/api/menu/cart-fixture') return sendJson(response, menu);
+    if (pathname === '/browser-check') return response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(page);
+    if (pathname === '/') return response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(menuPage);
+    if (/^\/assets\/[\w-]+\.(js|css)$/.test(pathname)) {
+      const asset = await readFile(fileURLToPath(new URL(pathname.slice(1), dist)));
+      const type = pathname.endsWith('.css') ? 'text/css' : 'text/javascript';
+      return response.writeHead(200, { 'Content-Type': type }).end(asset);
+    }
+    return response.writeHead(404).end();
+  } catch {
+    return response.writeHead(400).end();
+  }
+}).listen(0, '127.0.0.1', function () {
+  console.log('Open http://127.0.0.1:' + this.address().port + '/browser-check after building client-app.');
+});

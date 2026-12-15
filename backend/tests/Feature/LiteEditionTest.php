@@ -171,6 +171,76 @@ final class LiteEditionTest extends TestCase
         $this->assertSame(2, DB::table('print_jobs')->where('ticket_type', 'preparation')->where('status', 'printed')->count());
     }
 
+    public function test_qr_order_keeps_different_configurations_and_merges_identical_ones(): void
+    {
+        $group = DB::table('menu_product_option_groups')->insertGetId([
+            'restaurant_id' => $this->restaurant, 'product_id' => $this->product,
+            'name' => 'Optional extra', 'selection_mode' => 'single', 'min_selections' => 0, 'max_selections' => 1,
+        ]);
+        $cheese = DB::table('menu_product_options')->insertGetId([
+            'restaurant_id' => $this->restaurant, 'product_id' => $this->product,
+            'name' => 'Extra cheese', 'price_delta_millimes' => 2500, 'group_id' => $group,
+        ]);
+        $sauce = DB::table('menu_product_options')->insertGetId([
+            'restaurant_id' => $this->restaurant, 'product_id' => $this->product,
+            'name' => 'Sauce', 'price_delta_millimes' => 100,
+        ]);
+        $pin = $this->authenticate($this->owner)->postJson('/api/business/tables/'.$this->table.'/open')
+            ->assertOk()->json('pin');
+        $token = DB::table('dining_tables')->where('id', $this->table)->value('qr_token');
+        $path = '/api/menu/'.$token.'/orders';
+        $body = [
+            'pin' => $pin, 'request_id' => (string) Str::uuid(), 'tracking_token' => bin2hex(random_bytes(32)),
+            'items' => [
+                ['product_id' => $this->product, 'quantity' => 1, 'option_ids' => [$cheese, $sauce]],
+                ['product_id' => $this->product, 'quantity' => 1, 'option_ids' => []],
+                ['product_id' => $this->product, 'quantity' => 1, 'option_ids' => [$sauce, $cheese]],
+                ['product_id' => $this->product, 'quantity' => 1, 'option_ids' => [$sauce]],
+            ],
+        ];
+
+        $orderId = $this->postJson($path, $body)->assertCreated()
+            ->assertJsonPath('total_millimes', 17300)->json('id');
+        $this->postJson($path, $body)->assertOk()->assertJsonPath('id', $orderId)
+            ->assertJsonPath('total_millimes', 17300);
+
+        $lines = DB::table('restaurant_order_items')->where('order_id', $orderId)->orderBy('id')->get();
+        $this->assertCount(3, $lines);
+        $this->assertSame([
+            [2, 5600, [$cheese, $sauce]],
+            [1, 3000, []],
+            [1, 3100, [$sauce]],
+        ], $lines->map(fn (object $line) => [
+            (int) $line->quantity,
+            (int) $line->unit_millimes,
+            array_column(json_decode($line->selected_options, true, 512, JSON_THROW_ON_ERROR), 'id'),
+        ])->all());
+    }
+
+    public function test_qr_order_rejects_duplicate_options_on_one_line_and_preserves_the_product_limit(): void
+    {
+        $option = DB::table('menu_product_options')->insertGetId([
+            'restaurant_id' => $this->restaurant, 'product_id' => $this->product,
+            'name' => 'Extra cheese', 'price_delta_millimes' => 2500,
+        ]);
+        $pin = $this->authenticate($this->owner)->postJson('/api/business/tables/'.$this->table.'/open')
+            ->assertOk()->json('pin');
+        $token = DB::table('dining_tables')->where('id', $this->table)->value('qr_token');
+        $path = '/api/menu/'.$token.'/orders';
+        $body = ['pin' => $pin, 'request_id' => (string) Str::uuid(), 'tracking_token' => bin2hex(random_bytes(32))];
+
+        $this->postJson($path, $body + ['items' => [
+            ['product_id' => $this->product, 'quantity' => 1, 'option_ids' => [$option, $option]],
+        ]])->assertUnprocessable()->assertJsonValidationErrors('items.0.option_ids');
+
+        $this->postJson($path, $body + ['items' => [
+            ['product_id' => $this->product, 'quantity' => 20, 'option_ids' => []],
+            ['product_id' => $this->product, 'quantity' => 1, 'option_ids' => [$option]],
+        ]])->assertUnprocessable()->assertJsonValidationErrors('items.1.quantity');
+
+        $this->assertDatabaseCount('restaurant_orders', 0);
+    }
+
     public function test_waiter_can_prepare_takeaway_and_handover_still_requires_payment(): void
     {
         $this->authenticate($this->owner)->patchJson('/api/business/takeaway/payment-mode', [
