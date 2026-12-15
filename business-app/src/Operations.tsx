@@ -8,11 +8,11 @@ import StaffOrderEntry from './StaffOrderEntry'
 import {useBusinessLocale} from './locale-context'
 import TableSessionActions from './TableSessionActions'
 import {operationsAlertText} from './operationsAlertText'
-import {foodDeclarationsText} from './foodDeclarationsText'
+import FoodDeclarationsDetails from './FoodDeclarationsDetails'
+import type {DeclarationsSnapshot} from './FoodDeclarationsDetails'
 import {countNewServiceActivity} from './operationsAlertTracking.mjs'
 
-type FoodDeclarations={food_information:Record<string,string|null>|null;allergen_declarations:Record<string,string|null>|null}
-type Item={id:number;name:string;quantity:number;station:'bar'|'kitchen';prep_status:string;selected_options:{name:string;group_name?:string|null;price_delta_millimes:number}[];food_declarations_snapshot:{product:FoodDeclarations;options:(FoodDeclarations&{id:number})[]}|null}
+type Item={id:number;name:string;quantity:number;station:'bar'|'kitchen';prep_status:string;selected_options:{name:string;group_name?:string|null;price_delta_millimes:number}[];food_declarations_snapshot:DeclarationsSnapshot|null}
 type Order={id:number;table_name:string;status:string;total_millimes:number;items:Item[]}
 type Bill={id:number;name:string;total_millimes:number;paid_millimes:number;due_millimes:number}
 type ServiceRequest={id:number;type:'call_server'|'request_bill';table_name:string;created_at:string}
@@ -184,7 +184,7 @@ export default function Operations({token,role,onLogout,mode='all',lite=false}:P
    {(canWaiter||canPrepare)&&<section className="panel"><div className="row"><h2>{t('ops_service_kitchen')}</h2><small>{t('ops_refresh_4s')}</small></div>
     <div className="grid">{data.orders.filter(o=>!['served','rejected'].includes(o.status)).map(o=><article className="panel stack" key={o.id}>
      <div className="row"><h3>{o.table_name} · #{o.id}</h3><span className="pill">{orderStatusKeys[o.status]?t(orderStatusKeys[o.status]):statusLabel[o.status]??o.status}</span></div>
-     {o.items.map(i=><div className="row line" key={i.id}><div><strong>{i.quantity} × {i.name}</strong>{i.selected_options?.length>0&&<p>{t('ops_options')}: {i.selected_options.map(option=>`${option.group_name?`${option.group_name}: `:''}${option.name}`).join(', ')}</p>}{i.food_declarations_snapshot&&<details><summary>{foodDeclarationsText(locale,'edit')}</summary><p>{foodDeclarationsText(locale,'food')}: {i.food_declarations_snapshot.product.food_information?.[locale]||foodDeclarationsText(locale,'unknown')}</p><p>{foodDeclarationsText(locale,'allergens')}: {i.food_declarations_snapshot.product.allergen_declarations?.[locale]||foodDeclarationsText(locale,'unknown')}</p>{i.food_declarations_snapshot.options.map((option,index)=><div key={option.id}><strong>{i.selected_options[index]?.name??foodDeclarationsText(locale,'edit')}</strong><p>{foodDeclarationsText(locale,'food')}: {option.food_information?.[locale]||foodDeclarationsText(locale,'unknown')}</p><p>{foodDeclarationsText(locale,'allergens')}: {option.allergen_declarations?.[locale]||foodDeclarationsText(locale,'unknown')}</p></div>)}</details>}<p>{roleLabel(i.station)} · {i.prep_status==='ready'?t('ops_ready'):t('ops_to_prepare')}</p></div>
+     {o.items.map(i=><div className="row line" key={i.id}><div><strong>{i.quantity} × {i.name}</strong>{i.selected_options?.length>0&&<p>{t('ops_options')}: {i.selected_options.map(option=>`${option.group_name?`${option.group_name}: `:''}${option.name}`).join(', ')}</p>}{i.food_declarations_snapshot&&<FoodDeclarationsDetails lite={lite} snapshot={i.food_declarations_snapshot} options={i.selected_options} itemName={i.name}/>}<p>{roleLabel(i.station)} · {i.prep_status==='ready'?t('ops_ready'):t('ops_to_prepare')}</p></div>
       {canWaiter&&['accepted','preparing'].includes(o.status)&&<input aria-label={t('ops_quantity_for',{item:i.name})} type="number" min="0" max="99" disabled={i.prep_status==='ready'} value={orderQuantities[o.id]?.[i.id]??String(i.quantity)} onChange={e=>setOrderQuantities(current=>({...current,[o.id]:{...current[o.id],[i.id]:e.target.value}}))}/>}
       {canPrepare&&(lite||isOwner||role===i.station)&&i.prep_status!=='ready'&&['accepted','preparing'].includes(o.status)&&<button disabled={busy} onClick={()=>void perform(`/business/operations/items/${i.id}/ready`,'POST')}>{t('ops_ready')}</button>}
      </div>)}

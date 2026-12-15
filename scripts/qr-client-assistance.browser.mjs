@@ -39,28 +39,44 @@ export async function checkAssistanceInBrowser(copy) {
 
         const trigger = d.querySelector('.assistance-toggle');
         const expanded = () => trigger.getAttribute('aria-expanded') === 'true';
-        const region = d.getElementById(trigger.getAttribute('aria-controls'));
-        assert(trigger.tagName === 'BUTTON' && trigger.type === 'button' && trigger.tabIndex === 0,
-          'The disclosure is not a keyboard-focusable native button.');
+        const dialog = d.getElementById(trigger.getAttribute('aria-controls'));
+        const field = () => dialog.querySelector('input');
+        const closeButton = () => dialog.querySelector('.lite-modal__close');
+        const backdropClick = () => {
+          const point = { bubbles: true, clientX: 1, clientY: 1 };
+          dialog.dispatchEvent(new win.PointerEvent('pointerdown', point));
+          dialog.dispatchEvent(new win.MouseEvent('click', point));
+        };
+        assert(trigger.tagName === 'BUTTON' && trigger.type === 'button' && trigger.tabIndex === 0
+          && trigger.getAttribute('aria-haspopup') === 'dialog', 'Help is not a native keyboard-focusable dialog trigger.');
         assert(trigger.textContent.includes(copy[locale].help) && trigger.querySelector('[aria-hidden="true"]'),
-          'The Help button is missing its translated text or decorative icon.');
-        assert(region?.getAttribute('role') === 'region' && region.getAttribute('aria-labelledby') === trigger.id,
-          'The trigger and named assistance region are not connected.');
-        assert(!expanded() && region.hidden && !region.querySelector('input,button'),
-          'Service controls were exposed before opening the disclosure.');
+          'Help is missing its translated text or decorative icon.');
+        assert(dialog?.tagName === 'DIALOG' && dialog.getAttribute('aria-modal') === 'true'
+          && !expanded() && !dialog.open && !dialog.querySelector('input,button'),
+          'The native dialog or its private controls were exposed before opening.');
 
         d.querySelector('article > .row > button').click();
         await until(() => Boolean(d.querySelector('#pin')));
         const checkoutPin = d.querySelector('#pin');
         const shortcut = d.querySelector('.cart-shortcut');
-        trigger.focus();
-        assert(d.activeElement === trigger, 'The Help button cannot receive focus.');
+        const root = d.documentElement;
+        trigger.focus({ preventScroll: true });
+        win.scrollTo({ top: 150, behavior: 'instant' });
+        const startScroll = win.scrollY;
+        const startHeight = root.scrollHeight;
+        assert(startScroll > 0 && d.activeElement === trigger, 'Could not start from a scrolled, focused background.');
 
         trigger.click();
-        await until(expanded);
-        const field = () => region.querySelector('input');
-        const [waiter, bill] = region.querySelectorAll('button');
-        assert(!region.hidden && field().type === 'password' && field().maxLength === 6
+        await until(() => expanded() && dialog.matches(':modal'));
+        assert(d.getElementById(dialog.getAttribute('aria-labelledby'))?.textContent === copy[locale].help,
+          'The modal is missing its translated accessible name.');
+        assert(closeButton()?.getAttribute('aria-label') === copy[locale].closeDialog && d.activeElement === closeButton(),
+          'Initial focus or the translated close control is missing.');
+        assert(root.scrollHeight === startHeight && win.scrollY === startScroll && root.style.overflow === 'hidden'
+          && win.getComputedStyle(shortcut).position === 'sticky',
+        'Opening the modal changed the background position, layout, or scroll lock.');
+        const [,waiter,bill] = dialog.querySelectorAll('button');
+        assert(field().type === 'password' && field().maxLength === 6
           && d.querySelector('label[for="' + field().id + '"]'),
         'The PIN field is unmasked, missing a label, or has the wrong length.');
         assert(waiter.textContent === copy[locale].callWaiter && bill.textContent === copy[locale].requestBill,
@@ -75,52 +91,54 @@ export async function checkAssistanceInBrowser(copy) {
         enterPin('12345');
         await until(() => field().value === '12345');
         assert(waiter.disabled && bill.disabled, 'A partial PIN enabled service actions.');
-        field().focus();
-        field().dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-        await until(() => !expanded());
-        assert(d.activeElement === trigger && !field(), 'Escape did not close the panel and restore focus.');
+        dialog.dispatchEvent(new win.Event('cancel', { cancelable: true }));
+        await until(() => !expanded() && !dialog.open);
+        assert(d.activeElement === trigger && !field() && win.scrollY === startScroll && root.style.overflow === '',
+          'Escape did not restore the focus, position, and background scroll.');
 
         trigger.click();
-        await until(expanded);
-        assert(field().value === '', 'The PIN was retained after collapsing.');
+        await until(() => dialog.open);
+        assert(field().value === '', 'The private PIN was retained after dismissing the modal.');
+        backdropClick();
+        await until(() => !dialog.open);
+        assert(d.activeElement === trigger && win.scrollY === startScroll, 'The backdrop failed to restore focus and scrolling.');
         trigger.click();
-        await until(() => !expanded());
-        assert(region.hidden, 'The trigger did not collapse the panel on its second click.');
-        trigger.click();
-        await until(expanded);
+        await until(() => dialog.open);
 
-        const panelRect = region.getBoundingClientRect();
-        assert(panelRect.bottom <= d.querySelector('article').getBoundingClientRect().top
-          && panelRect.bottom <= d.querySelector('#cart').getBoundingClientRect().top
-          && panelRect.bottom <= shortcut.getBoundingClientRect().top
-          && win.getComputedStyle(shortcut).position === 'static',
-        'The expanded panel overlaps the menu, cart, or cart shortcut.');
-        for (const control of region.querySelectorAll('input,button')) {
+        const panelRect = dialog.getBoundingClientRect();
+        assert(panelRect.top >= 0 && panelRect.bottom <= win.innerHeight && panelRect.width <= win.innerWidth,
+          'The modal exceeds the viewport.');
+        for (const control of dialog.querySelectorAll('input,button')) {
           const rect = control.getBoundingClientRect();
           assert(rect.left >= panelRect.left - 1 && rect.right <= panelRect.right + 1,
-            'A service action overflows the panel horizontally.');
+            'A service action overflows the modal horizontally.');
         }
 
-        const [callWaiter, requestBill] = region.querySelectorAll('button');
-        const status = region.querySelector('[role="status"]');
+        const [,callWaiter,requestBill] = dialog.querySelectorAll('button');
+        const status = dialog.querySelector('[role="status"]');
         enterPin('1a23456');
         await until(() => !callWaiter.disabled && !requestBill.disabled);
         assert(field().value === '123456' && checkoutPin.value === '', 'The assistance PIN was not sanitized or leaked into checkout.');
         callWaiter.click();
-        await until(() => status.textContent === copy[locale].waiterNotified);
+        await until(() => callWaiter.disabled);
+        backdropClick();
+        assert(dialog.open, 'A backdrop click closed assistance during a service request.');
+        await until(() => status.textContent === copy[locale].waiterNotified && !requestBill.disabled);
         requestBill.click();
-        await until(() => status.textContent === copy[locale].billRequested);
+        await until(() => status.textContent === copy[locale].billRequested && !callWaiter.disabled);
         callWaiter.click();
         await until(() => status.textContent === copy[locale].serviceAlreadyOpen);
 
         const calls = await (await fetch('/assistance-requests/' + token)).json();
         assert(calls.join(',') === 'call_server,request_bill,call_server',
           'The API received an unexpected action or a request with an incomplete PIN.');
-        trigger.click();
-        await until(() => !expanded());
-        assert(region.hidden && !field() && checkoutPin.value === ''
-          && win.getComputedStyle(shortcut).position === 'sticky',
-        'Closing assistance left its controls exposed or affected checkout.');
+        closeButton().click();
+        await until(() => !dialog.open);
+        assert(!field() && checkoutPin.value === '' && d.activeElement === trigger
+          && win.scrollY === startScroll && root.scrollHeight === startHeight && root.style.overflow === '',
+        'The visible Close button failed to restore the page and clear the PIN.');
+        win.scrollTo({ top: 230, behavior: 'instant' });
+        assert(win.scrollY > startScroll, 'The menu did not scroll normally after closing the modal.');
         outcomes.push('PASS ' + locale + ' @ ' + width + 'px');
       }
     }

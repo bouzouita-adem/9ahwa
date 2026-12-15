@@ -1,4 +1,5 @@
-import { defineConfig } from 'vite'
+import { fileURLToPath } from 'node:url'
+import { defineConfig, searchForWorkspaceRoot } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
@@ -8,7 +9,9 @@ const apiPort = process.env.RESTOFLOW_API_PORT || '8000'
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  resolve: { dedupe: ['react', 'react-dom'] },
   server: {
+    fs: { allow: [searchForWorkspaceRoot(process.cwd()), fileURLToPath(new URL('../lite-ui', import.meta.url))] },
     host: devHost,
     port: 5173,
     strictPort: true,

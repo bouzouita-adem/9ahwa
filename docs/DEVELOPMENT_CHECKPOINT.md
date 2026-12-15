@@ -2,7 +2,19 @@
 
 Update this file at each pack boundary and whenever work is interrupted. On resume, read this file, then inspect `git status`, branch, and HEAD before changing anything. Keep failed, skipped, blocked, and unverified checks distinct from passed checks.
 
-## Active checkpoint — Lite QR customer assistance (2026-12-16)
+## Active checkpoint — Lite modal dialogs (2026-12-16)
+
+- **Goal.** Open secondary customer and Business actions in responsive dialogs and keep the underlying page in place.
+- **Branch and baseline HEAD.** `feature/restoflow-lite-v1` at `8b42003` before this checkpoint.
+- **Scope.** Shared native dialog, QR Help, Business product and option food declarations, and read-only declarations on dine-in and takeaway orders. The dialog handles focus, Escape, backdrop dismissal, scroll restoration, and internally scrolling content. Help clears its masked PIN on dismissal. Unsaved Business edits block backdrop dismissal, and saving blocks dismissal until the request completes.
+- **Browser checks passed.** Run `node scripts/qr-client-cart.browser.mjs` with the built Client and Business apps, then open its loopback reports. `/assistance-check` and `/browser-check` passed 9 cases each across French, English, and Arabic at 320, 390, and 1280 CSS pixels. Help coverage includes unchanged document height and scroll position, restoring normal scroll and focus, masking and clearing the PIN, the original actions and duplicate response, and closing by button, Escape, or safe backdrop. Native Enter, Space, Tab, Shift+Tab, and Escape also passed. `/business-modal-check` passed 2 cases at 320 pixels in Arabic and 1280 in English, covering internally scrolling content, save payload, unsaved-edit protection, focus return, and read-only dine-in and takeaway snapshots.
+- **Build and automated checks passed.** `npm run lint`, `tsc -b --force`, and `npm run build` in Client, Business, and Admin, shared dialog ESLint, `node --test scripts/*.test.mjs` (82 tests), Client and Business locale and control-label checks, and Git whitespace checks.
+- **Laravel passed.** The isolated SQLite `:memory:` suite filtered to `RestoFlowOperationsTest|LiteEditionTest|Pack10FoodDeclarationsTest` passed 19 tests and 244 assertions, including service PIN authorization, ordering and payment behavior, and declaration snapshots.
+- **Verification limits.** Browser checks used built bundles and synthetic loopback endpoints. Live payment hardware, physical mobile devices, MariaDB, and hosted CI were outside this checkpoint.
+- **Protected scope.** The original V3 checkout and its local work were preserved. Ordering, cart, pricing, payment, table-session and staff-operation behavior, service request APIs, and protected databases were untouched.
+- **Next task.** Resume the separate Lite pilot prerequisites in the extraction checkpoint when release work is in scope.
+
+## Lite QR customer assistance checkpoint (2026-12-16)
 
 - **Goal.** Make customer assistance easy to find while keeping its controls out of the way until requested.
 - **Branch and baseline HEAD.** `feature/restoflow-lite-v1` at `3654aa3` before this checkpoint.

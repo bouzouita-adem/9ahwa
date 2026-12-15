@@ -120,8 +120,8 @@ function AppContent(){
    <h2>{t('productsOptions')}</h2>
    {data.products.map(p=><article className="panel stack" key={p.id}>
     <div className="row"><div><strong>{p.name}</strong><p>{money(p.price_millimes,locale)} · {p.available?t('available'):t('hidden')} · {t(p.station==='bar'?'bar':'kitchen')}</p></div><button className="secondary" onClick={()=>setEdit(p)}>{t('editProduct')}</button></div>
-    <ProductOptions productId={p.id} options={p.options??[]} groups={p.option_groups??[]} token={token} onChange={()=>void refresh()}/>
-    <FoodDeclarationsEditor endpoint={`/business/products/${p.id}/food-info`} token={token}
+    <ProductOptions lite={lite} productId={p.id} options={p.options??[]} groups={p.option_groups??[]} token={token} onChange={()=>void refresh()}/>
+    <FoodDeclarationsEditor lite={lite} endpoint={`/business/products/${p.id}/food-info`} token={token}
      foodInformation={p.food_information} allergens={p.allergen_declarations} onSaved={()=>void refresh()}/>
    </article>)}
   </section>

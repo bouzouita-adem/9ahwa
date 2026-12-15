@@ -139,7 +139,7 @@ a.cart-shortcut {
   margin-inline-start: auto;
 }
 
-.menu:has(.assistance-toggle[aria-expanded="true"]) .cart-shortcut {
+.menu:has(.assistance-toggle:not([aria-haspopup="dialog"])[aria-expanded="true"]) .cart-shortcut {
   position: static;
 }
 
@@ -185,12 +185,12 @@ button.assistance-toggle[aria-expanded="true"] {
   min-block-size: 2.75rem;
 }
 
-.assistance-panel .success {
+.assistance-content .success {
   margin: 0;
   overflow-wrap: anywhere;
 }
 
-.assistance-panel > [role="status"]:empty {
+.assistance-content > [role="status"]:empty {
   position: absolute;
   inline-size: 1px;
   block-size: 1px;
