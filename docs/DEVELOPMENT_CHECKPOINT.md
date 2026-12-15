@@ -2,7 +2,18 @@
 
 Update this file at each pack boundary and whenever work is interrupted. On resume, read this file, then inspect `git status`, branch, and HEAD before changing anything. Keep failed, skipped, blocked, and unverified checks distinct from passed checks.
 
-## Active checkpoint — Lite QR options and cart (2026-12-15)
+## Active checkpoint — Lite QR customer assistance (2026-12-16)
+
+- **Goal.** Make customer assistance easy to find while keeping its controls out of the way until requested.
+- **Branch and baseline HEAD.** `feature/restoflow-lite-v1` at `3654aa3` before this checkpoint.
+- **Change.** The Help button expands a named panel in the menu flow. The panel contains a masked six-digit assistance PIN and the existing waiter and bill actions. Closing or pressing Escape clears the assistance field and returns focus to Help. Assistance and checkout fields are independent.
+- **Browser verification.** The production Client bundle and synthetic loopback API passed 9 assistance cases and 9 cart cases across French, English and Arabic at 320, 390 and 1280 CSS pixels. Assistance cases covered initial and closed-table gating, disclosure semantics, toggle and Escape behavior, PIN handling, service responses and duplicate feedback, and separation from menu and cart controls. Native Enter, Tab, Escape and Space also passed in the browser.
+- **Automated verification.** All 82 Node regressions, Client locale parity and accessible-control checks, and Git whitespace checks passed. ESLint, `tsc -b --force`, and production builds passed in Client, Business and Admin.
+- **Laravel verification.** The isolated SQLite `:memory:` run filtered to `RestoFlowOperationsTest|LiteEditionTest` passed all 15 tests with 195 assertions. MariaDB and hosted CI were outside this verification.
+- **Boundaries.** The original V3 checkout and protected databases were preserved. API authorization, duplicate handling, ordering, pricing, payments, and financial code were untouched.
+- **Next task.** Resume the separate Lite pilot prerequisites from the extraction checkpoint when release work is in scope.
+
+## Lite QR options and cart checkpoint (2026-12-15)
 
 - **Goal.** Let QR customers select, switch, or clear optional extras and order one product in several configurations.
 - **Branch and baseline HEAD.** `feature/restoflow-lite-v1` at `035838e` before this checkpoint.

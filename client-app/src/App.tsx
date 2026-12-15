@@ -10,6 +10,8 @@ import {
  configuredUnitPrice, isSingleChoice, orderItems, toggleOptionSelection,
 } from './cart'
 import type {CartLine} from './cart'
+import AssistancePanel from './AssistancePanel'
+import type {ServiceRequestType} from './AssistancePanel'
 
 type LocalizedDeclaration={fr:string|null;en:string|null;ar:string|null}|null
 type ProductOption={id:number;name:string;price_delta_millimes:number;group_id:number|null;food_information:LocalizedDeclaration;allergen_declarations:LocalizedDeclaration}
@@ -50,7 +52,7 @@ export default function App(){
  const [locale,setLocale]=useState<Locale>(initialLocale);const [qr,setQr]=useState(new URLSearchParams(location.search).get('t')??'')
  const [menu,setMenu]=useState<Menu|null>(null);const [cat,setCat]=useState(0);const [cart,setCart]=useState<CartLine[]>([])
  const [chosen,setChosen]=useState<Record<number,number[]>>({});const [pin,setPin]=useState('');const [order,setOrder]=useState<Order|null>(null)
- const [tracking,setTracking]=useState('');const [err,setErr]=useState('');const [serviceInfo,setServiceInfo]=useState('');const [feedbackRating,setFeedbackRating]=useState<number|null>(null);const [feedbackSubmitted,setFeedbackSubmitted]=useState(false)
+ const [tracking,setTracking]=useState('');const [err,setErr]=useState('');const [serviceStatus,setServiceStatus]=useState<'waiterNotified'|'billRequested'|'serviceAlreadyOpen'|null>(null);const [feedbackRating,setFeedbackRating]=useState<number|null>(null);const [feedbackSubmitted,setFeedbackSubmitted]=useState(false)
  const [busy,setBusy]=useState(false);const attempt=useRef<{id:string;token:string}|null>(null)
  const direction=locale==='ar'?'rtl':'ltr'
  const t=(key:string,values:Record<string,string|number>={})=>translate(locale,key,values)
@@ -105,7 +107,16 @@ export default function App(){
    setCart([]);setChosen({});attempt.current=null
   }catch(error){setErr(errorMessage(error))}finally{setBusy(false)}
  }
- async function requestService(type:'call_server'|'request_bill'){setBusy(true);setErr('');setServiceInfo('');try{await api('/menu/'+encodeURIComponent(qr)+'/service','POST',{pin,type});setServiceInfo(type==='call_server'?t('waiterNotified'):t('billRequested'))}catch(error){if(error instanceof ApiError&&error.status===409)setServiceInfo(t('serviceAlreadyOpen'));else setErr(errorMessage(error))}finally{setBusy(false)}}
+ async function requestService(type:ServiceRequestType,servicePin:string){
+  setBusy(true);setErr('');setServiceStatus(null)
+  try{
+   await api('/menu/'+encodeURIComponent(qr)+'/service','POST',{pin:servicePin,type})
+   setServiceStatus(type==='call_server'?'waiterNotified':'billRequested')
+  }catch(error){
+   if(error instanceof ApiError&&error.status===409)setServiceStatus('serviceAlreadyOpen')
+   else setErr(errorMessage(error))
+  }finally{setBusy(false)}
+ }
  async function submitFeedback(){if(!tracking||!feedbackRating)return;setBusy(true);setErr('');try{const result=await api<{submitted:boolean;rating:number}>('/tracking/feedback','POST',{token:tracking,rating:feedbackRating});setFeedbackRating(result.rating);setFeedbackSubmitted(result.submitted)}catch(error){setErr(errorMessage(error))}finally{setBusy(false)}}
 
  if(!qr)return <main className="shell menu" lang={locale} dir={direction}><div className="row" style={{justifyContent:'flex-end'}}>{languagePicker}</div><section className="panel login"><div className="eyebrow">{t('client')}</div><h1>{t('welcome')}</h1><p>{t('scan')}</p><form className="stack" onSubmit={event=>{event.preventDefault();const code=String(new FormData(event.currentTarget).get('qr')).trim();setQr(code);history.replaceState(null,'','?t='+encodeURIComponent(code))}}><label htmlFor="qr-code">{t('qrCode')}</label><input id="qr-code" name="qr" required/><button>{t('openMenu')}</button></form></section></main>
@@ -116,6 +127,8 @@ export default function App(){
   <div className="hero"><div className="eyebrow">{t('ourMenu')}</div><h1>{t('heroTitle')}</h1><p>{t('orderIntro')}</p><small>{t('contentLanguageNotice')}</small></div>
   {err&&<div className="error" role="alert">{err}</div>}
   {!menu.table.open&&<div className="panel row"><p>{t('askStaffOpen')}</p><button className="secondary" onClick={()=>void load()}>{t('refresh')}</button></div>}
+  {menu.table.open&&<AssistancePanel locale={locale} busy={busy}
+   status={serviceStatus?t(serviceStatus):''} onRequest={requestService}/>}
   <div className="tabs"><button type="button" aria-pressed={cat===0} className={cat===0?'active':''} onClick={()=>setCat(0)}>{t('all')}</button>{menu.categories.map(category=><button type="button" aria-pressed={cat===category.id} key={category.id} className={cat===category.id?'active':''} onClick={()=>setCat(category.id)}>{category.name}</button>)}</div>
   <div className="grid">{menu.products.filter(product=>!cat||product.category_id===cat).map(product=>{
    const selected=chosen[product.id]??[]
@@ -167,8 +180,6 @@ export default function App(){
     </button>
    </div>
   </article>})}</div>
-  {serviceInfo&&<div className="success" role="status">{serviceInfo}</div>}
-  {menu.table.open&&<section className="panel stack"><h3>{t('help')}</h3><label htmlFor="service-pin">{t('pin')}</label><input id="service-pin" inputMode="numeric" autoComplete="off" placeholder={t('pinSix')} maxLength={6} value={pin} onChange={event=>setPin(event.target.value.replace(/\D/g,''))}/><div className="row"><button className="secondary" disabled={busy||pin.length!==6} onClick={()=>void requestService('call_server')}>{t('callWaiter')}</button><button className="secondary" disabled={busy||pin.length!==6} onClick={()=>void requestService('request_bill')}>{t('requestBill')}</button></div></section>}
   {order&&<div className="panel"><div className="eyebrow">{t('tracking')}</div><h2>{t('orderNumber',{id:order.id})}</h2><div className="row"><span className="pill">{t(order.status)??order.status}</span><strong>{money(order.total_millimes,locale)}</strong></div><p>{t('trackingRefresh')}</p></div>}
   {menu.edition!=='lite'&&order?.status==='served'&&<section className="panel stack"><h3>{t('feedbackTitle')}</h3>{feedbackSubmitted?<p role="status">{t('feedbackThanks')}</p>:<><p>{t('feedbackPrompt')}</p><div className="row" role="group" aria-label={t('feedbackPrompt')}>{[1,2,3,4,5].map(rating=><button type="button" className="feedback-rating" aria-label={t('ratingLabel',{rating})} aria-pressed={feedbackRating===rating} disabled={busy} key={rating} onClick={()=>setFeedbackRating(rating)}>{rating} ★</button>)}</div><button disabled={busy||feedbackRating===null} onClick={()=>void submitFeedback()}>{t('feedbackSend')}</button></>}</section>}
   <section id="cart" className="panel cart stack">

@@ -1,6 +1,8 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { translate } from '../client-app/src/i18n.ts';
+import { checkAssistanceInBrowser } from './qr-client-assistance.browser.mjs';
 
 const dist = new URL('../client-app/dist/', import.meta.url);
 const menuPage = await readFile(new URL('index.html', dist));
@@ -121,6 +123,15 @@ async function checkCartInBrowser() {
 const page = '<!doctype html><meta charset="utf-8"><title>QR cart browser checks</title>'
   + '<h1>QR option cards and cart</h1><pre>Running checks…</pre><iframe title="Synthetic menu" style="height:800px"></iframe>'
   + '<script>(' + checkCartInBrowser.toString() + ')()</script>';
+const assistanceKeys = ['help', 'callWaiter', 'requestBill', 'waiterNotified', 'billRequested', 'serviceAlreadyOpen'];
+const assistanceCopy = Object.fromEntries(['fr', 'en', 'ar'].map(locale => [
+  locale, Object.fromEntries(assistanceKeys.map(key => [key, translate(locale, key)])),
+]));
+const assistancePage = '<!doctype html><meta charset="utf-8"><title>QR assistance browser checks</title>'
+  + '<h1>QR assistance disclosure</h1><pre>Running checks…</pre><iframe title="Synthetic menu"></iframe>'
+  + '<script>(' + checkAssistanceInBrowser.toString() + ')(' + JSON.stringify(assistanceCopy) + ')</script>';
+const assistanceRequests = new Map();
+let assistanceResult = 'PENDING';
 let captured = { items: [] };
 let result = 'PENDING';
 const sendJson = (response, body, status = 200) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
@@ -144,11 +155,32 @@ createServer(async (request, response) => {
     if (request.method === 'POST' && pathname === '/api/tracking') {
       return sendJson(response, { id: 1, status: 'pending', total_millimes: 59000 });
     }
+    const service = /^\/api\/menu\/(assistance-[\w-]+)\/service$/.exec(pathname);
+    if (request.method === 'POST' && service) {
+      const { type, pin } = JSON.parse(await requestBody(request));
+      if (service[1] === 'assistance-closed' || pin !== '123456' || !['call_server', 'request_bill'].includes(type)) {
+        return sendJson(response, { message: 'Invalid synthetic service request.' }, 422);
+      }
+      const calls = assistanceRequests.get(service[1]) ?? [];
+      const duplicate = calls.includes(type);
+      assistanceRequests.set(service[1], [...calls, type]);
+      return sendJson(response, { message: duplicate ? 'Demande déjà transmise.' : 'Demande transmise.' }, duplicate ? 409 : 201);
+    }
+    if (request.method === 'POST' && pathname === '/assistance-result') {
+      assistanceResult = await requestBody(request);
+      return response.writeHead(204).end();
+    }
     if (request.method === 'POST' && pathname === '/browser-result') {
       result = await requestBody(request);
       return response.writeHead(204).end();
     }
     if (request.method !== 'GET') return response.writeHead(405).end();
+    if (pathname === '/assistance-result') return response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }).end(assistanceResult);
+    if (pathname === '/assistance-check') return response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(assistancePage);
+    const assistanceLog = /^\/assistance-requests\/(assistance-[\w-]+)$/.exec(pathname);
+    if (assistanceLog) return sendJson(response, assistanceRequests.get(assistanceLog[1]) ?? []);
+    const assistanceMenu = /^\/api\/menu\/(assistance-[\w-]+)$/.exec(pathname);
+    if (assistanceMenu) return sendJson(response, { ...menu, table: { ...menu.table, open: assistanceMenu[1] !== 'assistance-closed' } });
     if (pathname === '/browser-result') return response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }).end(result);
     if (pathname === '/captured-order') return sendJson(response, { items: captured.items });
     if (pathname === '/api/health') return sendJson(response, { status: 'ok', edition: 'lite' });
@@ -166,4 +198,5 @@ createServer(async (request, response) => {
   }
 }).listen(0, '127.0.0.1', function () {
   console.log('Open http://127.0.0.1:' + this.address().port + '/browser-check after building client-app.');
+  console.log('Open http://127.0.0.1:' + this.address().port + '/assistance-check for the assistance regressions.');
 });
