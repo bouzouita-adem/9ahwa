@@ -2,7 +2,17 @@
 
 Update this file at each pack boundary and whenever work is interrupted. On resume, read this file, then inspect `git status`, branch, and HEAD before changing anything. Keep failed, skipped, blocked, and unverified checks distinct from passed checks.
 
-## Active checkpoint — RestoFlow Lite V1.0 (2026-12-15)
+## Active checkpoint — Lite QR declaration layout (2026-12-15)
+
+- **Goal.** Keep food information and allergen warnings inside QR menu cards at mobile and desktop widths.
+- **Branch and baseline HEAD.** `feature/restoflow-lite-v1` at `0e1e13a` before this checkpoint.
+- **Change.** Product declaration labels and values now use a stacked definition list with block warnings. French, English and Arabic copy and missing-information behavior are preserved.
+- **Verified.** Nine synthetic browser cases passed across French, English and Arabic at 320, 390 and 1280 CSS pixels. Each case checked the existing warning text, fourfold warning text for stress, declaration containment, spacing from labels and prices, and the absence of additional horizontal scrolling. Cases also checked Arabic right-to-left direction, exact declared content and fallbacks for absent or blank translations.
+- **Build checks.** `npm run lint`, `tsc -b --force`, and `npm run build` passed in Client, Business and Admin. Client locale parity and accessible-control labels passed. All 76 Node regressions, plus Git whitespace checks, passed.
+- **Boundaries.** The browser used synthetic loopback data and the production Client bundle. Changes cover Client markup, CSS and this checkpoint. No backend, ordering, pricing, payment or original V3 files changed. Backend suites were outside this frontend-only verification.
+- **Next task.** Resume the pilot prerequisites from the Lite V1.0 extraction checkpoint when taking up release work.
+
+## Lite V1.0 extraction checkpoint (2026-12-15)
 
 - **Goal.** Deliver an isolated single-location Lite edition with local POS, QR ordering, tables, takeaway, menu, printing, daily totals and close.
 - **Branch and reviewed application HEAD.** `feature/restoflow-lite-v1` at `f82e1f0`, based on integrated V3 commit `a77beb1`. The worktree is attached at `C:\Users\bouzo\.codex\worktrees\restoflow-lite-v1\RestoFlow-V3`.

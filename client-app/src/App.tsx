@@ -68,8 +68,16 @@ export default function App(){
    <div className="eyebrow">{t('discover')}</div><h2>{product.name}</h2><p>{product.description||t('prepared')}</p>
    <section className="panel stack" aria-label={foodDeclarationsText(locale,'title')}>
     <strong>{foodDeclarationsText(locale,'title')}</strong>
-    <div><b>{foodDeclarationsText(locale,'food')}:</b> {localizedDeclaration(product.food_information,locale)||<span className="error" role="note">{foodDeclarationsText(locale,'foodUnknown')}</span>}</div>
-    <div><b>{foodDeclarationsText(locale,'allergens')}:</b> {localizedDeclaration(product.allergen_declarations,locale)||<span className="error" role="note">{foodDeclarationsText(locale,'allergensUnknown')}</span>}</div>
+    <dl className="food-declarations">
+     <div>
+      <dt>{foodDeclarationsText(locale,'food')}</dt>
+      <dd>{localizedDeclaration(product.food_information,locale)||<p className="error" role="note">{foodDeclarationsText(locale,'foodUnknown')}</p>}</dd>
+     </div>
+     <div>
+      <dt>{foodDeclarationsText(locale,'allergens')}</dt>
+      <dd>{localizedDeclaration(product.allergen_declarations,locale)||<p className="error" role="note">{foodDeclarationsText(locale,'allergensUnknown')}</p>}</dd>
+     </div>
+    </dl>
    </section>
    {(cart[product.id]??0)>0&&product.options.length>0&&<div className="stack">
     {(product.option_groups??[]).map(group=>{const selected=chosen[product.id]??[];const groupCount=selectedCount(group,selected);return <fieldset className="stack" key={group.id}><legend>{group.name} · {t(group.selection_mode==='single'?'singleChoice':'multipleChoices')} · {t('minimum')} {group.min_selections}{group.max_selections!==null?` · ${t('maximum')} ${group.max_selections}`:''}</legend>
