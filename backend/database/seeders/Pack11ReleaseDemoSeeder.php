@@ -20,25 +20,30 @@ final class Pack11ReleaseDemoSeeder extends Seeder
             throw new RuntimeException('A private demo password of 16 to 128 bytes is required.');
         }
 
+        $lite = config('edition.mode') === 'lite';
+        $domain = $lite ? 'lite.test' : 'pack11.test';
+
         try {
-            DB::transaction(function () use ($password): void {
+            DB::transaction(function () use ($password, $lite, $domain): void {
                 $this->createTenant(
-                    'pack11-demo-bistro',
-                    'Pack 11 Demo Bistro',
-                    'owner@pack11.test',
+                    $lite ? 'lite-demo-bistro' : 'pack11-demo-bistro',
+                    $lite ? 'Bistro Démo Lite' : 'Pack 11 Demo Bistro',
+                    'owner@'.$domain,
                     $password,
                     true,
                 );
 
                 $this->createTenant(
-                    'pack11-isolation-cafe',
-                    'Pack 11 Isolation Cafe',
-                    'isolation-owner@pack11.test',
+                    $lite ? 'lite-isolation-cafe' : 'pack11-isolation-cafe',
+                    $lite ? 'Café Démo Isolation' : 'Pack 11 Isolation Cafe',
+                    'isolation-owner@'.$domain,
                     $password,
                     false,
                 );
 
-                $this->createUser('admin@pack11.test', 'Pack 11 Demo Admin', 'super_admin', null, $password);
+                if (! $lite) {
+                    $this->createUser('admin@pack11.test', 'Pack 11 Demo Admin', 'super_admin', null, $password);
+                }
             });
         } finally {
             if (function_exists('sodium_memzero')) {
@@ -60,6 +65,9 @@ final class Pack11ReleaseDemoSeeder extends Seeder
             throw new RuntimeException('Database override or MariaDB integration flag detected.');
         }
 
+        $expectedName = config('edition.mode') === 'lite'
+            ? '/^RestoFlow-Lite-Demo-[a-f0-9]{32}\.sqlite$/i'
+            : '/^RestoFlow-Pack11-E2E-[a-f0-9]{32}\.sqlite$/i';
         $connection = DB::connection();
         $database = (string) $connection->getDatabaseName();
         $resolvedDatabase = realpath($database);
@@ -72,7 +80,7 @@ final class Pack11ReleaseDemoSeeder extends Seeder
             || $resolvedTemporaryRoot === false
             || ! $this->sameFilesystemPath($database, $resolvedDatabase)
             || ! $this->sameFilesystemPath($resolvedTemporaryRoot, dirname($resolvedDatabase))
-            || preg_match('/^RestoFlow-Pack11-E2E-[a-f0-9]{32}\.sqlite$/i', basename($resolvedDatabase)) !== 1
+            || preg_match($expectedName, basename($resolvedDatabase)) !== 1
             || strcasecmp(basename($resolvedDatabase), 'restoflow_v3.sqlite') === 0) {
             throw new RuntimeException('Effective SQLite demo target is not the required fresh temporary file.');
         }
@@ -131,13 +139,34 @@ final class Pack11ReleaseDemoSeeder extends Seeder
         $this->createUser($ownerEmail, $name.' Owner', 'owner', $restaurantId, $password);
 
         if ($withStaff) {
-            foreach ([
+            $lite = config('edition.mode') === 'lite';
+            $accounts = $lite ? [
+                'waiter@lite.test' => ['Serveur démo', 'waiter'],
+                'cashier@lite.test' => ['Caissier démo', 'cashier'],
+            ] : [
                 'waiter@pack11.test' => ['Demo Waiter', 'waiter'],
                 'cashier@pack11.test' => ['Demo Cashier', 'cashier'],
                 'kitchen@pack11.test' => ['Demo Kitchen', 'kitchen'],
                 'bar@pack11.test' => ['Demo Bar', 'bar'],
-            ] as $email => [$staffName, $role]) {
+            ];
+            foreach ($accounts as $email => [$staffName, $role]) {
                 $this->createUser($email, $staffName, $role, $restaurantId, $password);
+            }
+
+            if ($lite) {
+                foreach (['kitchen' => 'Cuisine', 'bar' => 'Bar', 'receipt' => 'Ticket caisse'] as $station => $label) {
+                    $printerId = DB::table('restaurant_printers')->insertGetId([
+                        'restaurant_id' => $restaurantId, 'name' => $label,
+                        'station' => $station, 'adapter' => 'simulated',
+                        'created_at' => $now, 'updated_at' => $now,
+                    ]);
+                    DB::table('printer_routes')->insert([
+                        'restaurant_id' => $restaurantId, 'scope_key' => 'restaurant',
+                        'match_key' => 'station:'.$station, 'selector_type' => 'station',
+                        'station' => $station, 'printer_id' => $printerId,
+                        'created_at' => $now, 'updated_at' => $now,
+                    ]);
+                }
             }
         }
 

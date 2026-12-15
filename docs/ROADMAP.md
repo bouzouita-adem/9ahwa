@@ -1,5 +1,9 @@
 # RestoFlow V3 Roadmap
 
+## RestoFlow Lite V1.0
+
+Lite uses a separate edition on the integrated V3 baseline. The extracted workflows, first-run installer, and synthetic demo are available for local verification. Pilot and release gates are tracked in the Lite guide. [Lite installation and verification guide](RESTOFLOW_LITE.md)
+
 This roadmap separates shipped foundations from work that still needs implementation or verification. A pack being deployed does not automatically activate restaurant-specific features.
 
 ## Packs 01–04 — Foundation and restaurant operations

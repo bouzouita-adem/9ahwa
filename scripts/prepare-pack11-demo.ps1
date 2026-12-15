@@ -1,15 +1,34 @@
 [CmdletBinding()]
 param(
-    [string] $PhpPath = 'C:\php84\php.exe'
+    [string] $PhpPath = 'C:\php84\php.exe',
+    [switch] $Lite,
+    [string] $LanAddress,
+    [SecureString] $DemoPassword
 )
 
 $ErrorActionPreference = 'Stop'
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 $backendRoot = Join-Path $repositoryRoot 'backend'
 $temporaryRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\', '/')
+$demoPrefix = if ($Lite) { 'RestoFlow-Lite-Demo' } else { 'RestoFlow-Pack11-E2E' }
+$demoEdition = if ($Lite) { 'lite' } else { 'v3' }
+$frontendHost = '127.0.0.1'
+if ($LanAddress) {
+    if (-not $Lite -or $LanAddress -notmatch '^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)[0-9.]+$') {
+        throw 'Use -LanAddress with -Lite and a private IPv4 address assigned to this PC.'
+    }
+    $parsedLanAddress = $null
+    if (-not [Net.IPAddress]::TryParse($LanAddress, [ref]$parsedLanAddress) -or $parsedLanAddress.ToString() -ne $LanAddress) {
+        throw 'The LAN address must use canonical dotted IPv4 notation.'
+    }
+    $frontendHost = $LanAddress
+}
+if ($Lite -and (Test-Path -LiteralPath (Join-Path $backendRoot '.env'))) {
+    throw 'Start the synthetic Lite demo from a separate checkout without a backend .env.'
+}
 $runId = [guid]::NewGuid().ToString('N')
-$databasePath = Join-Path $temporaryRoot "RestoFlow-Pack11-E2E-$runId.sqlite"
-$runDirectory = Join-Path $temporaryRoot "RestoFlow-Pack11-E2E-run-$runId"
+$databasePath = Join-Path $temporaryRoot "$demoPrefix-$runId.sqlite"
+$runDirectory = Join-Path $temporaryRoot "$demoPrefix-run-$runId"
 $manifestPath = Join-Path $runDirectory 'demo-manifest.json'
 $statusPath = Join-Path $runDirectory 'status.txt'
 $backendDrive = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($backendRoot))
@@ -43,13 +62,19 @@ if (-not (Test-Path -LiteralPath $PhpPath -PathType Leaf)) {
 if (-not (Test-Path -LiteralPath (Join-Path $backendRoot 'vendor\autoload.php') -PathType Leaf)) {
     throw 'Backend Composer dependencies are unavailable.'
 }
-foreach ($app in @('business-app', 'client-app', 'admin-app')) {
+$frontendApps = @('business-app', 'client-app')
+if (-not $Lite) { $frontendApps += 'admin-app' }
+foreach ($app in $frontendApps) {
     if (-not (Test-Path -LiteralPath (Join-Path $repositoryRoot "$app\node_modules\vite\bin\vite.js") -PathType Leaf)) {
         throw "Vite dependencies are unavailable for $app."
     }
 }
 
-$requiredPorts = @(8000, 5173, 5174, 5175)
+$apiPort = if ($Lite) { 8180 } else { 8000 }
+$clientPort = if ($Lite) { 5273 } else { 5173 }
+$businessPort = if ($Lite) { 5274 } else { 5174 }
+$requiredPorts = @($apiPort, $clientPort, $businessPort)
+if (-not $Lite) { $requiredPorts += 5175 }
 $occupiedPorts = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
     Where-Object { $requiredPorts -contains $_.LocalPort } |
     Select-Object -ExpandProperty LocalPort -Unique)
@@ -67,7 +92,7 @@ if (-not $resolvedDatabasePath.StartsWith($temporaryRoot + [IO.Path]::DirectoryS
     throw 'The generated SQLite path escaped the system temporary directory.'
 }
 if ((Split-Path -Parent $resolvedDatabasePath) -ne $temporaryRoot -or
-    [IO.Path]::GetFileName($resolvedDatabasePath) -notmatch '^RestoFlow-Pack11-E2E-[a-f0-9]{32}\.sqlite$') {
+    [IO.Path]::GetFileName($resolvedDatabasePath) -notmatch ("^"+[regex]::Escape($demoPrefix)+"-[a-f0-9]{32}\.sqlite$")) {
     throw 'The generated SQLite path does not match the dedicated release-demo pattern.'
 }
 
@@ -75,8 +100,8 @@ $environmentNames = @(
     'APP_ENV', 'APP_KEY', 'APP_CONFIG_CACHE', 'APP_PACKAGES_CACHE', 'APP_SERVICES_CACHE', 'APP_ROUTES_CACHE', 'APP_EVENTS_CACHE',
     'DB_CONNECTION', 'DB_DATABASE', 'DB_URL', 'DATABASE_URL', 'DB_SOCKET', 'DB_HOST', 'DB_PORT', 'DB_USERNAME', 'DB_PASSWORD',
     'RESTOFLOW_MYSQL_INTEGRATION', 'RESTOFLOW_PACK11_DEMO_PASSWORD', 'CACHE_STORE', 'SESSION_DRIVER', 'QUEUE_CONNECTION',
-    'MAIL_MAILER', 'LOG_CHANNEL', 'VIEW_COMPILED_PATH', 'RESTOFLOW_DEV_HOST', 'RESTOFLOW_API_HOST', 'RESTOFLOW_PACK11_CACHE_ROOT',
-    'APP_URL', 'CLIENT_APP_URL', 'VITE_CLIENT_APP_URL'
+    'MAIL_MAILER', 'LOG_CHANNEL', 'VIEW_COMPILED_PATH', 'RESTOFLOW_DEV_HOST', 'RESTOFLOW_API_HOST', 'RESTOFLOW_API_PORT', 'RESTOFLOW_PACK11_CACHE_ROOT',
+    'APP_URL', 'CLIENT_APP_URL', 'VITE_CLIENT_APP_URL', 'RESTOFLOW_EDITION', 'RESTOFLOW_PRINTING_NETWORK_ENABLED'
 )
 $originalEnvironment = @{}
 foreach ($name in $environmentNames) {
@@ -120,20 +145,23 @@ try {
     $env:DB_USERNAME = 'isolated_sqlite_demo'
     $env:DB_PASSWORD = ''
     $env:RESTOFLOW_MYSQL_INTEGRATION = '0'
-    $env:CACHE_STORE = 'array'
+    $env:RESTOFLOW_EDITION = $demoEdition
+    if ($Lite) { $env:RESTOFLOW_PRINTING_NETWORK_ENABLED = 'false' }
+    $env:CACHE_STORE = if ($Lite) { 'database' } else { 'array' }
     $env:SESSION_DRIVER = 'array'
     $env:QUEUE_CONNECTION = 'sync'
     $env:MAIL_MAILER = 'array'
     $env:LOG_CHANNEL = 'stderr'
     $env:VIEW_COMPILED_PATH = Join-Path $runDirectory 'views'
-    $env:RESTOFLOW_DEV_HOST = '127.0.0.1'
+    $env:RESTOFLOW_DEV_HOST = $frontendHost
     $env:RESTOFLOW_API_HOST = '127.0.0.1'
-    $env:APP_URL = 'http://127.0.0.1:8000'
-    $env:CLIENT_APP_URL = 'http://127.0.0.1:5173'
-    $env:VITE_CLIENT_APP_URL = 'http://127.0.0.1:5173'
+    $env:RESTOFLOW_API_PORT = [string]$apiPort
+    $env:APP_URL = "http://127.0.0.1:$apiPort"
+    $env:CLIENT_APP_URL = "http://$($frontendHost):$clientPort"
+    $env:VITE_CLIENT_APP_URL = "http://$($frontendHost):$clientPort"
     New-Item -ItemType Directory -Path $env:VIEW_COMPILED_PATH | Out-Null
 
-    $securePassword = Read-Host 'Choose a private synthetic demo password (16–128 characters)' -AsSecureString
+    $securePassword = if ($DemoPassword) { $DemoPassword.Copy() } else { Read-Host 'Choose a private synthetic demo password (16 to 128 characters)' -AsSecureString }
     $passwordPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($securePassword)
     $password = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($passwordPointer)
     if ($password.Length -lt 16 -or $password.Length -gt 128) {
@@ -169,7 +197,7 @@ if (!$temporaryRoot || !$resolved || !hash_equals($temporaryRoot, dirname($resol
 if ($resolved && $expected && !hash_equals($expected, $resolved)) {
     $isolationFailures[] = 'configured_database_mismatch';
 }
-if (!$resolved || preg_match('/^RestoFlow-Pack11-E2E-[a-f0-9]{32}\.sqlite$/i', basename($resolved)) !== 1) {
+if (!$resolved || preg_match((getenv('RESTOFLOW_EDITION') === 'lite' ? '/^RestoFlow-Lite-Demo-[a-f0-9]{32}\.sqlite$/i' : '/^RestoFlow-Pack11-E2E-[a-f0-9]{32}\.sqlite$/i'), basename($resolved)) !== 1) {
     $isolationFailures[] = 'synthetic_database_name';
 }
 if ($config->get('database.connections.sqlite.url') || getenv('DB_URL') || getenv('DATABASE_URL') || getenv('DB_SOCKET')) {
@@ -268,7 +296,7 @@ $verifyScript = Join-Path $runDirectory 'verify-demo.php'
 $path = realpath((string) getenv('DB_DATABASE'));
 $temporaryRoot = realpath(sys_get_temp_dir());
 if (!$path || !$temporaryRoot || !hash_equals($temporaryRoot, dirname($path))
-    || preg_match('/^RestoFlow-Pack11-E2E-[a-f0-9]{32}\.sqlite$/i', basename($path)) !== 1) {
+    || preg_match((getenv('RESTOFLOW_EDITION') === 'lite' ? '/^RestoFlow-Lite-Demo-[a-f0-9]{32}\.sqlite$/i' : '/^RestoFlow-Pack11-E2E-[a-f0-9]{32}\.sqlite$/i'), basename($path)) !== 1) {
     fwrite(STDERR, "Synthetic data verification target failed.\n");
     exit(41);
 }
@@ -277,6 +305,15 @@ $restaurants = $pdo->query('SELECT slug, pack05_financial_active FROM restaurant
 $users = $pdo->query('SELECT email, role, password FROM users ORDER BY email')->fetchAll(PDO::FETCH_ASSOC);
 $expectedRoles = ['admin@pack11.test'=>'super_admin','bar@pack11.test'=>'bar','cashier@pack11.test'=>'cashier',
     'isolation-owner@pack11.test'=>'owner','kitchen@pack11.test'=>'kitchen','owner@pack11.test'=>'owner','waiter@pack11.test'=>'waiter'];
+if (getenv('RESTOFLOW_EDITION') === 'lite') {
+    $expectedRoles = ['cashier@lite.test'=>'cashier', 'isolation-owner@lite.test'=>'owner',
+        'owner@lite.test'=>'owner', 'waiter@lite.test'=>'waiter'];
+    if ((int) $pdo->query("SELECT COUNT(*) FROM restaurant_printers WHERE adapter = 'simulated'")->fetchColumn() !== 3
+        || (int) $pdo->query("SELECT COUNT(*) FROM printer_routes")->fetchColumn() !== 3) {
+        fwrite(STDERR, "Lite simulated printer fixture verification failed.\n");
+        exit(46);
+    }
+}
 $password = getenv('RESTOFLOW_PACK11_DEMO_PASSWORD');
 if (count($restaurants) !== 2 || count($users) !== count($expectedRoles) || !is_string($password)) {
     fwrite(STDERR, "Synthetic fixture count verification failed.\n");
@@ -327,16 +364,24 @@ if ($securePassword) {
 
 $apiOutput = Join-Path $runDirectory 'api.stdout.log'
 $apiError = Join-Path $runDirectory 'api.stderr.log'
-$api = Start-Process -FilePath $PhpPath -ArgumentList @('artisan', 'serve', '--host=127.0.0.1', '--port=8000', '--no-reload') `
-    -WorkingDirectory $backendRoot -WindowStyle Hidden -RedirectStandardOutput $apiOutput -RedirectStandardError $apiError -PassThru
+if ($Lite) {
+    $router = Join-Path $backendRoot 'vendor\laravel\framework\src\Illuminate\Foundation\resources\server.php'
+    $apiPublic = Join-Path $backendRoot 'public'
+    $apiArguments = @('-S', "127.0.0.1:$apiPort", ('"{0}"' -f $router))
+    $api = Start-Process -FilePath $PhpPath -ArgumentList $apiArguments -WorkingDirectory $apiPublic `
+        -WindowStyle Hidden -RedirectStandardOutput $apiOutput -RedirectStandardError $apiError -PassThru
+} else {
+    $api = Start-Process -FilePath $PhpPath -ArgumentList @('artisan', 'serve', '--host=127.0.0.1', "--port=$apiPort", '--tries=1', '--no-reload') `
+        -WorkingDirectory $backendRoot -WindowStyle Hidden -RedirectStandardOutput $apiOutput -RedirectStandardError $apiError -PassThru
+}
 $startedProcesses += $api
 
 $nodeCommand = Get-Command node.exe -ErrorAction Stop
 $apps = @(
-    @{ Name = 'business'; Path = (Join-Path $repositoryRoot 'business-app'); Port = 5174 },
-    @{ Name = 'client'; Path = (Join-Path $repositoryRoot 'client-app'); Port = 5173 },
-    @{ Name = 'admin'; Path = (Join-Path $repositoryRoot 'admin-app'); Port = 5175 }
+    @{ Name = 'business'; Path = (Join-Path $repositoryRoot 'business-app'); Port = $businessPort },
+    @{ Name = 'client'; Path = (Join-Path $repositoryRoot 'client-app'); Port = $clientPort }
 )
+if (-not $Lite) { $apps += @{ Name = 'admin'; Path = (Join-Path $repositoryRoot 'admin-app'); Port = 5175 } }
 $viteEnvironmentNames = @(
     'APP_ENV', 'APP_KEY', 'APP_CONFIG_CACHE', 'APP_PACKAGES_CACHE', 'APP_SERVICES_CACHE', 'APP_ROUTES_CACHE', 'APP_EVENTS_CACHE',
     'DB_CONNECTION', 'DB_DATABASE', 'DB_URL', 'DATABASE_URL', 'DB_SOCKET', 'DB_HOST', 'DB_PORT', 'DB_USERNAME', 'DB_PASSWORD',
@@ -353,7 +398,7 @@ try {
         $viteScript = Join-Path $app.Path 'node_modules\vite\bin\vite.js'
         $stdout = Join-Path $runDirectory "$($app.Name).stdout.log"
         $stderr = Join-Path $runDirectory "$($app.Name).stderr.log"
-        $vite = Start-Process -FilePath $nodeCommand.Source -ArgumentList @("`"$viteScript`"", '--host=127.0.0.1', '--strictPort') `
+        $vite = Start-Process -FilePath $nodeCommand.Source -ArgumentList @("`"$viteScript`"", "--host=$frontendHost", "--port=$($app.Port)", '--strictPort') `
             -WorkingDirectory $app.Path -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
         $startedProcesses += $vite
     }
@@ -364,12 +409,13 @@ try {
 }
 
 $urls = [ordered]@{
-    api_health = 'http://127.0.0.1:8000/api/health'
-    business_app = 'http://127.0.0.1:5174/'
-    business_api_proxy = 'http://127.0.0.1:5174/api/health'
-    client_app = 'http://127.0.0.1:5173/'
-    admin_app = 'http://127.0.0.1:5175/'
+    api_health = "http://127.0.0.1:$apiPort/api/health"
+    business_app = "http://$($frontendHost):$businessPort/"
+    business_api_proxy = "http://$($frontendHost):$businessPort/api/health"
+    client_app = "http://$($frontendHost):$clientPort/"
+    client_api_proxy = "http://$($frontendHost):$clientPort/api/health"
 }
+if (-not $Lite) { $urls['admin_app'] = 'http://127.0.0.1:5175/' }
 $httpResults = [ordered]@{}
 foreach ($entry in $urls.GetEnumerator()) {
     $success = $false
@@ -385,9 +431,10 @@ foreach ($entry in $urls.GetEnumerator()) {
 }
 
 $manifest = [ordered]@{
+    edition = $demoEdition
     database = $resolvedDatabasePath
-    restaurants = @('pack11-demo-bistro', 'pack11-isolation-cafe')
-    accounts = @('owner@pack11.test', 'waiter@pack11.test', 'cashier@pack11.test', 'kitchen@pack11.test', 'bar@pack11.test', 'isolation-owner@pack11.test', 'admin@pack11.test')
+    restaurants = if ($Lite) { @('lite-demo-bistro','lite-isolation-cafe') } else { @('pack11-demo-bistro', 'pack11-isolation-cafe') }
+    accounts = if ($Lite) { @('owner@lite.test', 'waiter@lite.test', 'cashier@lite.test', 'isolation-owner@lite.test') } else { @('owner@pack11.test', 'waiter@pack11.test', 'cashier@pack11.test', 'kitchen@pack11.test', 'bar@pack11.test', 'isolation-owner@pack11.test', 'admin@pack11.test') }
     pack05_active = $false
     urls = $urls
     http = $httpResults
@@ -402,7 +449,7 @@ $status = 'ready'
 Set-Content -LiteralPath $statusPath -Value 'ready' -Encoding Ascii
 Write-Output "Synthetic demo manifest: $manifestPath"
 Write-Output "Synthetic database: $resolvedDatabasePath"
-Write-Output "Demo emails: owner@pack11.test, waiter@pack11.test, cashier@pack11.test, kitchen@pack11.test, bar@pack11.test, isolation-owner@pack11.test, admin@pack11.test"
+Write-Output "Demo emails: $($manifest.accounts -join ', ')"
 Write-Output "Server check results: $($httpResults | ConvertTo-Json -Compress)"
 Write-Output 'The private password was not printed or saved to the manifest.'
 } catch {
@@ -410,7 +457,7 @@ Write-Output 'The private password was not printed or saved to the manifest.'
     if (Test-Path -LiteralPath $statusPath) {
         Set-Content -LiteralPath $statusPath -Value 'failed' -Encoding Ascii
     }
-    Write-Output 'Pack 11 demo setup stopped. No protected database was targeted; inspect this window for a safe diagnostic.'
+    Write-Output 'Demo setup stopped. No protected database was targeted; inspect this window for a safe diagnostic.'
     Write-Output $_.Exception.Message
 } finally {
     if ($passwordPointer -ne [IntPtr]::Zero) {
@@ -425,6 +472,11 @@ Write-Output 'The private password was not printed or saved to the manifest.'
         [Environment]::SetEnvironmentVariable($name, $originalEnvironment[$name], 'Process')
     }
     if ($status -ne 'ready') {
+        if ($Lite) {
+            foreach ($process in $startedProcesses) {
+                if (-not $process.HasExited) { Stop-Process -InputObject $process -ErrorAction SilentlyContinue }
+            }
+        }
         Write-Output "Demo setup status: $status; generated SQLite file, if any, was preserved for inspection. Status file: $statusPath"
     }
 }

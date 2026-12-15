@@ -1,5 +1,9 @@
 # RestoFlow V3 — Implementation Status
 
+## RestoFlow Lite V1.0
+
+The Lite worktree includes enforced edition boundaries, staff dine-in entry, the daily dashboard, existing QR, cashier, takeaway and printer workflows, and an isolated Windows demo. The development checkpoint records executed checks and remaining field verification. [Lite installation and verification guide](RESTOFLOW_LITE.md)
+
 **Last updated:** 2026-12-10
 **Current branch:** `feature/pack-11-release-readiness`
 **Latest verified runtime-source HEAD:** `2c6cc3e` (`Harden local database setup and migration safety checks`)

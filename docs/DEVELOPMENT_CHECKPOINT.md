@@ -2,7 +2,22 @@
 
 Update this file at each pack boundary and whenever work is interrupted. On resume, read this file, then inspect `git status`, branch, and HEAD before changing anything. Keep failed, skipped, blocked, and unverified checks distinct from passed checks.
 
-## Active checkpoint
+## Active checkpoint — RestoFlow Lite V1.0 (2026-12-15)
+
+- **Goal.** Deliver an isolated single-location Lite edition with local POS, QR ordering, tables, takeaway, menu, printing, daily totals and close.
+- **Branch and reviewed application HEAD.** `feature/restoflow-lite-v1` at `f82e1f0`, based on integrated V3 commit `a77beb1`. The worktree is attached at `C:\Users\bouzo\.codex\worktrees\restoflow-lite-v1\RestoFlow-V3`.
+- **Changed scope.** Edition enforcement, Owner/Waiter/Cashier access, idempotent staff table orders, daily sales and payment totals, localized Lite screens, and a fresh-SQLite first-owner installer. The Windows launcher uses dedicated ports and simulated printers. [Lite guide](RESTOFLOW_LITE.md)
+- **Passed.** Focused `scripts/test-laravel-isolated.ps1 -Filter LiteEditionTest` with 4 tests and 107 assertions. Business, Client and Admin `npm run build` and `npm run lint`. `node --test scripts/*.test.mjs` with 76 passes. Locale-key parity and form-control labels across all three apps. PHP syntax on all changed files, PowerShell launcher parsing, and Git whitespace checks.
+- **Full Laravel passed.** The final run of scripts/test-laravel-isolated.ps1 used PHP 8.4, the original lockfile and verified SQLite :memory:. It discovered 252 tests, passed 234, skipped 18 opt-in MariaDB checks and recorded 2,579 assertions. The PHP test profile enabled Sodium, supplied the OpenSSL configuration and used a temporary compiled view directory.
+- **Synthetic HTTP and outage.** The launcher verified an empty dedicated SQLite file and 35 migrations. API health, both frontend roots and both proxies returned 200. Authenticated loopback checks covered owner/waiter login, opening a table, staff replay, QR order and tracking, and daily totals. Stopping the demo PHP process caused the Business proxy to return 502. The identified demo processes were stopped after the checks.
+- **Release audit failed.** `composer audit --locked --no-dev --format=summary` exited 1 with 24 advisories across 7 packages on the inherited production lockfile.
+- **Blocked.** Automatic approval review rejected binding the test services to the PC’s private LAN address. Cross-device LAN testing requires authorization for that exposure.
+- **Unverified.** Authenticated browser and QR-camera workflows, physical printers, WAN-disconnected traffic from multiple physical clients, production proxy configuration, sustained concurrency, and backup and restore. MariaDB cases remain opt-in and no connection was made.
+- **Protected boundaries.** The original V3 checkout at `a77beb1` retains its tracked and untracked work. Tests used only process-isolated SQLite and newly created synthetic Lite files. Protected restaurant databases, real environment files and Pack 05 activation were untouched. Work stayed local.
+- **Next concrete task.** Address the inherited dependency advisories, then run the café pilot checks with an authorized test network, a staff device, a customer device, and the intended printer models.
+
+
+## Historical V3 checkpoint
 
 - **Objective:** Continue Pack 11 release-readiness work. Generic HTTP 5xx errors and exact fixed 4xx messages across core restaurant workflows are localized safely in all three apps, and CI action references are pinned to verified commits. Backend Super Admin bootstrap remains blocked on required Laravel Boost setup and safe cross-process locking.
 - **Branch:** `feature/pack-11-release-readiness`
