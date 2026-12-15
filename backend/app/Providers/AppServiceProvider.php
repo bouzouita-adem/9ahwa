@@ -8,6 +8,9 @@ use App\Support\Backup\ProcessBackupKeyRing;
 use App\Contracts\PrinterAdapter;
 use Fruitcake\Cors\CorsService;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Console\Events\CommandStarting;
+use Illuminate\Support\Facades\Event;
+use RuntimeException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
@@ -52,6 +55,13 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->configureRateLimiters();
+
+        Event::listen(CommandStarting::class, function (CommandStarting $event): void {
+            if (config('edition.mode') === 'lite'
+                && preg_match('/^(pack08:|saas:|subscriptions:)/', $event->command ?? '') === 1) {
+                throw new RuntimeException('This command is unavailable in RestoFlow Lite.');
+            }
+        });
     }
 
     /**

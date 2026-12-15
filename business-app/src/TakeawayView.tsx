@@ -14,7 +14,7 @@ type Order={id:number;pickup_number:number;branch_id:number|null;payment_mode:st
 type Drawer={id:number;name:string;is_default:boolean|number}
 type Snapshot={role:string;payment_mode:'pay_before_preparation'|'pay_at_pickup';branches:{id:number;name:string}[];products:Product[];orders:Order[];cash_drawers:Drawer[]}
 type Selection={quantity:string;optionIds:number[]}
-type Props={token:string;role:string}
+type Props={token:string;role:string;lite?:boolean}
 type Translator=(key:string,values?:Record<string,string|number>)=>string
 function groupCount(group:OptionGroup,ids:number[]):number{return group.options.filter(option=>ids.includes(option.id)).length}
 function forBranch(product:Product,branchId:string):Product{
@@ -35,7 +35,7 @@ const paymentModeKeys:Record<string,string>={pay_before_preparation:'takeaway_pa
 const orderStateKeys:Record<string,string>={created:'takeaway_status_created',accepted:'takeaway_status_accepted',preparing:'takeaway_status_preparing',ready:'takeaway_status_ready',handed_over:'takeaway_status_handed_over',cancelled:'takeaway_status_cancelled'}
 const stationMessageKeys:Record<Item['station'],string>={kitchen:'role_kitchen',bar:'role_bar'}
 
-export default function TakeawayView({token,role}:Props){
+export default function TakeawayView({token,role,lite=false}:Props){
  const {locale,t}=useBusinessLocale()
  const [snapshot,setSnapshot]=useState<Snapshot|null>(null)
  const [selection,setSelection]=useState<Record<number,Selection>>({})
@@ -50,7 +50,7 @@ export default function TakeawayView({token,role}:Props){
  const paymentRequests=useRef<Record<number,{fingerprint:string;requestId:string}>>({})
  const isOwner=role==='owner';const canCreate=['owner','waiter','cashier'].includes(role)
  const canManage=['owner','waiter'].includes(role);const canPay=['owner','cashier'].includes(role)
- const canPrepare=['owner','kitchen','bar'].includes(role)
+ const canPrepare=['owner','kitchen','bar'].includes(role)||(lite&&role==='waiter')
 
  const refresh=useCallback(async()=>{
   try{setSnapshot(await api<Snapshot>('/business/takeaway','GET',undefined,token))}
@@ -150,7 +150,7 @@ export default function TakeawayView({token,role}:Props){
    <div className="row"><div><div className="eyebrow">{t('takeaway_pickup',{number:order.pickup_number})}</div><h3>{orderStateKeys[order.status]?t(orderStateKeys[order.status]):order.status}</h3>{order.branch_id&&<small>{snapshot?.branches.find(branch=>branch.id===order.branch_id)?.name??t('takeaway_branch_generic')}</small>}</div><span className="pill">{paymentModeKeys[order.payment_mode]?t(paymentModeKeys[order.payment_mode]):order.payment_mode}</span></div>
    {order.items.map(item=><div className="row line" key={item.id}><div><strong>{item.quantity} × {item.name}</strong>{item.selected_options.length>0&&<p>{t('takeaway_options')}: {item.selected_options.map(option=>`${option.group_name?`${option.group_name}: `:''}${option.name}`).join(', ')}</p>}{item.food_declarations_snapshot&&<details><summary>{foodDeclarationsText(locale,'edit')}</summary><p>{foodDeclarationsText(locale,'food')}: {item.food_declarations_snapshot.product.food_information?.[locale]||foodDeclarationsText(locale,'unknown')}</p><p>{foodDeclarationsText(locale,'allergens')}: {item.food_declarations_snapshot.product.allergen_declarations?.[locale]||foodDeclarationsText(locale,'unknown')}</p>{item.food_declarations_snapshot.options.map((option,index)=><div key={option.id}><strong>{item.selected_options[index]?.name??foodDeclarationsText(locale,'edit')}</strong><p>{foodDeclarationsText(locale,'food')}: {option.food_information?.[locale]||foodDeclarationsText(locale,'unknown')}</p><p>{foodDeclarationsText(locale,'allergens')}: {option.allergen_declarations?.[locale]||foodDeclarationsText(locale,'unknown')}</p></div>)}</details>}<small>{t(stationMessageKeys[item.station])} · {item.prep_status==='ready'?t('ops_ready'):item.prep_status==='preparing'?t('takeaway_preparing'):t('takeaway_to_prepare')}</small></div><span>{money(item.unit_millimes*item.quantity,locale)}</span>
     {canManage&&['accepted','preparing'].includes(order.status)&&order.payments.paid_millimes===0&&<input aria-label={t('takeaway_quantity_for',{item:item.name})} type="number" min="0" max="99" disabled={item.prep_status==='ready'} value={itemQuantities[order.id]?.[item.id]??String(item.quantity)} onChange={e=>setItemQuantities(current=>({...current,[order.id]:{...current[order.id],[item.id]:e.target.value}}))}/>}
-    {canPrepare&&['accepted','preparing'].includes(order.status)&&(role==='owner'||role===item.station)&&item.prep_status!=='ready'&&<button disabled={busy} onClick={()=>void perform(`/business/takeaway/items/${item.id}`,'POST',{status:item.prep_status==='preparing'?'ready':'preparing'})}>{item.prep_status==='preparing'?t('takeaway_mark_ready'):t('takeaway_start_preparation')}</button>}
+    {canPrepare&&['accepted','preparing'].includes(order.status)&&(role==='owner'||role===item.station||(lite&&role==='waiter'))&&item.prep_status!=='ready'&&<button disabled={busy} onClick={()=>void perform(`/business/takeaway/items/${item.id}`,'POST',{status:item.prep_status==='preparing'?'ready':'preparing'})}>{item.prep_status==='preparing'?t('takeaway_mark_ready'):t('takeaway_start_preparation')}</button>}
    </div>)}
    <div className="row"><strong>{t('takeaway_total')} : {money(order.total_millimes,locale)}</strong><span>{t('takeaway_paid')} : {money(order.payments.paid_millimes,locale)} · {t('takeaway_due')} : {money(order.payments.due_millimes,locale)}</span></div>
    {canManage&&['accepted','preparing'].includes(order.status)&&order.payments.paid_millimes===0&&<button disabled={busy} onClick={()=>void saveItems(order)}>{t('takeaway_save_quantities')}</button>}

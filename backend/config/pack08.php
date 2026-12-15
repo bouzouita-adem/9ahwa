@@ -1,14 +1,16 @@
 <?php
 
+$lite = env('RESTOFLOW_EDITION') === 'lite';
+
 return [
     // Each installation must identify its authority boundary explicitly in deployment config.
-    'installation_role' => env('RESTOFLOW_SYNC_INSTALLATION_ROLE', 'branch'),
+    'installation_role' => $lite ? 'standalone' : env('RESTOFLOW_SYNC_INSTALLATION_ROLE', 'branch'),
     'sync_device_token' => env('RESTOFLOW_SYNC_DEVICE_TOKEN', ''),
     'sync_cloud_url' => env('RESTOFLOW_SYNC_CLOUD_URL', ''),
     'sync_stale_after_minutes' => max(1, (int) env('RESTOFLOW_SYNC_STALE_AFTER_MINUTES', 1440)),
     'alert_email' => filter_var((string) env('RESTOFLOW_PACK08_ALERT_EMAIL', ''), FILTER_VALIDATE_EMAIL) ?: null,
     'backups' => [
-        'enabled' => filter_var(env('RESTOFLOW_BACKUPS_ENABLED', false), FILTER_VALIDATE_BOOL),
+        'enabled' => ! $lite && filter_var(env('RESTOFLOW_BACKUPS_ENABLED', false), FILTER_VALIDATE_BOOL),
         'directory' => env('RESTOFLOW_BACKUP_DIRECTORY', ''),
         'source_connection' => env('RESTOFLOW_BACKUP_SOURCE_CONNECTION', ''),
         'allowed_source_databases' => array_values(array_filter(array_map('trim', explode(',',

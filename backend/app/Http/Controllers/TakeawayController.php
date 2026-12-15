@@ -2,15 +2,17 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\User;
 use App\Jobs\ProcessPrintQueue;
+use App\Models\User;
+use App\Support\BranchProductCustomization;
 use App\Support\CashLedger;
 use App\Support\FinancialAudit;
-use App\Support\BranchProductCustomization;
 use App\Support\PrintQueue;
 use App\Support\ProductOptionSelection;
 use App\Support\SaasEntitlements;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -20,6 +22,7 @@ use Throwable;
 class TakeawayController extends Controller
 {
     private const PAYMENT_MODES = ['pay_before_preparation', 'pay_at_pickup'];
+
     private const STAFF_ROLES = ['owner', 'waiter', 'cashier', 'kitchen', 'bar'];
 
     private function currentUser(Request $request, array $roles = self::STAFF_ROLES, bool $lock = false): array
@@ -167,7 +170,7 @@ class TakeawayController extends Controller
         return [
             'role' => $user->role,
             'payment_mode' => $restaurant->takeaway_payment_mode,
-            'branches' => DB::table('restaurant_branches')->where('restaurant_id', $restaurantId)->where('active', true)
+            'branches' => config('edition.mode') === 'lite' ? [] : DB::table('restaurant_branches')->where('restaurant_id', $restaurantId)->where('active', true)
                 ->orderBy('name')->get(['id', 'name']),
             'cash_drawers' => in_array($user->role, ['owner', 'cashier'], true)
                 ? DB::table('cash_drawers')->where('restaurant_id', $restaurantId)->where('active', true)
@@ -453,19 +456,21 @@ class TakeawayController extends Controller
         return response()->noContent();
     }
 
-    public function updateItem(Request $request, int $itemId): \Illuminate\Http\Response
+    public function updateItem(Request $request, int $itemId): Response
     {
-        [$restaurantId] = $this->currentUser($request, ['owner', 'kitchen', 'bar']);
+        $lite = config('edition.mode') === 'lite';
+        $roles = $lite ? ['owner', 'waiter'] : ['owner', 'kitchen', 'bar'];
+        [$restaurantId] = $this->currentUser($request, $roles);
         $data = $request->validate(['status' => ['required', Rule::in(['preparing', 'ready'])]]);
 
-        DB::transaction(function () use ($restaurantId, $request, $itemId, $data): void {
+        DB::transaction(function () use ($restaurantId, $request, $itemId, $data, $lite, $roles): void {
             $this->lockRestaurant($restaurantId);
-            [, $actor] = $this->currentUser($request, ['owner', 'kitchen', 'bar'], true);
+            [, $actor] = $this->currentUser($request, $roles, true);
             $item = DB::table('takeaway_order_items as i')->join('takeaway_orders as o', 'o.id', '=', 'i.takeaway_order_id')
                 ->where('o.restaurant_id', $restaurantId)->where('i.id', $itemId)
                 ->select('i.*', 'o.id as order_id', 'o.status as order_status')->first();
             abort_unless($item, 404);
-            abort_unless($actor->role === 'owner' || $actor->role === $item->station, 403);
+            abort_unless($lite || $actor->role === 'owner' || $actor->role === $item->station, 403);
             $order = DB::table('takeaway_orders')->where('restaurant_id', $restaurantId)
                 ->where('id', $item->order_id)->lockForUpdate()->first();
             abort_unless($order && in_array($order->status, ['accepted', 'preparing'], true), 409,
@@ -488,6 +493,7 @@ class TakeawayController extends Controller
                     'prep_status' => 'preparing', 'preparing_by' => $actor->id,
                     'preparing_at' => now(), 'updated_at' => now(),
                 ]);
+
                 return;
             }
 

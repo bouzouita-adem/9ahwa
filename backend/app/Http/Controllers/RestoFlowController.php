@@ -1,20 +1,30 @@
 <?php
+
 namespace App\Http\Controllers;
-use App\Models\User;
+
+use App\Http\Middleware\EnforceEdition;
 use App\Jobs\ProcessPrintQueue;
+use App\Models\User;
+use App\Support\BranchProductCustomization;
+use App\Support\FinancialAudit;
 use App\Support\PrintQueue;
 use App\Support\ProductOptionSelection;
-use App\Support\BranchProductCustomization;
-use App\Support\TableZoneProductPricing;
 use App\Support\SaasEntitlements;
+use App\Support\Sync\SyncOutboxService;
+use App\Support\TableZoneProductPricing;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
-class RestoFlowController extends Controller {
+
+class RestoFlowController extends Controller
+{
     private function tenant(Request $r): int { $u=$r->user(); abort_unless($u->role==='owner' && $u->restaurant_id && $u->tokenCan('business'),403); abort_unless(DB::table('restaurants')->where('id',$u->restaurant_id)->where('active',true)->exists(),403,'Restaurant désactivé'); return (int)$u->restaurant_id; }
     private function admin(Request $r, bool $lock = false): User
     {
@@ -30,17 +40,22 @@ class RestoFlowController extends Controller {
     }
     public function login(Request $request, string $space)
     {
+        $lite = config('edition.mode') === 'lite';
+        abort_if($lite && $space !== 'business', 404);
         $data = $request->validate(['email' => 'required|email|max:255', 'password' => 'required|string|max:255']);
         $user = User::where('email', $data['email'])->first();
-        if (!$user || !Hash::check($data['password'], $user->password)) {
+        if (! $user || ! Hash::check($data['password'], $user->password)) {
             throw ValidationException::withMessages(['email' => 'Identifiants invalides.']);
         }
 
-        return DB::transaction(function () use ($user, $space) {
+        return DB::transaction(function () use ($user, $space, $lite) {
             // Serialize token issuance with password resets and recheck the verified hash.
             $current = User::query()->lockForUpdate()->find($user->id);
             $roles = $space === 'admin' ? ['super_admin', 'group_owner'] : ['owner', 'waiter', 'kitchen', 'bar', 'cashier', 'manager', 'accountant'];
-            if (!$current || $current->password !== $user->password || !$current->is_active || !in_array($current->role, $roles, true)) {
+            if ($lite) {
+                $roles = EnforceEdition::LITE_ROLES;
+            }
+            if (! $current || $current->password !== $user->password || ! $current->is_active || ! in_array($current->role, $roles, true)) {
                 throw ValidationException::withMessages(['email' => 'Identifiants invalides.']);
             }
             if ($space === 'business') {
@@ -53,6 +68,7 @@ class RestoFlowController extends Controller {
             ];
         });
     }
+
     public function logout(Request $r){$r->user()->currentAccessToken()->delete();return response()->noContent();}
     public function user(Request $r){return $r->user()->only(['id','name','email','role','restaurant_id']);}
     public function restaurants(Request $r){$this->admin($r);return DB::table('restaurants')->select('id','name','slug','active','created_at')->orderByDesc('id')->get();}
@@ -661,15 +677,22 @@ class RestoFlowController extends Controller {
     private function lockTable(int $tenant,int $id){$t=DB::table('dining_tables')->where('restaurant_id',$tenant)->where('id',$id)->lockForUpdate()->first();abort_unless($t,404);return $t;}
     public function openTable(Request $r, int $id)
     {
-        $tenant = $this->tenant($r);
+        $lite = config('edition.mode') === 'lite';
+        $tenant = $lite ? $this->staffRestaurant($r, ['owner', 'waiter']) : $this->tenant($r);
 
-        return DB::transaction(function () use ($tenant, $id): array {
+        return DB::transaction(function () use ($tenant, $id, $lite, $r): array {
+            if ($lite) {
+                $restaurant = DB::table('restaurants')->where('active', true)->lockForUpdate()->find($tenant);
+                $actor = User::query()->where('restaurant_id', $tenant)->lockForUpdate()->find($r->user()->id);
+                abort_unless($restaurant && $actor?->is_active && in_array($actor->role, ['owner', 'waiter'], true), 403);
+            }
             // Keep the same branch-before-table lock order as table reassignment.
             // Recheck the branch ID after locking the table to close the read/lock race.
             $scope = DB::table('dining_tables')->where('restaurant_id', $tenant)->where('id', $id)
                 ->first(['id', 'branch_id']);
             abort_unless($scope, 404);
             $branchId = $scope->branch_id === null ? null : (int) $scope->branch_id;
+            abort_if($lite && $branchId !== null, 404);
             if ($branchId !== null) {
                 $branch = DB::table('restaurant_branches')->where('restaurant_id', $tenant)
                     ->where('id', $branchId)->where('active', true)->lockForUpdate()->first();
@@ -686,7 +709,7 @@ class RestoFlowController extends Controller {
             $sessionEnd = $sessionStart->copy()->addHours(4);
             $reservationStart = $sessionStart->copy()->utc();
             $reservationEnd = $sessionEnd->copy()->utc();
-            if (Schema::hasTable('table_reservations')
+            if (! $lite && Schema::hasTable('table_reservations')
                 && Schema::hasColumn('table_reservations', 'starts_at')
                 && Schema::hasColumn('table_reservations', 'ends_at')
                 && Schema::hasColumn('table_reservations', 'status')) {
@@ -708,13 +731,14 @@ class RestoFlowController extends Controller {
             return ['pin' => $pin, 'expires_at' => $until];
         });
     }
+
     public function closeTable(Request $r,int $id){$tenant=$this->tenant($r);DB::transaction(function()use($tenant,$id){$t=$this->lockTable($tenant,$id);abort_if(DB::table('restaurant_orders')->where('restaurant_id',$tenant)->where('table_id',$id)->where('visit_id',$t->visit_id)->whereNotIn('status',['served','rejected'])->exists(),409,'Commandes en cours.');
         if($t->visit_id){$due=(int)DB::table('restaurant_orders')->where('restaurant_id',$tenant)->where('table_id',$id)->where('visit_id',$t->visit_id)->where('status','!=','rejected')->sum('total_millimes')-(int)DB::table('table_payments')->where('restaurant_id',$tenant)->where('table_id',$id)->where('visit_id',$t->visit_id)->sum('amount_millimes');abort_if($due>0,409,'Addition non réglée.');}
         DB::table('service_requests')->where('restaurant_id',$tenant)->where('table_id',$id)->where('visit_id',$t->visit_id)->where('status','open')->update(['status'=>'resolved','updated_at'=>now()]);
         DB::table('dining_tables')->where('id',$id)->update(['visit_id'=>null,'pin_hash'=>null,'visit_expires_at'=>null,'updated_at'=>now()]);});return response()->noContent();}
     private function tableByToken(string $token,bool $lock=false){$q=DB::table('dining_tables')->where('qr_token',$token);if($lock)$q->lockForUpdate();$t=$q->first();abort_unless($t,404);$q=DB::table('restaurants')->where('id',$t->restaurant_id)->where('active',true);$restaurant=$q->first();abort_unless($restaurant,404);return [$t,$restaurant];}
     private function isOpen($t):bool {return $t->visit_id && $t->visit_expires_at && now()->lt(\Illuminate\Support\Carbon::parse($t->visit_expires_at));}
-    public function menu(string $token)
+    public function menu(string $token): array
     {
         [$table, $restaurant] = $this->tableByToken($token);
         if ($table->branch_id !== null) {
@@ -735,7 +759,9 @@ class RestoFlowController extends Controller {
         $products = TableZoneProductPricing::apply($products, (int) $restaurant->id,
             $table->zone_id === null ? null : (int) $table->zone_id);
         $this->attachOptionGroups($products, (int) $restaurant->id, true);
-        return ['restaurant' => ['name' => $restaurant->name, 'color' => $restaurant->color],
+
+        return ['edition' => config('edition.mode'),
+            'restaurant' => ['name' => $restaurant->name, 'color' => $restaurant->color],
             'table' => ['name' => $table->name, 'open' => $this->isOpen($table)],
             'categories' => DB::table('menu_categories')->where('restaurant_id', $restaurant->id)->select('id', 'name')->get(),
             'products' => $products];
@@ -748,15 +774,13 @@ class RestoFlowController extends Controller {
         return json_decode((string) $value, true, 512, JSON_THROW_ON_ERROR);
     }
 
-    public function placeOrder(Request $r, string $token)
+    public function placeOrder(Request $r, string $token): array|JsonResponse
     {
         $v = $r->validate([
             'pin' => 'required|string|regex:/^[0-9]{6}$/', 'request_id' => 'required|uuid',
             'tracking_token' => 'required|string|regex:/^[0-9a-f]{64}$/',
-            'items' => 'required|array|min:1|max:30', 'items.*.product_id' => 'required|integer|distinct',
-            'items.*.quantity' => 'required|integer|min:1|max:20',
-            'items.*.option_ids' => 'sometimes|array|max:20', 'items.*.option_ids.*' => 'integer|distinct',
-        ]);
+        ] + $this->dineInItemRules());
+
         return DB::transaction(function () use ($v, $token) {
             [$table, $restaurant] = $this->tableByToken($token, true);
             if ($table->branch_id !== null) {
@@ -768,68 +792,153 @@ class RestoFlowController extends Controller {
             abort_unless($this->isOpen($table) && $table->pin_hash
                 && Hash::check($v['pin'], $table->pin_hash), 422, 'Session fermée ou PIN incorrect.');
             $hash = hash('sha256', $v['tracking_token']);
-            $old = DB::table('restaurant_orders')->where('table_id', $table->id)
-                ->where('visit_id', $table->visit_id)->where('request_id', $v['request_id'])->first();
-            if ($old) {
-                abort_unless(hash_equals($old->tracking_hash, $hash), 409);
-                return ['id' => $old->id, 'total_millimes' => $old->total_millimes, 'status' => $old->status];
-            }
-            $products = DB::table('menu_products')->where('restaurant_id', $restaurant->id)
-                ->whereIn('id', array_column($v['items'], 'product_id'))->orderBy('id')->lockForUpdate()->get();
-            $products = BranchProductCustomization::apply(
-                $products, $table->branch_id === null ? null : (int) $table->branch_id, true
-            )->keyBy('id');
-            $products = TableZoneProductPricing::apply($products, (int) $restaurant->id,
-                $table->zone_id === null ? null : (int) $table->zone_id, true)->keyBy('id');
-            $orderItems = [];
-            $total = 0;
-            foreach ($v['items'] as $item) {
-                $product = $products->get($item['product_id']);
-                abort_unless($product && (bool) $product->available, 422, 'Produit indisponible.');
-                $optionIds = $item['option_ids'] ?? [];
-                $selected = ProductOptionSelection::availableForOrder((int) $restaurant->id,
-                    (int) $product->id, $optionIds);
-                $delta = (int) $selected->sum('price_delta_millimes');
-                $unit = (int) $product->price_millimes + $delta;
-                $total += $unit * $item['quantity'];
-                $orderItems[] = ['product_id' => $product->id, 'name' => $product->name,
-                    'unit_millimes' => $unit, 'quantity' => $item['quantity'], 'station' => $product->station,
-                    'prep_status' => 'pending',
-                    'selected_options' => $selected->map(function ($option): array {
-                        $snapshot = ['id' => (int) $option->id, 'name' => $option->name,
-                            'price_delta_millimes' => (int) $option->price_delta_millimes];
-                        if ($option->group_name !== null) $snapshot['group_name'] = $option->group_name;
-                        return $snapshot;
-                    })->values()->toJson()];
-                if (Schema::hasColumn('restaurant_order_items', 'food_declarations_snapshot')) {
-                    $orderItems[array_key_last($orderItems)]['food_declarations_snapshot'] = json_encode([
-                        'product' => [
-                            'food_information' => $this->decodeDeclarationValue($product->food_information ?? null),
-                            'allergen_declarations' => $this->decodeDeclarationValue($product->allergen_declarations ?? null),
-                        ],
-                        'options' => $selected->map(fn ($option): array => [
-                            'id' => (int) $option->id,
-                            'food_information' => $this->decodeDeclarationValue($option->food_information ?? null),
-                            'allergen_declarations' => $this->decodeDeclarationValue($option->allergen_declarations ?? null),
-                        ])->values()->all(),
-                    ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
-                }
-            }
-            $status = $restaurant->auto_accept ? 'accepted' : 'pending';
-            $id = DB::table('restaurant_orders')->insertGetId([
-                'restaurant_id' => $restaurant->id, 'branch_id' => $table->branch_id,
-                'table_id' => $table->id, 'visit_id' => $table->visit_id,
-                'request_id' => $v['request_id'], 'tracking_hash' => $hash, 'status' => $status,
-                'total_millimes' => $total, 'created_at' => now(), 'updated_at' => now(),
-            ]);
-            foreach ($orderItems as $orderItem) DB::table('restaurant_order_items')->insert($orderItem + ['order_id' => $id]);
-            if ($status === 'accepted'
-                && PrintQueue::enqueueDineIn((int) $restaurant->id, (int) $id, 'preparation') > 0) {
-                DB::afterCommit(fn () => ProcessPrintQueue::dispatch());
-            }
-            return response()->json(['id' => $id, 'status' => $status, 'total_millimes' => $total], 201);
+
+            return $this->persistDineInOrder($table, $restaurant, $v, $hash);
         });
     }
+
+    private function dineInItemRules(): array
+    {
+        return [
+            'items' => 'required|array|min:1|max:30', 'items.*.product_id' => 'required|integer|distinct',
+            'items.*.quantity' => 'required|integer|min:1|max:20',
+            'items.*.option_ids' => 'sometimes|array|max:20', 'items.*.option_ids.*' => 'integer|distinct',
+        ];
+    }
+
+    private function staffRestaurant(Request $request, array $roles = EnforceEdition::LITE_ROLES): int
+    {
+        $actor = $request->user();
+        abort_unless($actor && $actor->is_active && $actor->restaurant_id && $actor->tokenCan('business')
+            && in_array($actor->role, $roles, true), 403);
+        $id = (int) $actor->restaurant_id;
+        abort_unless(DB::table('restaurants')->where('id', $id)->where('active', true)->exists(), 403);
+
+        return $id;
+    }
+
+    public function staffTableMenu(Request $request, int $id): array
+    {
+        $restaurantId = $this->staffRestaurant($request);
+        $table = DB::table('dining_tables')->where('restaurant_id', $restaurantId)->whereNull('branch_id')->find($id);
+        abort_unless($table, 404);
+
+        return $this->menu($table->qr_token) + ['visit_id' => $table->visit_id];
+    }
+
+    public function placeStaffOrder(Request $request, int $id): array|JsonResponse
+    {
+        $restaurantId = $this->staffRestaurant($request);
+        $data = $request->validate([
+            'visit_id' => 'required|uuid',
+            'request_id' => 'required|uuid',
+        ] + $this->dineInItemRules());
+
+        return DB::transaction(function () use ($request, $restaurantId, $data, $id) {
+            $restaurant = DB::table('restaurants')->where('active', true)->lockForUpdate()->find($restaurantId);
+            $actor = User::query()->where('restaurant_id', $restaurantId)->lockForUpdate()->find($request->user()->id);
+            abort_unless($restaurant && $actor?->is_active
+                && in_array($actor->role, EnforceEdition::LITE_ROLES, true), 403);
+
+            $table = $this->lockTable($restaurantId, $id);
+            abort_unless($table->branch_id === null, 404);
+            abort_unless($table->visit_id === $data['visit_id'] && $this->isOpen($table), 409,
+                'La session de cette table a changé ou est fermée.');
+
+            $items = array_map(function (array $item): array {
+                $options = array_map('intval', $item['option_ids'] ?? []);
+                sort($options, SORT_NUMERIC);
+
+                return [
+                    'product_id' => (int) $item['product_id'],
+                    'quantity' => (int) $item['quantity'],
+                    'option_ids' => $options,
+                ];
+            }, $data['items']);
+            $fingerprint = hash_hmac('sha256', json_encode([
+                'staff', $actor->id, $table->id, $table->visit_id, $data['request_id'], $items,
+            ], JSON_THROW_ON_ERROR), (string) config('app.key'));
+
+            return $this->persistDineInOrder($table, $restaurant, $data, $fingerprint, $actor);
+        });
+    }
+
+    private function persistDineInOrder(object $table, object $restaurant, array $v, string $hash, ?User $actor = null): array|JsonResponse
+    {
+        $old = DB::table('restaurant_orders')->where('table_id', $table->id)
+            ->where('visit_id', $table->visit_id)->where('request_id', $v['request_id'])->first();
+        if ($old) {
+            abort_unless(hash_equals($old->tracking_hash, $hash), 409);
+
+            return ['id' => $old->id, 'total_millimes' => $old->total_millimes, 'status' => $old->status];
+        }
+        $products = DB::table('menu_products')->where('restaurant_id', $restaurant->id)
+            ->whereIn('id', array_column($v['items'], 'product_id'))->orderBy('id')->lockForUpdate()->get();
+        $products = BranchProductCustomization::apply(
+            $products, $table->branch_id === null ? null : (int) $table->branch_id, true
+        )->keyBy('id');
+        $products = TableZoneProductPricing::apply($products, (int) $restaurant->id,
+            $table->zone_id === null ? null : (int) $table->zone_id, true)->keyBy('id');
+        $orderItems = [];
+        $total = 0;
+        foreach ($v['items'] as $item) {
+            $product = $products->get($item['product_id']);
+            abort_unless($product && (bool) $product->available, 422, 'Produit indisponible.');
+            $optionIds = $item['option_ids'] ?? [];
+            $selected = ProductOptionSelection::availableForOrder((int) $restaurant->id,
+                (int) $product->id, $optionIds);
+            $delta = (int) $selected->sum('price_delta_millimes');
+            $unit = (int) $product->price_millimes + $delta;
+            $total += $unit * $item['quantity'];
+            $orderItems[] = ['product_id' => $product->id, 'name' => $product->name,
+                'unit_millimes' => $unit, 'quantity' => $item['quantity'], 'station' => $product->station,
+                'prep_status' => 'pending',
+                'selected_options' => $selected->map(function ($option): array {
+                    $snapshot = ['id' => (int) $option->id, 'name' => $option->name,
+                        'price_delta_millimes' => (int) $option->price_delta_millimes];
+                    if ($option->group_name !== null) {
+                        $snapshot['group_name'] = $option->group_name;
+                    }
+
+                    return $snapshot;
+                })->values()->toJson()];
+            if (Schema::hasColumn('restaurant_order_items', 'food_declarations_snapshot')) {
+                $orderItems[array_key_last($orderItems)]['food_declarations_snapshot'] = json_encode([
+                    'product' => [
+                        'food_information' => $this->decodeDeclarationValue($product->food_information ?? null),
+                        'allergen_declarations' => $this->decodeDeclarationValue($product->allergen_declarations ?? null),
+                    ],
+                    'options' => $selected->map(fn ($option): array => [
+                        'id' => (int) $option->id,
+                        'food_information' => $this->decodeDeclarationValue($option->food_information ?? null),
+                        'allergen_declarations' => $this->decodeDeclarationValue($option->allergen_declarations ?? null),
+                    ])->values()->all(),
+                ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+            }
+        }
+        $status = $actor !== null || $restaurant->auto_accept ? 'accepted' : 'pending';
+        $id = DB::table('restaurant_orders')->insertGetId([
+            'restaurant_id' => $restaurant->id, 'branch_id' => $table->branch_id,
+            'table_id' => $table->id, 'visit_id' => $table->visit_id,
+            'request_id' => $v['request_id'], 'tracking_hash' => $hash, 'status' => $status,
+            'total_millimes' => $total, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        foreach ($orderItems as $orderItem) {
+            DB::table('restaurant_order_items')->insert($orderItem + ['order_id' => $id]);
+        }
+        if ($actor !== null) {
+            FinancialAudit::record((int) $restaurant->id, $actor, 'staff_order_created',
+                subjectType: 'restaurant_order', subjectId: $id, amountMillimes: $total,
+                details: ['table_id' => $table->id]);
+        }
+        if ($status === 'accepted'
+            && PrintQueue::enqueueDineIn((int) $restaurant->id, (int) $id, 'preparation') > 0) {
+            DB::afterCommit(fn () => ProcessPrintQueue::dispatch());
+        }
+
+        return response()->json(['id' => $id, 'status' => $status, 'total_millimes' => $total], 201);
+    }
+
     public function tracking(Request $r){$v=$r->validate(['token'=>'required|string|regex:/^[0-9a-f]{64}$/']);$o=DB::table('restaurant_orders as o')->join('restaurants as r','r.id','=','o.restaurant_id')->where('o.tracking_hash',hash('sha256',$v['token']))->where('r.active',true)->select('o.id','o.status','o.total_millimes')->first();abort_unless($o,404);return $o;}
     public function updateOrder(Request $r, int $id)
     {

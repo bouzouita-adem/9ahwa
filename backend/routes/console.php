@@ -50,5 +50,7 @@ Artisan::command('printing:process-queue', function () {
     return self::SUCCESS;
 })->purpose('Process due simulated printer jobs and recover delayed retries');
 
-app(Schedule::class)->command('subscriptions:expire')->dailyAt('00:10');
+if (config('edition.mode') === 'v3') {
+    app(Schedule::class)->command('subscriptions:expire')->dailyAt('00:10');
+}
 app(Schedule::class)->command('printing:process-queue')->everyMinute();

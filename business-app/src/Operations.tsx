@@ -3,6 +3,8 @@ import type {FormEvent} from 'react'
 import {api,errorText,money,secureUuidV4,statusLabel} from './api'
 import CashLedgerView from './CashLedgerView'
 import TakeawayView from './TakeawayView'
+import DailySummary from './DailySummary'
+import StaffOrderEntry from './StaffOrderEntry'
 import {useBusinessLocale} from './locale-context'
 import TableSessionActions from './TableSessionActions'
 import {operationsAlertText} from './operationsAlertText'
@@ -18,13 +20,13 @@ type Table={id:number;name:string;branch_id:number|null;zone_id:number|null;visi
 type Snapshot={role:string;restaurant:string;orders:Order[];requests:ServiceRequest[];bills:Bill[];tables:Table[];table_session_mutations_enabled:boolean;cash_drawers:{id:number;name:string;is_default:boolean}[]}
 type Employee={id:number;name:string;email:string;role:string;is_active:boolean|number}
 type ManagerInvitation={id:number;user_id:number;name:string;email:string;status:'pending'|'accepted'|'expired'|'revoked';expires_at:string;created_at:string}
-type Props={token:string;role:string;onLogout?:()=>void;mode?:'all'|'service'|'cashier'|'employees'}
+type Props={token:string;role:string;onLogout?:()=>void;lite?:boolean;mode?:'all'|'service'|'cashier'|'employees'}
 
 const roleMessageKeys:Record<string,string>={call_server:'role_call_server',request_bill:'role_request_bill',kitchen:'role_kitchen',bar:'role_bar',cash:'role_cash',card_terminal:'role_card_terminal',manager:'role_manager',owner:'role_owner',waiter:'role_waiter',cashier:'role_cashier',accountant:'role_accountant'}
 const inviteStatusKeys:Record<ManagerInvitation['status'],string>={pending:'ops_invitation_pending',accepted:'ops_invitation_accepted',expired:'ops_invitation_expired',revoked:'ops_invitation_revoked'}
 const orderStatusKeys:Record<string,string>={pending:'order_pending',accepted:'order_accepted',preparing:'order_preparing',ready:'order_ready',served:'order_served',rejected:'order_rejected'}
 
-export default function Operations({token,role,onLogout,mode='all'}:Props){
+export default function Operations({token,role,onLogout,mode='all',lite=false}:Props){
  const {locale,t}=useBusinessLocale()
  const roleLabel=(value:string)=>roleMessageKeys[value]?t(roleMessageKeys[value]):value
  const dateLabel=(value:string)=>new Date(value).toLocaleString(locale==='fr'?'fr-TN':locale==='ar'?'ar-TN':'en-GB')
@@ -60,7 +62,8 @@ export default function Operations({token,role,onLogout,mode='all'}:Props){
  const isOwner=role==='owner'
  const canCash=(isOwner||role==='cashier')&&(mode==='all'||mode==='cashier')
  const canService=(isOwner||role==='waiter'||role==='cashier')&&(mode==='all'||mode==='service')
- const canPrepare=(isOwner||role==='kitchen'||role==='bar')&&(mode==='all'||mode==='service')
+ const canPrepare=(isOwner||role==='kitchen'||role==='bar'||(lite&&role==='waiter'))&&(mode==='all'||mode==='service')
+ const staffRoles=lite?['waiter','cashier']:['waiter','kitchen','bar','cashier','accountant']
  const canWaiter=(isOwner||role==='waiter')&&(mode==='all'||mode==='service')
 
  async function refresh(){
@@ -69,8 +72,8 @@ export default function Operations({token,role,onLogout,mode='all'}:Props){
  }
  const refreshEmployees=useCallback(async()=>{
   if(!isOwner||mode!=='employees')return
-  try{const [people,invites]=await Promise.all([api<Employee[]>('/business/employees','GET',undefined,token),api<ManagerInvitation[]>('/business/manager-invitations','GET',undefined,token)]);setEmployees(people);setInvitations(invites)}catch(e){setError(errorText(e))}
- },[isOwner,mode,setError,token])
+  try{const [people,invites]=await Promise.all([api<Employee[]>('/business/employees','GET',undefined,token),lite?Promise.resolve([]):api<ManagerInvitation[]>('/business/manager-invitations','GET',undefined,token)]);setEmployees(people);setInvitations(invites)}catch(e){setError(errorText(e))}
+ },[isOwner,lite,mode,token])
  useEffect(()=>{let live=true
   const reload=()=>api<Snapshot>('/business/operations','GET',undefined,token).then(d=>{if(live){
    const orderIds=new Set(d.orders.map(order=>order.id))
@@ -175,13 +178,15 @@ export default function Operations({token,role,onLogout,mode='all'}:Props){
     <div className="grid">{data.requests.map(r=><div className="panel" key={r.id}><div className="eyebrow">{r.table_name}</div><h3>{roleLabel(r.type)}</h3><p><time dateTime={r.created_at} title={dateLabel(r.created_at)}>{requestAge(r.created_at)}</time></p><button disabled={busy} onClick={()=>void perform(`/business/operations/requests/${r.id}/resolve`,'POST')}>{t('ops_mark_resolved')}</button></div>)}</div>
     {!data.requests.length&&<p>{t('ops_no_requests')}</p>}
    </section>}
-   {canWaiter&&data.tables.length>0&&<TableSessionActions tables={data.tables} token={token} enabled={data.table_session_mutations_enabled} onComplete={refresh}/>}
+   {lite&&role==='cashier'&&mode==='all'&&<DailySummary token={token}/>}
+   {lite&&(canWaiter||canCash)&&<StaffOrderEntry tables={data.tables} token={token} role={role} onSaved={refresh}/>}
+   {!lite&&canWaiter&&data.tables.length>0&&<TableSessionActions tables={data.tables} token={token} enabled={data.table_session_mutations_enabled} onComplete={refresh}/>}
    {(canWaiter||canPrepare)&&<section className="panel"><div className="row"><h2>{t('ops_service_kitchen')}</h2><small>{t('ops_refresh_4s')}</small></div>
     <div className="grid">{data.orders.filter(o=>!['served','rejected'].includes(o.status)).map(o=><article className="panel stack" key={o.id}>
      <div className="row"><h3>{o.table_name} · #{o.id}</h3><span className="pill">{orderStatusKeys[o.status]?t(orderStatusKeys[o.status]):statusLabel[o.status]??o.status}</span></div>
      {o.items.map(i=><div className="row line" key={i.id}><div><strong>{i.quantity} × {i.name}</strong>{i.selected_options?.length>0&&<p>{t('ops_options')}: {i.selected_options.map(option=>`${option.group_name?`${option.group_name}: `:''}${option.name}`).join(', ')}</p>}{i.food_declarations_snapshot&&<details><summary>{foodDeclarationsText(locale,'edit')}</summary><p>{foodDeclarationsText(locale,'food')}: {i.food_declarations_snapshot.product.food_information?.[locale]||foodDeclarationsText(locale,'unknown')}</p><p>{foodDeclarationsText(locale,'allergens')}: {i.food_declarations_snapshot.product.allergen_declarations?.[locale]||foodDeclarationsText(locale,'unknown')}</p>{i.food_declarations_snapshot.options.map((option,index)=><div key={option.id}><strong>{i.selected_options[index]?.name??foodDeclarationsText(locale,'edit')}</strong><p>{foodDeclarationsText(locale,'food')}: {option.food_information?.[locale]||foodDeclarationsText(locale,'unknown')}</p><p>{foodDeclarationsText(locale,'allergens')}: {option.allergen_declarations?.[locale]||foodDeclarationsText(locale,'unknown')}</p></div>)}</details>}<p>{roleLabel(i.station)} · {i.prep_status==='ready'?t('ops_ready'):t('ops_to_prepare')}</p></div>
       {canWaiter&&['accepted','preparing'].includes(o.status)&&<input aria-label={t('ops_quantity_for',{item:i.name})} type="number" min="0" max="99" disabled={i.prep_status==='ready'} value={orderQuantities[o.id]?.[i.id]??String(i.quantity)} onChange={e=>setOrderQuantities(current=>({...current,[o.id]:{...current[o.id],[i.id]:e.target.value}}))}/>}
-      {canPrepare&&(isOwner||role===i.station)&&i.prep_status!=='ready'&&['accepted','preparing'].includes(o.status)&&<button disabled={busy} onClick={()=>void perform(`/business/operations/items/${i.id}/ready`,'POST')}>{t('ops_ready')}</button>}
+      {canPrepare&&(lite||isOwner||role===i.station)&&i.prep_status!=='ready'&&['accepted','preparing'].includes(o.status)&&<button disabled={busy} onClick={()=>void perform(`/business/operations/items/${i.id}/ready`,'POST')}>{t('ops_ready')}</button>}
      </div>)}
      <strong>{money(o.total_millimes,locale)}</strong>
      {canWaiter&&['accepted','preparing'].includes(o.status)&&<button disabled={busy} onClick={()=>void saveOrderItems(o)}>{t('ops_save_quantities')}</button>}
@@ -201,22 +206,22 @@ export default function Operations({token,role,onLogout,mode='all'}:Props){
     </form>)}</div>
     {!data.bills.length&&<p>{t('ops_no_active_table')}</p>}
    </section>}
-   {canCash&&mode==='all'&&<CashLedgerView token={token} role={role}/>}
+   {!lite&&canCash&&mode==='all'&&<CashLedgerView token={token} role={role}/>}
   </>}
   {isOwner&&mode==='employees'&&<section className="panel stack"><h2>{t('ops_team_manage')}</h2>
-   <section className="panel stack"><h3>{t('ops_invite_manager')}</h3><p>{t('ops_invite_intro')}</p>
+   {!lite&&<section className="panel stack"><h3>{t('ops_invite_manager')}</h3><p>{t('ops_invite_intro')}</p>
     <form className="split" onSubmit={e=>void inviteManager(e)}><div className="stack"><label htmlFor="ops-manager-name">{t('ops_name')}</label><input id="ops-manager-name" name="manager_name" required maxLength={100}/><label htmlFor="ops-manager-email">{t('ops_email')}</label><input id="ops-manager-email" name="manager_email" type="email" required/></div><div className="stack"><label htmlFor="ops-manager-owner-password">{t('ops_owner_password')}</label><input id="ops-manager-owner-password" name="owner_password" type="password" required autoComplete="current-password"/><button disabled={busy}>{t('ops_create_invitation')}</button></div></form>
     {invitationLink&&<div className="success"><p>{t('ops_invitation_private')}</p><textarea aria-label={t('ops_invitation_private')} readOnly value={invitationLink} rows={3} onFocus={e=>e.currentTarget.select()}/><button type="button" className="secondary" onClick={()=>void copyInvitationLink()}>{t('ops_copy_link')}</button></div>}
     <div className="row"><h4>{t('ops_invitations')}</h4><button className="secondary" type="button" disabled={busy} onClick={()=>void refreshEmployees()}>{t('ops_refresh')}</button></div>{invitations.map(invite=><div className="row line" key={invite.id}><div><strong>{invite.name}</strong><p>{invite.email}</p><small>{t('ops_created')} {dateLabel(invite.created_at)} · {t('ops_expires')} {dateLabel(invite.expires_at)}</small></div><span className="pill">{t(inviteStatusKeys[invite.status])}</span></div>)}{!invitations.length&&<p>{t('ops_no_invitations')}</p>}
-   </section>
+   </section>}
    <form className="split" onSubmit={e=>void createEmployee(e)}>
     <div className="stack"><h3>{t('ops_create_other_employee')}</h3><label htmlFor="ops-employee-name">{t('ops_name')}</label><input id="ops-employee-name" name="name" required maxLength={100}/><label htmlFor="ops-employee-email">{t('ops_email')}</label><input id="ops-employee-email" name="email" type="email" required/></div>
-    <div className="stack"><label htmlFor="ops-employee-role">{t('ops_role')}</label><select id="ops-employee-role" name="role"><option value="waiter">{roleLabel('waiter')}</option><option value="kitchen">{roleLabel('kitchen')}</option><option value="bar">{roleLabel('bar')}</option><option value="cashier">{roleLabel('cashier')}</option><option value="accountant">{roleLabel('accountant')}</option></select><label htmlFor="ops-employee-password">{t('ops_password_min')}</label><input id="ops-employee-password" name="password" type="password" minLength={12} required autoComplete="new-password"/><button disabled={busy}>{t('ops_create_employee')}</button></div>
+    <div className="stack"><label htmlFor="ops-employee-role">{t('ops_role')}</label><select id="ops-employee-role" name="role">{staffRoles.map(staffRole=><option key={staffRole} value={staffRole}>{roleLabel(staffRole)}</option>)}</select><label htmlFor="ops-employee-password">{t('ops_password_min')}</label><input id="ops-employee-password" name="password" type="password" minLength={12} required autoComplete="new-password"/><button disabled={busy}>{t('ops_create_employee')}</button></div>
    </form>
    {employees.map(emp=><div className="row line" key={emp.id}>
     <div><strong>{emp.name}</strong><p>{emp.email} · {roleLabel(emp.role)}</p></div>
     {emp.role==='owner'?<span className="pill">{roleLabel('owner')}</span>:<div className="row">
-     <select aria-label={`${t('ops_role')} · ${emp.name}`} value={emp.role} disabled={busy} onChange={async e=>{if(await perform(`/business/employees/${emp.id}`,'PATCH',{role:e.target.value}))await refreshEmployees()}}><option value="waiter">{roleLabel('waiter')}</option><option value="kitchen">{roleLabel('kitchen')}</option><option value="bar">{roleLabel('bar')}</option><option value="cashier">{roleLabel('cashier')}</option><option value="accountant">{roleLabel('accountant')}</option><option value="manager" disabled={emp.role!=='manager'}>{t('ops_financial_manager')}</option></select>
+     <select aria-label={`${t('ops_role')} · ${emp.name}`} value={emp.role} disabled={busy} onChange={async e=>{if(await perform(`/business/employees/${emp.id}`,'PATCH',{role:e.target.value}))await refreshEmployees()}}>{staffRoles.map(staffRole=><option key={staffRole} value={staffRole}>{roleLabel(staffRole)}</option>)}{!lite&&<option value="manager" disabled={emp.role!=='manager'}>{t('ops_financial_manager')}</option>}</select>
      <button className="secondary" disabled={busy} onClick={async()=>{if(await perform(`/business/employees/${emp.id}`,'PATCH',{is_active:!emp.is_active}))await refreshEmployees()}}>{emp.is_active?t('ops_deactivate'):t('ops_reactivate')}</button>
      <button className="secondary" disabled={busy} onClick={()=>{setResetTarget(emp);setError('');setNotice('')}}>{t('ops_reset_password')}</button>
     </div>}
@@ -236,6 +241,6 @@ export default function Operations({token,role,onLogout,mode='all'}:Props){
     </div>
    </form>}
   </section>}
-  {!isOwner&&<TakeawayView token={token} role={role}/>}
+  {!isOwner&&<TakeawayView token={token} role={role} lite={lite}/>}
  </div>
 }

@@ -47,6 +47,20 @@ final class RestoFlowClosingController extends Controller
         ];
     }
 
+    public function dailySummary(Request $request): array
+    {
+        $user = $request->user();
+        abort_unless($user->restaurant_id && $user->is_active && $user->tokenCan('business')
+            && in_array($user->role, ['owner', 'cashier'], true), 403);
+        $tenant = DB::table('restaurants')->where('active', true)->find($user->restaurant_id);
+        abort_unless($tenant, 403);
+
+        $cutoff = (string) ($tenant->closing_cutoff_time ?: '04:00');
+        $date = BusinessDayReport::currentDate($cutoff);
+
+        return BusinessDayReport::dailyTotals((int) $tenant->id, $date, $cutoff);
+    }
+
     public function preview(Request $request)
     {
         [$restaurant] = $this->identity($request);

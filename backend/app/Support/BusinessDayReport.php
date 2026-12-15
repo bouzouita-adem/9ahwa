@@ -10,14 +10,16 @@ final class BusinessDayReport
 {
     public const TIMEZONE = 'Africa/Tunis';
 
-    public static function lastCompletedDate(string $cutoff): string
+    public static function currentDate(string $cutoff): string
     {
         $now = CarbonImmutable::now(self::TIMEZONE);
-        $current = $now->format('Y-m-d');
-        if ($now->format('H:i') < $cutoff) {
-            $current = $now->subDay()->format('Y-m-d');
-        }
-        return CarbonImmutable::parse($current, self::TIMEZONE)->subDay()->format('Y-m-d');
+
+        return ($now->format('H:i') < $cutoff ? $now->subDay() : $now)->format('Y-m-d');
+    }
+
+    public static function lastCompletedDate(string $cutoff): string
+    {
+        return CarbonImmutable::parse(self::currentDate($cutoff), self::TIMEZONE)->subDay()->format('Y-m-d');
     }
 
     public static function window(string $businessDate, string $cutoff): array
@@ -37,6 +39,31 @@ final class BusinessDayReport
     private static function bounded($query, string $start, string $end)
     {
         return $query->where('created_at', '>=', $start)->where('created_at', '<', $end);
+    }
+
+    public static function dailyTotals(int $restaurant, string $date, string $cutoff): array
+    {
+        $window = self::window($date, $cutoff);
+        $inWindow = fn (string $table) => self::bounded(
+            DB::table($table)->where('restaurant_id', $restaurant), $window['start_utc'], $window['end_utc'],
+        );
+        $dineIn = $inWindow('restaurant_orders')->where('status', '!=', 'rejected')
+            ->selectRaw('COUNT(*) AS order_count, COALESCE(SUM(total_millimes), 0) AS sales')->first();
+        $takeaway = $inWindow('takeaway_orders')->where('status', '!=', 'cancelled')
+            ->selectRaw('COUNT(*) AS order_count, COALESCE(SUM(total_millimes), 0) AS sales')->first();
+        $payments = $inWindow('table_payments')->groupBy('method')->selectRaw('method, SUM(amount_millimes) AS total')
+            ->pluck('total', 'method');
+        $cash = (int) $payments->get('cash', 0);
+        $card = (int) $payments->get('card_terminal', 0);
+
+        return [
+            'business_date' => $date,
+            'orders_count' => (int) $dineIn->order_count + (int) $takeaway->order_count,
+            'sales_millimes' => (int) $dineIn->sales + (int) $takeaway->sales,
+            'cash_received_millimes' => $cash,
+            'card_terminal_millimes' => $card,
+            'other_payments_millimes' => (int) $payments->sum() - $cash - $card,
+        ];
     }
 
     private static function balanceAsOf(int $restaurant, int $drawer, string $before): int

@@ -1,5 +1,6 @@
 <?php
 use Illuminate\Support\Facades\Route;
+use App\Http\Middleware\EnforceEdition;
 use App\Http\Controllers\RestoFlowController as RF;
 use App\Http\Controllers\RestoFlowOperationsController as Ops;
 use App\Http\Controllers\RestoFlowCashController as Cash;
@@ -21,34 +22,43 @@ use App\Http\Controllers\SyncCloudController as SyncCloud;
 use App\Http\Controllers\SyncFinancialController as SyncFinancial;
 use App\Http\Controllers\BillingWebhookController as BillingWebhook;
 use App\Http\Controllers\SaasLicenseController as SaasLicense;
-Route::get('/health',fn()=>['status'=>'ok','service'=>'restoflow-v3']);
+Route::get('/health', fn () => [
+    'status' => 'ok', 'service' => 'restoflow-'.config('edition.mode'),
+    'edition' => config('edition.mode'),
+]);
 // Public endpoint, but only explicitly registered provider adapters may accept events.
-Route::post('/billing/webhooks/{provider}', [BillingWebhook::class, 'receive'])
-    ->where('provider', '[a-z0-9][a-z0-9_-]{0,39}')
-    ->middleware('throttle:billing-webhooks');
-Route::post('/sync/v1/events',[Sync::class,'ingest'])->middleware('throttle:sync-ingest');
-Route::post('/sync/v1/financial-events',[SyncFinancial::class,'ingest'])->middleware('throttle:sync-ingest');
-Route::post('/sync/v1/financial-watermarks',[SyncFinancial::class,'reportWatermark'])->middleware('throttle:sync-ingest');
-Route::post('/sync/v1/license/grant',[SaasLicense::class,'issue'])->middleware('throttle:sync-ingest');
-Route::post('/sync/v1/license/apply',[SaasLicense::class,'apply'])->middleware('throttle:sync-ingest');
-Route::post('/sync/v1/keys',[SyncCloud::class,'installKeyRing'])->middleware('throttle:sync-ingest');
-Route::post('/sync/v1/devices/{installationUuid}/revoke',[SyncCloud::class,'revokeInstallation'])
-    ->whereUuid('installationUuid')->middleware('throttle:sync-ingest');
-Route::get('/sync/v1/events/pending',[SyncCloud::class,'pending'])->middleware('throttle:sync-ingest');
-Route::post('/sync/v1/events/{eventUuid}/ack',[SyncCloud::class,'acknowledge'])->whereUuid('eventUuid')->middleware('throttle:sync-ingest');
-Route::post('/sync/v1/enroll',[SyncEnrollment::class,'registerBranch'])->middleware('throttle:sync-enrollment');
+Route::middleware(EnforceEdition::class.':v3')->group(function () {
+    Route::post('/billing/webhooks/{provider}', [BillingWebhook::class, 'receive'])
+        ->where('provider', '[a-z0-9][a-z0-9_-]{0,39}')
+        ->middleware('throttle:billing-webhooks');
+    Route::post('/sync/v1/events',[Sync::class,'ingest'])->middleware('throttle:sync-ingest');
+    Route::post('/sync/v1/financial-events',[SyncFinancial::class,'ingest'])->middleware('throttle:sync-ingest');
+    Route::post('/sync/v1/financial-watermarks',[SyncFinancial::class,'reportWatermark'])->middleware('throttle:sync-ingest');
+    Route::post('/sync/v1/license/grant',[SaasLicense::class,'issue'])->middleware('throttle:sync-ingest');
+    Route::post('/sync/v1/license/apply',[SaasLicense::class,'apply'])->middleware('throttle:sync-ingest');
+    Route::post('/sync/v1/keys',[SyncCloud::class,'installKeyRing'])->middleware('throttle:sync-ingest');
+    Route::post('/sync/v1/devices/{installationUuid}/revoke',[SyncCloud::class,'revokeInstallation'])
+        ->whereUuid('installationUuid')->middleware('throttle:sync-ingest');
+    Route::get('/sync/v1/events/pending',[SyncCloud::class,'pending'])->middleware('throttle:sync-ingest');
+    Route::post('/sync/v1/events/{eventUuid}/ack',[SyncCloud::class,'acknowledge'])->whereUuid('eventUuid')->middleware('throttle:sync-ingest');
+    Route::post('/sync/v1/enroll',[SyncEnrollment::class,'registerBranch'])->middleware('throttle:sync-enrollment');
+});
 Route::post('/login/{space}',[RF::class,'login'])->whereIn('space',['business','admin'])->middleware('throttle:8,1');
-Route::post('/group-owner/invitations/accept',[GroupOwner::class,'acceptInvitation'])->middleware('throttle:group-owner-invitation-accept');
-Route::post('/business/manager-invitations/accept',[ManagerOnboarding::class,'acceptInvitation'])->middleware('throttle:manager-invitation-accept');
+Route::middleware(EnforceEdition::class.':v3')->group(function () {
+    Route::post('/group-owner/invitations/accept',[GroupOwner::class,'acceptInvitation'])->middleware('throttle:group-owner-invitation-accept');
+    Route::post('/business/manager-invitations/accept',[ManagerOnboarding::class,'acceptInvitation'])->middleware('throttle:manager-invitation-accept');
+});
 Route::get('/menu/{token}',[RF::class,'menu'])->middleware('throttle:120,1');
 Route::post('/menu/{token}/orders',[RF::class,'placeOrder'])->middleware('throttle:12,1');
 Route::post('/tracking',[RF::class,'tracking'])->middleware('throttle:60,1');
-Route::post('/tracking/feedback',[Feedback::class,'submit'])->middleware('throttle:12,1');
+Route::middleware(EnforceEdition::class.':v3')->group(function () {
+    Route::post('/tracking/feedback',[Feedback::class,'submit'])->middleware('throttle:12,1');
+});
 Route::post('/menu/{token}/service',[Ops::class,'requestService'])->middleware('throttle:8,1');
-Route::middleware(['auth:sanctum','throttle:120,1'])->group(function(){
+Route::middleware(['auth:sanctum', EnforceEdition::class.':staff', 'throttle:120,1'])->group(function(){
     Route::post('/logout',[RF::class,'logout']);
     Route::get('/user',[RF::class,'user']);
-    Route::prefix('admin')->group(function(){
+    Route::prefix('admin')->middleware(EnforceEdition::class.':v3')->group(function(){
         Route::get('/restaurants',[RF::class,'restaurants']);Route::post('/restaurants',[RF::class,'createRestaurant'])->middleware('throttle:10,1');Route::patch('/restaurants/{id}',[RF::class,'updateRestaurant'])->whereNumber('id');
         Route::get('/saas/dashboard',[SaaSAdmin::class,'dashboard']);
         Route::get('/saas/plans',[SaaSAdmin::class,'plans']);Route::post('/saas/plans',[SaaSAdmin::class,'createPlan'])->middleware('throttle:30,1');Route::patch('/saas/plans/{id}',[SaaSAdmin::class,'updatePlan'])->whereNumber('id')->middleware('throttle:30,1');
@@ -61,21 +71,25 @@ Route::middleware(['auth:sanctum','throttle:120,1'])->group(function(){
         Route::get('/saas/groups/{groupId}/report',[SaaSAdmin::class,'groupReport'])->whereNumber('groupId');
     });
     Route::prefix('business')->group(function(){
-        Route::get('/subscription/notices',[SubscriptionNotices::class,'index']);
-        Route::get('/sync/status',[Sync::class,'status']);
-        Route::post('/sync/branches/{branchId}/enroll',[SyncEnrollment::class,'enrollBranch'])->whereNumber('branchId')->middleware('throttle:sync-provision');
-        Route::post('/sync/branches/{branchId}/devices',[Sync::class,'provisionDevice'])->whereNumber('branchId')->middleware('throttle:sync-provision');
-        Route::post('/sync/devices/{deviceUuid}/revoke',[Sync::class,'revokeDevice'])->whereUuid('deviceUuid')->middleware('throttle:sync-provision');
-        Route::post('/sync/branches/{branchId}/rotate-key',[Sync::class,'rotateBranchKey'])->whereNumber('branchId')->middleware('throttle:sync-provision');
-        Route::post('/sync/branches/{branchId}/approvers',[Sync::class,'assignBranchApprover'])->whereNumber('branchId')->middleware('throttle:sync-provision');
-        Route::delete('/sync/branches/{branchId}/approvers/{managerId}',[Sync::class,'revokeBranchApprover'])
-            ->whereNumber(['branchId','managerId'])->middleware('throttle:sync-provision');
-        Route::get('/sync/conflicts',[Sync::class,'conflicts']);
-        Route::post('/sync/conflicts/{eventUuid}/decision',[Sync::class,'decideConflict'])
-            ->whereUuid('eventUuid')->middleware('throttle:12,1');
+        Route::middleware(EnforceEdition::class.':v3')->group(function () {
+            Route::get('/subscription/notices',[SubscriptionNotices::class,'index']);
+            Route::get('/sync/status',[Sync::class,'status']);
+            Route::post('/sync/branches/{branchId}/enroll',[SyncEnrollment::class,'enrollBranch'])->whereNumber('branchId')->middleware('throttle:sync-provision');
+            Route::post('/sync/branches/{branchId}/devices',[Sync::class,'provisionDevice'])->whereNumber('branchId')->middleware('throttle:sync-provision');
+            Route::post('/sync/devices/{deviceUuid}/revoke',[Sync::class,'revokeDevice'])->whereUuid('deviceUuid')->middleware('throttle:sync-provision');
+            Route::post('/sync/branches/{branchId}/rotate-key',[Sync::class,'rotateBranchKey'])->whereNumber('branchId')->middleware('throttle:sync-provision');
+            Route::post('/sync/branches/{branchId}/approvers',[Sync::class,'assignBranchApprover'])->whereNumber('branchId')->middleware('throttle:sync-provision');
+            Route::delete('/sync/branches/{branchId}/approvers/{managerId}',[Sync::class,'revokeBranchApprover'])
+                ->whereNumber(['branchId','managerId'])->middleware('throttle:sync-provision');
+            Route::get('/sync/conflicts',[Sync::class,'conflicts']);
+            Route::post('/sync/conflicts/{eventUuid}/decision',[Sync::class,'decideConflict'])
+                ->whereUuid('eventUuid')->middleware('throttle:12,1');
+        });
         Route::get('/printing',[Printing::class,'index']);
-        Route::post('/printing/branches',[Printing::class,'createBranch'])->middleware('throttle:12,1');
-        Route::patch('/printing/branches/{id}',[Printing::class,'updateBranch'])->whereNumber('id');
+        Route::middleware(EnforceEdition::class.':v3')->group(function () {
+            Route::post('/printing/branches',[Printing::class,'createBranch'])->middleware('throttle:12,1');
+            Route::patch('/printing/branches/{id}',[Printing::class,'updateBranch'])->whereNumber('id');
+        });
         Route::post('/printing/printers',[Printing::class,'createPrinter'])->middleware('throttle:12,1');
         Route::patch('/printing/printers/{id}',[Printing::class,'updatePrinter'])->whereNumber('id');
         Route::post('/printing/routes',[Printing::class,'saveRoute'])->middleware('throttle:30,1');
@@ -89,10 +103,12 @@ Route::middleware(['auth:sanctum','throttle:120,1'])->group(function(){
         Route::patch('/takeaway/orders/{id}/items',[Takeaway::class,'modifyItems'])->whereNumber('id');
         Route::post('/takeaway/items/{itemId}',[Takeaway::class,'updateItem'])->whereNumber('itemId');
         Route::post('/takeaway/orders/{id}/payments',[Takeaway::class,'pay'])->whereNumber('id')->middleware('throttle:12,1');
-        Route::get('/manager-invitations',[ManagerOnboarding::class,'invitations']);
-        Route::post('/manager-invitations',[ManagerOnboarding::class,'createInvitation'])->middleware('throttle:manager-invites');
-        Route::get('/pack05/readiness',[ManagerOnboarding::class,'readiness']);
-        Route::post('/pack05/activate',[ManagerOnboarding::class,'activate'])->middleware('throttle:pack05-activation');
+        Route::middleware(EnforceEdition::class.':v3')->group(function () {
+            Route::get('/manager-invitations',[ManagerOnboarding::class,'invitations']);
+            Route::post('/manager-invitations',[ManagerOnboarding::class,'createInvitation'])->middleware('throttle:manager-invites');
+            Route::get('/pack05/readiness',[ManagerOnboarding::class,'readiness']);
+            Route::post('/pack05/activate',[ManagerOnboarding::class,'activate'])->middleware('throttle:pack05-activation');
+        });
         Route::get('/closing/preview',[Closing::class,'preview']);
         Route::get('/closing/history',[Closing::class,'history']);
         Route::get('/closing/history/{id}',[Closing::class,'show'])->whereNumber('id');
@@ -102,10 +118,18 @@ Route::middleware(['auth:sanctum','throttle:120,1'])->group(function(){
         Route::post('/cash/approval-pin',[Cash::class,'setApprovalPin'])->middleware('throttle:financial-approvals');
         Route::patch('/cash/approval-policy',[Cash::class,'updateApprovalPolicy']);
         Route::post('/cash/drawers',[Cash::class,'createDrawer']);
-        Route::patch('/cash/drawers/{drawerId}/branch',[Cash::class,'assignDrawerBranch'])->whereNumber('drawerId');
+        Route::middleware(EnforceEdition::class.':v3')->group(function () {
+            Route::patch('/cash/drawers/{drawerId}/branch',[Cash::class,'assignDrawerBranch'])->whereNumber('drawerId');
+        });
         Route::post('/cash/movements',[Cash::class,'createMovement'])->middleware('throttle:financial-approvals');
         Route::get('/audit',[FinancialAuditLog::class,'index']);
         Route::get('/operations',[Ops::class,'operations']);
+        Route::middleware(EnforceEdition::class.':lite')->group(function () {
+            Route::get('/daily-summary', [Closing::class, 'dailySummary']);
+            Route::get('/operations/tables/{id}/menu', [RF::class, 'staffTableMenu'])->whereNumber('id');
+            Route::post('/operations/tables/{id}/orders', [RF::class, 'placeStaffOrder'])
+                ->whereNumber('id')->middleware('throttle:30,1');
+        });
         Route::get('/employees',[Ops::class,'employees']);
         Route::post('/employees',[Ops::class,'createEmployee']);
         Route::patch('/employees/{id}',[Ops::class,'updateEmployee'])->whereNumber('id');
@@ -117,9 +141,11 @@ Route::middleware(['auth:sanctum','throttle:120,1'])->group(function(){
         Route::post('/operations/tables/{id}/payments',[Ops::class,'pay'])->whereNumber('id');
         Route::get('/dashboard',[RF::class,'dashboard']);Route::patch('/settings',[RF::class,'settings']);
         Route::post('/categories',[RF::class,'createCategory']);Route::post('/products',[RF::class,'createProduct']);Route::patch('/products/{id}',[RF::class,'updateProduct'])->whereNumber('id');
-        Route::get('/catalog',[RF::class,'centralCatalog']);Route::post('/catalog/import',[RF::class,'importCatalogProduct'])->middleware('throttle:30,1');
-        Route::get('/branches/{branchId}/products',[RF::class,'branchProducts'])->whereNumber('branchId');
-        Route::put('/branches/{branchId}/products/{productId}/override',[RF::class,'saveBranchProductOverride'])->whereNumber('branchId')->whereNumber('productId');
+        Route::middleware(EnforceEdition::class.':v3')->group(function () {
+            Route::get('/catalog',[RF::class,'centralCatalog']);Route::post('/catalog/import',[RF::class,'importCatalogProduct'])->middleware('throttle:30,1');
+            Route::get('/branches/{branchId}/products',[RF::class,'branchProducts'])->whereNumber('branchId');
+            Route::put('/branches/{branchId}/products/{productId}/override',[RF::class,'saveBranchProductOverride'])->whereNumber('branchId')->whereNumber('productId');
+        });
         Route::post('/products/{productId}/options',[RF::class,'createProductOption'])->whereNumber('productId');Route::patch('/product-options/{optionId}',[RF::class,'updateProductOption'])->whereNumber('optionId');
         Route::patch('/products/{productId}/food-info',[RF::class,'updateProductFoodDeclarations'])->whereNumber('productId');
         Route::patch('/product-options/{optionId}/food-info',[RF::class,'updateOptionFoodDeclarations'])->whereNumber('optionId');
@@ -127,20 +153,22 @@ Route::middleware(['auth:sanctum','throttle:120,1'])->group(function(){
         Route::post('/tables',[RF::class,'createTable']);Route::post('/tables/{id}/open',[RF::class,'openTable'])->whereNumber('id');Route::post('/tables/{id}/close',[RF::class,'closeTable'])->whereNumber('id');
         Route::post('/tables/{sourceTableId}/transfer',[TableSessions::class,'transfer'])->whereNumber('sourceTableId')->middleware('throttle:20,1');
         Route::post('/tables/{sourceTableId}/merge',[TableSessions::class,'merge'])->whereNumber('sourceTableId')->middleware('throttle:20,1');
-        Route::patch('/tables/{id}/branch',[RF::class,'updateTableBranch'])->whereNumber('id');
-        Route::post('/floor-zones',[FloorPlan::class,'createZone'])->middleware('throttle:30,1');
-        Route::patch('/floor-zones/{zoneId}',[FloorPlan::class,'updateZone'])->whereNumber('zoneId');
-        Route::delete('/floor-zones/{zoneId}',[FloorPlan::class,'deleteZone'])->whereNumber('zoneId');
-        Route::patch('/floor-zones/{zoneId}/prices/{productId}',[FloorPlan::class,'setZoneProductPrice'])->whereNumber('zoneId')->whereNumber('productId');
-        Route::put('/tables/{tableId}/layout',[FloorPlan::class,'placeTable'])->whereNumber('tableId');
-        Route::get('/reservations',[Reservations::class,'index']);
-        Route::post('/reservations',[Reservations::class,'store'])->middleware('throttle:30,1');
-        Route::post('/reservations/{reservationId}/cancel',[Reservations::class,'cancel'])
-            ->whereNumber('reservationId')->middleware('throttle:30,1');
-        Route::get('/feedback',[Feedback::class,'summary']);
+        Route::middleware(EnforceEdition::class.':v3')->group(function () {
+            Route::patch('/tables/{id}/branch',[RF::class,'updateTableBranch'])->whereNumber('id');
+            Route::post('/floor-zones',[FloorPlan::class,'createZone'])->middleware('throttle:30,1');
+            Route::patch('/floor-zones/{zoneId}',[FloorPlan::class,'updateZone'])->whereNumber('zoneId');
+            Route::delete('/floor-zones/{zoneId}',[FloorPlan::class,'deleteZone'])->whereNumber('zoneId');
+            Route::patch('/floor-zones/{zoneId}/prices/{productId}',[FloorPlan::class,'setZoneProductPrice'])->whereNumber('zoneId')->whereNumber('productId');
+            Route::put('/tables/{tableId}/layout',[FloorPlan::class,'placeTable'])->whereNumber('tableId');
+            Route::get('/reservations',[Reservations::class,'index']);
+            Route::post('/reservations',[Reservations::class,'store'])->middleware('throttle:30,1');
+            Route::post('/reservations/{reservationId}/cancel',[Reservations::class,'cancel'])
+                ->whereNumber('reservationId')->middleware('throttle:30,1');
+            Route::get('/feedback',[Feedback::class,'summary']);
+        });
         Route::patch('/orders/{id}',[RF::class,'updateOrder'])->whereNumber('id');
     });
-    Route::prefix('group-owner')->group(function(){
+    Route::prefix('group-owner')->middleware(EnforceEdition::class.':v3')->group(function(){
         Route::get('/groups',[GroupOwner::class,'groups']);
         Route::get('/groups/{groupId}/branches',[GroupOwner::class,'branches'])->whereNumber('groupId');
         Route::get('/groups/{groupId}/branches/{branchId}/products',[GroupOwner::class,'branchProducts'])

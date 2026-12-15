@@ -11,6 +11,12 @@ final class SaasEntitlements
     /** A restaurant with no subscription record is a legacy installation and retains current access. */
     public static function requireFeature(int $restaurantId, string $feature): void
     {
+        if (config('edition.mode') === 'lite') {
+            abort_unless($feature === 'thermal_printing', 403);
+
+            return;
+        }
+
         $licenseMode = (string) config('saas.license.mode', 'subscription');
         if ($licenseMode === 'signed_grant') {
             abort_unless(config('pack08.installation_role') === 'branch'

@@ -1,25 +1,27 @@
-import {useEffect,useState} from 'react'
+import {lazy,Suspense,useEffect,useState} from 'react'
 import type {FormEvent} from 'react'
 import {api,errorText,money,statusLabel} from './api'
 import Operations from './Operations'
+import DailySummary from './DailySummary'
 import CashLedgerView from './CashLedgerView'
 import ClosingView from './ClosingView'
 import FinancialAuditView from './FinancialAuditView'
-import ManagerInvitationAccept from './ManagerInvitationAccept'
 import ProductOptions from './ProductOptions'
+import TableSessionActions from './TableSessionActions'
 import FoodDeclarationsEditor from './FoodDeclarationsEditor'
 import TakeawayView from './TakeawayView'
 import PrinterSettings from './PrinterSettings'
-import BranchProductCatalog from './BranchProductCatalog'
-import FloorLayout from './FloorLayout'
-import ReservationsView from './ReservationsView'
-import CustomerFeedbackView from './CustomerFeedbackView'
-import TableSessionActions from './TableSessionActions'
-import SyncStatusView from './SyncStatusView'
-import SubscriptionNoticesView from './SubscriptionNoticesView'
 import {BusinessLocaleProvider,LanguagePicker} from './i18n'
 import {useBusinessLocale} from './locale-context'
 import {clientAppUrl,menuUrl} from './clientMenuUrl'
+const BranchProductCatalog=lazy(()=>import('./BranchProductCatalog'))
+const FloorLayout=lazy(()=>import('./FloorLayout'))
+const ReservationsView=lazy(()=>import('./ReservationsView'))
+const CustomerFeedbackView=lazy(()=>import('./CustomerFeedbackView'))
+const SyncStatusView=lazy(()=>import('./SyncStatusView'))
+const SubscriptionNoticesView=lazy(()=>import('./SubscriptionNoticesView'))
+const ManagerInvitationAccept=lazy(()=>import('./ManagerInvitationAccept'))
+
 type ProductOption={id:number;group_id:number|null;name:string;price_delta_millimes:number;available:boolean|number;food_information:LocalizedDeclaration;allergen_declarations:LocalizedDeclaration}
 type ProductOptionGroup={id:number;name:string;selection_mode:'single'|'multiple';min_selections:number;max_selections:number|null;options:ProductOption[]}
 type LocalizedDeclaration={fr:string|null;en:string|null;ar:string|null}|null
@@ -33,6 +35,22 @@ type Data={restaurant:{name:string;color:string;auto_accept:boolean|number};bran
 const next:Record<string,string[]>={pending:['accepted','rejected'],accepted:['preparing','rejected'],preparing:['ready'],ready:['served']}
 function AppContent(){
  const {locale,t}=useBusinessLocale()
+ const [edition,setEdition]=useState<'v3'|'lite'|null>(null)
+ useEffect(()=>{
+  let live=true
+  let retry:number|undefined
+  async function checkEdition(){
+   try{
+    const result=await api<{edition:'v3'|'lite'}>('/health')
+    if(live)setEdition(result.edition??'v3')
+   }catch{
+    if(live)retry=window.setTimeout(()=>void checkEdition(),3000)
+   }
+  }
+  void checkEdition()
+  return()=>{live=false;window.clearTimeout(retry)}
+ },[])
+ const lite=edition==='lite'
  const orderStatus=(status:string)=>t(status)===status?statusLabel[status]??status:t(status)
  const [inviteToken,setInviteToken]=useState(()=>new URLSearchParams(window.location.hash.slice(1)).get('manager-invitation')??'')
  const [token,setToken]=useState('');const [role,setRole]=useState('owner');const [data,setData]=useState<Data|null>(null);const [tab,setTab]=useState('Commandes');const [err,setErr]=useState('');const [info,setInfo]=useState('');const [busy,setBusy]=useState(false);const [pins,setPins]=useState<Record<number,string>>({});const [edit,setEdit]=useState<Product|null>(null);const [orderQuantities,setOrderQuantities]=useState<Record<number,Record<number,string>>>({})
@@ -40,23 +58,32 @@ function AppContent(){
  async function refresh(t=token){if(role!=='owner')return;try{setData(await api<Data>('/business/dashboard','GET',undefined,t))}catch(e){setErr(errorText(e))}}
  useEffect(()=>{if(!token||role!=='owner')return;let live=true;const run=()=>api<Data>('/business/dashboard','GET',undefined,token).then(d=>{if(live)setData(d)}).catch(e=>{if(live)setErr(errorText(e))});void run();const id=setInterval(run,4000);return()=>{live=false;clearInterval(id)}},[token,role]);
  async function act(path:string,method:string,payload?:unknown){setBusy(true);setErr('');setInfo('');try{await api(path,method,payload,token);await refresh();setInfo(t('saved'));return true}catch(e){setErr(errorText(e));return false}finally{setBusy(false)}}
- async function login(e:FormEvent<HTMLFormElement>){e.preventDefault();const f=new FormData(e.currentTarget);setBusy(true);setErr('');try{const d=await api<{token:string;user:{role:string}}>('/login/business','POST',{email:f.get('email'),password:f.get('password')});setRole(d.user.role);if(d.user.role==='accountant')setTab('financialJournal');setToken(d.token)}catch(e){setErr(errorText(e))}finally{setBusy(false)}}
+ async function login(e:FormEvent<HTMLFormElement>){e.preventDefault();const f=new FormData(e.currentTarget);setBusy(true);setErr('');try{const d=await api<{token:string;user:{role:string}}>('/login/business','POST',{email:f.get('email'),password:f.get('password')});setRole(d.user.role);setTab(d.user.role==='accountant'?'financialJournal':lite?'Dashboard':'Commandes');setToken(d.token)}catch(e){setErr(errorText(e))}finally{setBusy(false)}}
  async function logout(){try{await api('/logout','POST',undefined,token)}catch{/* local token is discarded */}setToken('');setRole('owner');setData(null);setPins({});setErr('');setInfo('');setEdit(null)}
  async function open(id:number){setBusy(true);setErr('');try{const d=await api<{pin:string}>('/business/tables/'+id+'/open','POST',undefined,token);setPins(p=>({...p,[id]:d.pin}));await refresh()}catch(e){setErr(errorText(e))}finally{setBusy(false)}}
  async function saveOrderItems(order:Order){const items=order.items.map(item=>({item_id:item.id,quantity:Number(orderQuantities[order.id]?.[item.id]??item.quantity)}));if(await act(`/business/operations/orders/${order.id}/items`,'PATCH',{items}))setOrderQuantities(current=>{const next={...current};delete next[order.id];return next})}
  function simple(path:string){return async(e:FormEvent<HTMLFormElement>)=>{e.preventDefault();const form=e.currentTarget;const f=new FormData(form);if(await act(path,'POST',{name:f.get('name')}))form.reset()}}
  async function saveProduct(e:FormEvent<HTMLFormElement>){e.preventDefault();const form=e.currentTarget;const f=new FormData(form);const payload={name:f.get('name'),description:f.get('description')||null,category_id:Number(f.get('category_id')),price_millimes:Math.round(Number(f.get('price'))*1000),available:f.get('available')==='on',station:f.get('station')};if(await act('/business/products'+(edit?'/'+edit.id:''),edit?'PATCH':'POST',payload)){setEdit(null);form.reset()}}
- if(inviteToken)return <main className="shell"><header className="top"><span className="eyebrow">{t('business')}</span><LanguagePicker/></header><ManagerInvitationAccept token={inviteToken} onDone={()=>{setInviteToken('');window.history.replaceState(null,'',window.location.pathname+window.location.search)}}/></main>
- if(!token)return <main className="shell"><section className="panel login"><div className="row"><div className="eyebrow">{t('business')}</div><LanguagePicker/></div><h1>{t('ownerSpace')}</h1><p>{t('restaurantManage')}</p>{err&&<div className="error">{err}</div>}<form className="stack" onSubmit={login}><label htmlFor="business-login-email">{t('email')}</label><input id="business-login-email" name="email" type="email" required autoComplete="username"/><label htmlFor="business-login-password">{t('password')}</label><input id="business-login-password" name="password" type="password" required autoComplete="current-password"/><button disabled={busy}>{t('signIn')}</button></form></section></main>
+ if(edition===null)return <main className="shell"><p role="status">{t('loading')}</p></main>
+ if(!lite&&inviteToken)return <main className="shell"><header className="top"><span className="eyebrow">{t('business')}</span><LanguagePicker/></header><ManagerInvitationAccept token={inviteToken} onDone={()=>{setInviteToken('');window.history.replaceState(null,'',window.location.pathname+window.location.search)}}/></main>
+ if(!token)return <main className="shell"><section className="panel login"><div className="row"><div className="eyebrow">{t('business')}</div><LanguagePicker/></div><h1>{lite?'RestoFlow Lite':t('ownerSpace')}</h1><p>{t('restaurantManage')}</p>{err&&<div className="error">{err}</div>}<form className="stack" onSubmit={login}><label htmlFor="business-login-email">{t('email')}</label><input id="business-login-email" name="email" type="email" required autoComplete="username"/><label htmlFor="business-login-password">{t('password')}</label><input id="business-login-password" name="password" type="password" required autoComplete="current-password"/><button disabled={busy}>{t('signIn')}</button></form></section></main>
  if(role==='manager')return <main className="shell"><header className="top"><div><div className="eyebrow">{t('financial')}</div><h1>{t('managerJournal')}</h1><p>{t('managerConnected')}</p></div><div className="row"><LanguagePicker/><button className="secondary" onClick={()=>setTab(tab==='Synchronisation'?'Commandes':'Synchronisation')}>{t(tab==='Synchronisation'?'managerJournal':'syncStatus')}</button><button className="secondary" onClick={logout}>{t('logout')}</button></div></header>{tab==='Synchronisation'?<SyncStatusView token={token} role={role}/>:<><CashLedgerView token={token} role={role}/><FinancialAuditView token={token}/></>}</main>
  if(role==='accountant')return <main className="shell"><header className="top"><div><div className="eyebrow">{t('financial')}</div><h1>{t('accountantReadOnly')}</h1><p>{t('accountantReadOnlyHelp')}</p></div><div className="row"><LanguagePicker/><button className="secondary" onClick={()=>setTab(tab==='financialJournal'?'closing':'financialJournal')}>{t(tab==='financialJournal'?'closing':'financialJournal')}</button><button className="secondary" onClick={logout}>{t('logout')}</button></div></header>{tab==='closing'?<ClosingView token={token} readOnly/>:<FinancialAuditView token={token}/>}</main>
- if(role!=='owner')return <main className="shell"><header className="top"><LanguagePicker/><button className="secondary" onClick={logout}>{t('logout')}</button></header><Operations token={token} role={role} onLogout={logout}/></main>
- return <main className="shell"><header className="top"><div><div className="eyebrow">{t('business')}</div><h1>{data?.restaurant.name??t('ownerSpace')}</h1><p>{t('restaurantManagement')}</p></div><div className="row"><LanguagePicker/><button className="secondary" onClick={logout}>{t('logout')}</button></div></header>{err&&<div className="error" role="alert">{err}</div>}{info&&<div className="success">{info}</div>}{!data?<p>{t('loading')}</p>:<><div className="grid"><div className="panel"><small>{t('recentOrders')}</small><div className="metric">{data.orders.length}</div></div><div className="panel"><small>{t('toProcess')}</small><div className="metric">{data.orders.filter(o=>o.status==='pending').length}</div></div><div className="panel"><small>{t('tablesCreated')}</small><div className="metric">{data.tables.length}</div></div></div><nav className="tabs">{[['Commandes','orders'],['À emporter','takeaway'],['Réservations','reservations'],['Service & Cuisine','serviceKitchen'],['Caisse','cash'],['Finances','finances'],['Clôture','closing'],['Équipe','team'],['Journal financier','financialJournal'],['Synchronisation','syncStatus'],['Avis clients','customerFeedback'],['Abonnement','subscriptionNotices'],['Menu','menu'],['Tables & QR','tablesQr'],['Catalogue & succursales','catalogBranches'],['Impression','printing'],['Paramètres','settings']].map(([id,key])=><button key={id} className={tab===id?'active':''} onClick={()=>setTab(id)}>{t(key)}</button>)}</nav>
- {tab==='À emporter'&&<TakeawayView token={token} role={role}/>}
+ if(role!=='owner')return <main className="shell"><header className="top"><LanguagePicker/><button className="secondary" onClick={logout}>{t('logout')}</button></header><Operations token={token} role={role} onLogout={logout} lite={lite}/></main>
+ return <main className="shell"><header className="top"><div><div className="eyebrow">{t('business')}</div><h1>{data?.restaurant.name??t('ownerSpace')}</h1><p>{t('restaurantManagement')}</p></div><div className="row"><LanguagePicker/><button className="secondary" onClick={logout}>{t('logout')}</button></div></header>{err&&<div className="error" role="alert">{err}</div>}{info&&<div className="success">{info}</div>}{!data?<p>{t('loading')}</p>:<>{!lite&&<div className="grid"><div className="panel"><small>{t('recentOrders')}</small><div className="metric">{data.orders.length}</div></div><div className="panel"><small>{t('toProcess')}</small><div className="metric">{data.orders.filter(o=>o.status==='pending').length}</div></div><div className="panel"><small>{t('tablesCreated')}</small><div className="metric">{data.tables.length}</div></div></div>}<nav className="tabs">{(lite?[
+  ['Dashboard','liteDashboard'],['Commandes','orders'],['Tables & QR','tablesQr'],['À emporter','takeaway'],
+  ['Menu','menu'],['Caisse','cash'],['Impression','printing'],['Paramètres','settings'],
+ ]:[['Commandes','orders'],['À emporter','takeaway'],['Réservations','reservations'],['Service & Cuisine','serviceKitchen'],['Caisse','cash'],['Finances','finances'],['Clôture','closing'],['Équipe','team'],['Journal financier','financialJournal'],['Synchronisation','syncStatus'],['Avis clients','customerFeedback'],['Abonnement','subscriptionNotices'],['Menu','menu'],['Tables & QR','tablesQr'],['Catalogue & succursales','catalogBranches'],['Impression','printing'],['Paramètres','settings']]).map(([id,key])=><button key={id} className={tab===id?'active':''} onClick={()=>setTab(id)}>{t(key)}</button>)}</nav>
+ {lite&&tab==='Dashboard'&&<DailySummary token={token}/>}
+ {tab==='À emporter'&&<TakeawayView token={token} role={role} lite={lite}/>}
   {tab==='Réservations'&&<ReservationsView token={token} tables={data.tables}/>}
- {tab==='Commandes'&&<><div className="row"><h2>{t('liveOrders')}</h2><small>{t('autoRefresh')}</small></div><div className="grid">{data.orders.map(o=><article className="panel stack" key={o.id}><div className="row"><h3>{o.table_name} · #{o.id}</h3><span className="pill">{orderStatus(o.status)}</span></div>{o.items.map((i)=><div key={i.id} className="row line"><span>{i.quantity} × {i.name} · {i.station==='bar'?t('bar'):t('kitchen')}{i.selected_options?.length>0&&<small className="block"> · {i.selected_options.map(x=>`${x.group_name?`${x.group_name}: `:''}${x.name}`).join(', ')}</small>}</span><small>{money(i.quantity*i.unit_millimes,locale)}</small>{['accepted','preparing'].includes(o.status)&&i.station&&<input aria-label={`${t('saveQuantities')}: ${i.name}`} type="number" min="0" max="99" value={orderQuantities[o.id]?.[i.id]??String(i.quantity)} onChange={e=>setOrderQuantities(current=>({...current,[o.id]:{...current[o.id],[i.id]:e.target.value}}))}/>}</div>)}<strong>{money(o.total_millimes,locale)}</strong>{['accepted','preparing'].includes(o.status)&&<button disabled={busy} onClick={()=>void saveOrderItems(o)}>{t('saveQuantities')}</button>}<div className="row">{(next[o.status]??[]).map(s=><button key={s} disabled={busy} className={s==='rejected'?'danger':''} onClick={()=>act('/business/orders/'+o.id,'PATCH',{status:s})}>{orderStatus(s)}</button>)}</div></article>)}</div>{!data.orders.length&&<div className="panel">{t('noOrders')}</div>}</>}
+ {tab==='Commandes'&&lite&&<Operations token={token} role={role} mode="service" lite/>}
+ {tab==='Commandes'&&!lite&&<><div className="row"><h2>{t('liveOrders')}</h2><small>{t('autoRefresh')}</small></div><div className="grid">{data.orders.map(o=><article className="panel stack" key={o.id}><div className="row"><h3>{o.table_name} · #{o.id}</h3><span className="pill">{orderStatus(o.status)}</span></div>{o.items.map((i)=><div key={i.id} className="row line"><span>{i.quantity} × {i.name} · {i.station==='bar'?t('bar'):t('kitchen')}{i.selected_options?.length>0&&<small className="block"> · {i.selected_options.map(x=>`${x.group_name?`${x.group_name}: `:''}${x.name}`).join(', ')}</small>}</span><small>{money(i.quantity*i.unit_millimes,locale)}</small>{['accepted','preparing'].includes(o.status)&&i.station&&<input aria-label={`${t('saveQuantities')}: ${i.name}`} type="number" min="0" max="99" value={orderQuantities[o.id]?.[i.id]??String(i.quantity)} onChange={e=>setOrderQuantities(current=>({...current,[o.id]:{...current[o.id],[i.id]:e.target.value}}))}/>}</div>)}<strong>{money(o.total_millimes,locale)}</strong>{['accepted','preparing'].includes(o.status)&&<button disabled={busy} onClick={()=>void saveOrderItems(o)}>{t('saveQuantities')}</button>}<div className="row">{(next[o.status]??[]).map(s=><button key={s} disabled={busy} className={s==='rejected'?'danger':''} onClick={()=>act('/business/orders/'+o.id,'PATCH',{status:s})}>{orderStatus(s)}</button>)}</div></article>)}</div>{!data.orders.length&&<div className="panel">{t('noOrders')}</div>}</>}
  {tab==='Service & Cuisine'&&<Operations token={token} role={role} mode="service"/>}
- {tab==='Caisse'&&<Operations token={token} role={role} mode="cashier"/>}
+ {tab==='Caisse'&&<>
+  <Operations token={token} role={role} mode="cashier" lite={lite}/>
+  {lite&&<><ClosingView token={token}/><FinancialAuditView token={token}/></>}
+ </>}
  {tab==='Finances'&&<CashLedgerView token={token} role={role}/>}
  {tab==='Clôture'&&<ClosingView token={token}/>} 
  {tab==='Équipe'&&<Operations token={token} role={role} mode="employees"/>}
@@ -65,7 +92,7 @@ function AppContent(){
  {tab==='Abonnement'&&<SubscriptionNoticesView token={token}/>}
   {tab==='Avis clients'&&<CustomerFeedbackView token={token}/>}
  {tab==='Catalogue & succursales'&&<BranchProductCatalog token={token} branches={data.branches}/>}
- {tab==='Impression'&&<PrinterSettings token={token}/>}
+ {tab==='Impression'&&<PrinterSettings token={token} lite={lite}/>}
  {tab==='Menu'&&<div className="split">
   <div>
    <section className="panel">
@@ -100,31 +127,31 @@ function AppContent(){
   </section>
  </div>}
  {tab==='Tables & QR'&&<>
-  <TableSessionActions tables={data.tables} token={token} enabled={data.table_session_mutations_enabled} onComplete={refresh}/>
-  <FloorLayout enabled={data.floor_plan_enabled} zonePricingEnabled={data.zone_pricing_enabled} tables={data.tables} zones={data.zones} branches={data.branches} products={data.products} onAction={act}/>
+  {!lite&&<TableSessionActions tables={data.tables} token={token} enabled={data.table_session_mutations_enabled} onComplete={refresh}/>}
+  {!lite&&<FloorLayout enabled={data.floor_plan_enabled} zonePricingEnabled={data.zone_pricing_enabled} tables={data.tables} zones={data.zones} branches={data.branches} products={data.products} onAction={act}/>}
   <section className="panel">
    <h2>{t('createTable')}</h2>
    <form className="row" onSubmit={e=>{e.preventDefault();const form=e.currentTarget;const f=new FormData(form);void act('/business/tables','POST',{name:f.get('name'),branch_id:f.get('branch_id')?Number(f.get('branch_id')):null}).then(ok=>{if(ok)form.reset()})}}>
     <label htmlFor="business-new-table-name">{t('name')}</label><input id="business-new-table-name" required name="name" placeholder={t('tablePlaceholder')} maxLength={60}/>
-    <label htmlFor="business-new-table-branch">{t('branch')}</label><select id="business-new-table-branch" name="branch_id"><option value="">{t('tableGlobal')}</option>{data.branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select>
+    {!lite&&<><label htmlFor="business-new-table-branch">{t('branch')}</label><select id="business-new-table-branch" name="branch_id"><option value="">{t('tableGlobal')}</option>{data.branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></>}
     <button disabled={busy}>{t('add')}</button>
    </form>
   </section>
   <div className="grid">{data.tables.map(table=>{const link=menuUrl(clientAppUrl,table.qr_token).href;return <article key={table.id} className="panel stack">
    <div className="row"><h3>{table.name}</h3><span className="pill">{table.visit_id?t('sessionOpen'):t('sessionClosed')}</span></div>
-   <label>{t('branch')}<select value={table.branch_id??''} disabled={busy||Boolean(table.visit_id)} onChange={e=>void act(`/business/tables/${table.id}/branch`,'PATCH',{branch_id:e.target.value?Number(e.target.value):null})}><option value="">{t('tableGlobal')}</option>{data.branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>
+   {!lite&&<label>{t('branch')}<select value={table.branch_id??''} disabled={busy||Boolean(table.visit_id)} onChange={e=>void act(`/business/tables/${table.id}/branch`,'PATCH',{branch_id:e.target.value?Number(e.target.value):null})}><option value="">{t('tableGlobal')}</option>{data.branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>}
    {pins[table.id]&&table.visit_id&&<div className="success">{t('pinShare')} <strong>{pins[table.id]}</strong></div>}
    <div className="row"><a className="action secondary" href={link} target="_blank" rel="noreferrer">{t('openMenu')}</a><a className="action secondary" href={'/qr.html?t='+encodeURIComponent(table.qr_token)} target="_blank" rel="noreferrer">{t('qrCode')}</a></div>
    {table.visit_id?<button disabled={busy} onClick={async()=>{if(await act('/business/tables/'+table.id+'/close','POST'))setPins(p=>({...p,[table.id]:''}))}}>{t('closeTableSession')}</button>:<button disabled={busy} onClick={()=>open(table.id)}>{t('openTableSession')}</button>}
    <small>{t('pinShownOnce')}</small>
   </article>})}</div>
  </>}
- {tab==='Paramètres'&&<section className="panel"><h2>{t('customization')}</h2><form className="stack" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);void act('/business/settings','PATCH',{name:f.get('name'),color:f.get('color'),auto_accept:f.get('auto')==='on'})}}>
+ {tab==='Paramètres'&&<><section className="panel"><h2>{t('customization')}</h2><form className="stack" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);void act('/business/settings','PATCH',{name:f.get('name'),color:f.get('color'),auto_accept:f.get('auto')==='on'})}}>
   <label htmlFor="business-restaurant-name">{t('restaurantName')}</label><input id="business-restaurant-name" name="name" required defaultValue={data.restaurant.name}/>
   <label htmlFor="business-restaurant-color">{t('primaryColor')}</label><input id="business-restaurant-color" type="color" name="color" defaultValue={data.restaurant.color}/>
   <label className="row">{t('autoAccept')}<input style={{width:'auto'}} type="checkbox" name="auto" defaultChecked={Boolean(data.restaurant.auto_accept)}/></label>
   <button disabled={busy}>{t('saveSettings')}</button>
- </form></section>}</>}</main>
+ </form></section>{lite&&<Operations token={token} role={role} mode="employees" lite/>}</>}</>}</main>
 }
 
-export default function App(){return <BusinessLocaleProvider><AppContent/></BusinessLocaleProvider>}
+export default function App(){return <BusinessLocaleProvider><Suspense fallback={null}><AppContent/></Suspense></BusinessLocaleProvider>}

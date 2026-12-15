@@ -1,18 +1,20 @@
 <?php
+
 namespace App\Http\Controllers;
 
+use App\Jobs\ProcessPrintQueue;
 use App\Models\User;
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Schema;
-use Illuminate\Validation\Rule;
-use Illuminate\Validation\ValidationException;
 use App\Support\CashLedger;
 use App\Support\FinancialAudit;
-use App\Jobs\ProcessPrintQueue;
 use App\Support\PrintQueue;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\Rule;
 use Throwable;
 
 /** Pack 02: private restaurant operations. No payment gateway/fiscal receipt. */
@@ -31,11 +33,20 @@ class RestoFlowOperationsController extends Controller
         return [$restaurantId, $user];
     }
 
+    private function employeeRoles(array $v3Roles): array
+    {
+        return config('edition.mode') === 'lite' ? ['waiter', 'cashier'] : $v3Roles;
+    }
+
     public function employees(Request $request)
     {
         [$restaurant] = $this->identity($request, ['owner']);
-        return DB::table('users')->where('restaurant_id', $restaurant)
-            ->select('id', 'name', 'email', 'role', 'is_active', 'created_at')
+        $employees = DB::table('users')->where('restaurant_id', $restaurant);
+        if (config('edition.mode') === 'lite') {
+            $employees->whereIn('role', ['owner', 'waiter', 'cashier']);
+        }
+
+        return $employees->select('id', 'name', 'email', 'role', 'is_active', 'created_at')
             ->orderBy('name')->get();
     }
 
@@ -46,7 +57,7 @@ class RestoFlowOperationsController extends Controller
             'name' => 'required|string|max:100',
             'email' => 'required|email|max:255|unique:users,email',
             'password' => 'required|string|min:12|max:128',
-            'role' => ['required', Rule::in(['waiter', 'kitchen', 'bar', 'cashier', 'accountant'])],
+            'role' => ['required', Rule::in($this->employeeRoles(['waiter', 'kitchen', 'bar', 'cashier', 'accountant']))],
         ]);
         $id = DB::transaction(function () use ($restaurant, $request, $data) {
             $id = DB::table('users')->insertGetId([
@@ -59,8 +70,10 @@ class RestoFlowOperationsController extends Controller
                 subjectType: 'user', subjectId: $id, details: [
                     'employee_id' => $id, 'from_role' => null, 'to_role' => $data['role'],
                 ]);
+
             return $id;
         });
+
         return response()->json(['id' => $id], 201);
     }
 
@@ -69,7 +82,7 @@ class RestoFlowOperationsController extends Controller
         [$restaurant] = $this->identity($request, ['owner']);
         $data = $request->validate([
             'is_active' => 'sometimes|required|boolean',
-            'role' => ['sometimes', 'required', Rule::in(['waiter', 'kitchen', 'bar', 'cashier', 'manager', 'accountant'])],
+            'role' => ['sometimes', 'required', Rule::in($this->employeeRoles(['waiter', 'kitchen', 'bar', 'cashier', 'manager', 'accountant']))],
         ]);
         abort_unless(array_key_exists('is_active', $data) || array_key_exists('role', $data), 422);
         DB::transaction(function () use ($restaurant, $request, $data, $id) {
@@ -79,7 +92,7 @@ class RestoFlowOperationsController extends Controller
                 ->lockForUpdate()->find($request->user()->id);
             abort_unless($actor && $actor->is_active && $actor->role === 'owner', 403);
             $employee = User::query()->where('restaurant_id', $restaurant)
-                ->whereIn('role', ['waiter', 'kitchen', 'bar', 'cashier', 'manager', 'accountant'])
+                ->whereIn('role', $this->employeeRoles(['waiter', 'kitchen', 'bar', 'cashier', 'manager', 'accountant']))
                 ->lockForUpdate()->find($id);
             abort_unless($employee, 404);
             if (($data['is_active'] ?? false) && $employee->role === 'manager') {
@@ -90,7 +103,7 @@ class RestoFlowOperationsController extends Controller
             }
             if (array_key_exists('is_active', $data)) {
                 $employee->is_active = $data['is_active'];
-                if (!$data['is_active'] && $employee->role === 'manager') {
+                if (! $data['is_active'] && $employee->role === 'manager') {
                     $employee->approval_pin_hash = null;
                 }
             }
@@ -111,7 +124,7 @@ class RestoFlowOperationsController extends Controller
                     subjectType: 'user', subjectId: $id, details: [
                         'employee_id' => $id, 'is_active' => (bool) $data['is_active'],
                     ]);
-                if (!$data['is_active']) {
+                if (! $data['is_active']) {
                     $employee->tokens()->delete();
                 }
             }
@@ -123,6 +136,7 @@ class RestoFlowOperationsController extends Controller
                 $employee->tokens()->delete();
             }
         });
+
         // Sessions already issued to a disabled employee stop working on the next request.
         return response()->noContent();
     }
@@ -148,7 +162,7 @@ class RestoFlowOperationsController extends Controller
 
         $data = $request->validate([
             'current_password' => 'required|string|max:255',
-            'password'         => [
+            'password' => [
                 'bail', 'required', 'string', 'min:12', 'max:128',
                 function (string $attribute, string $password, \Closure $fail): void {
                     if (str_contains($password, "\0") || (Hash::getDefaultDriver() === 'bcrypt' && strlen($password) > 72)) {
@@ -174,7 +188,7 @@ class RestoFlowOperationsController extends Controller
         DB::transaction(function () use ($restaurant, $id, $data) {
             $target = User::query()
                 ->where('restaurant_id', $restaurant)
-                ->whereIn('role', ['waiter', 'kitchen', 'bar', 'cashier', 'manager'])
+                ->whereIn('role', $this->employeeRoles(['waiter', 'kitchen', 'bar', 'cashier', 'manager']))
                 ->lockForUpdate()
                 ->findOrFail($id);
 
@@ -220,8 +234,10 @@ class RestoFlowOperationsController extends Controller
         $bills = [];
         if (in_array($user->role, ['owner', 'cashier', 'waiter'], true)) {
             foreach ($tables as $table) {
-                if ($table->visit_id) $bills[] = ['id' => $table->id, 'name' => $table->name]
-                    + $this->bill($restaurant, $table);
+                if ($table->visit_id) {
+                    $bills[] = ['id' => $table->id, 'name' => $table->name]
+                        + $this->bill($restaurant, $table);
+                }
             }
         }
         $orders = DB::table('restaurant_orders as o')
@@ -237,6 +253,7 @@ class RestoFlowOperationsController extends Controller
                 $item->selected_options = $item->selected_options ? json_decode($item->selected_options, true) : [];
                 $item->food_declarations_snapshot = $item->food_declarations_snapshot
                     ? json_decode($item->food_declarations_snapshot, true, 512, JSON_THROW_ON_ERROR) : null;
+
                 return $item;
             })->groupBy('order_id');
         foreach ($orders as $order) {
@@ -247,7 +264,7 @@ class RestoFlowOperationsController extends Controller
             $order->items = $list->values();
         }
         if (in_array($user->role, ['kitchen', 'bar'], true)) {
-            $orders = $orders->filter(fn($order) => $order->items->isNotEmpty())->values();
+            $orders = $orders->filter(fn ($order) => $order->items->isNotEmpty())->values();
         }
         $requests = [];
         if (in_array($user->role, ['owner', 'waiter', 'cashier'], true)) {
@@ -255,15 +272,20 @@ class RestoFlowOperationsController extends Controller
                 ->join('dining_tables as t', 't.id', '=', 'sr.table_id')
                 ->where('sr.restaurant_id', $restaurant)->where('sr.status', 'open')
                 ->select('sr.id', 'sr.type', 'sr.created_at', 't.name as table_name');
-            if ($user->role === 'cashier') $query->where('sr.type', 'request_bill');
+            if ($user->role === 'cashier') {
+                $query->where('sr.type', 'request_bill');
+            }
             $requests = $query->orderBy('sr.id')->limit(100)->get();
         }
+
         return ['role' => $user->role, 'cash_drawers' => in_array($user->role, ['owner', 'cashier'], true)
                 ? DB::table('cash_drawers')->where('restaurant_id', $restaurant)->where('active', true)
                     ->select('id', 'name', 'is_default')->orderByDesc('is_default')->orderBy('id')->get()
                 : [], 'restaurant' => DB::table('restaurants')->where('id', $restaurant)->value('name'),
             'orders' => $orders, 'requests' => $requests, 'bills' => $bills,
-            'tables' => in_array($user->role, ['owner', 'waiter'], true) ? $tables : [],
+            'tables' => config('edition.mode') === 'lite'
+                ? $tables->whereNull('branch_id')->values()
+                : (in_array($user->role, ['owner', 'waiter'], true) ? $tables : []),
             'table_session_mutations_enabled' => Schema::hasTable('table_session_operations')
                 && Schema::hasTable('table_zone_product_prices') && Schema::hasTable('financial_audit_events')
                 && Schema::hasColumn('dining_tables', 'zone_id')];
@@ -360,15 +382,16 @@ class RestoFlowOperationsController extends Controller
 
     public function markItemReady(Request $request, int $itemId)
     {
-        [$restaurant, $user] = $this->identity($request, ['owner', 'kitchen', 'bar']);
-        DB::transaction(function () use ($restaurant, $user, $itemId) {
+        $lite = config('edition.mode') === 'lite';
+        [$restaurant, $user] = $this->identity($request, $lite ? ['owner', 'waiter'] : ['owner', 'kitchen', 'bar']);
+        DB::transaction(function () use ($restaurant, $user, $itemId, $lite) {
             $item = DB::table('restaurant_order_items as i')
                 ->join('restaurant_orders as o', 'o.id', '=', 'i.order_id')
                 ->where('o.restaurant_id', $restaurant)->where('i.id', $itemId)
                 ->select('i.id', 'i.order_id', 'i.station', 'i.prep_status', 'o.status')
                 ->first();
             abort_unless($item, 404);
-            abort_unless($user->role === 'owner' || $item->station === $user->role, 403);
+            abort_unless($lite || $user->role === 'owner' || $item->station === $user->role, 403);
             // Serialize all item completion for a single order using an order lock.
             $order = DB::table('restaurant_orders')->where('restaurant_id', $restaurant)
                 ->where('id', $item->order_id)->lockForUpdate()->first();
@@ -380,6 +403,7 @@ class RestoFlowOperationsController extends Controller
             DB::table('restaurant_orders')->where('id', $item->order_id)
                 ->update(['status' => $remaining ? 'preparing' : 'ready', 'updated_at' => now()]);
         });
+
         return response()->noContent();
     }
 

@@ -11,6 +11,7 @@ final class FinancialAudit
     private const ALLOWED_DETAILS = [
         'cash_movement' => ['kind', 'category', 'source_drawer_id', 'target_drawer_id'],
         'cash_drawer_branch_assigned' => ['drawer_id', 'branch_id'],
+        'staff_order_created' => ['table_id'],
         'payment_recorded' => ['method', 'table_id', 'visit_id', 'takeaway_order_id',
             'takeaway_pickup_number', 'cash_drawer_id'],
         'business_day_closed' => ['business_date', 'has_discrepancy'],
