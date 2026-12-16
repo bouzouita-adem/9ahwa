@@ -143,9 +143,15 @@ const businessProducts = Array.from({ length: 3 }, (_, index) => {
   return { ...menu.products[0], id: index + 1, available: true, station: 'kitchen', options,
     option_groups: [{ ...menu.products[0].option_groups[0], options }] };
 });
+const tables = [
+  { id: 1, name: 'Fixture table', visit_id: 'synthetic-visit-1' },
+  { id: 2, name: 'Terrace', visit_id: 'synthetic-visit-2' },
+  { id: 3, name: 'Closed table', visit_id: null },
+].map(table => ({ ...table, qr_token: 'table-fixture-' + table.id, visit_expires_at: null, branch_id: null, zone_id: null }));
+const drawer = { id: 1, name: 'Fixture drawer', is_default: true };
 const dashboard = {
   restaurant: { name: 'Synthetic owner restaurant', color: '#176b58', auto_accept: false },
-  categories: [], products: businessProducts, tables: [], orders: [], branches: [], zones: [],
+  categories: [{ id: 1, name: 'Fixture category' }], products: businessProducts, tables, orders: [], branches: [], zones: [],
   floor_plan_enabled: false, zone_pricing_enabled: false, table_session_mutations_enabled: false,
 };
 const staffItem = kind => ({
@@ -157,6 +163,26 @@ const businessPage = '<!doctype html><meta charset="utf-8"><title>Lite Business 
   + '<script>(' + checkBusinessModalInBrowser.toString() + ')()</script>';
 let businessResult = 'PENDING';
 let capturedFood = null;
+const workspaceActions = [];
+const workspaceRoutes = new Map([
+  ['POST /api/business/operations/items/1/ready', { }],
+  ['PATCH /api/business/operations/orders/2', { }],
+  ['POST /api/business/operations/tables/1/orders', { id: 31 }],
+  ['POST /api/business/operations/tables/1/payments', { }],
+  ['POST /api/business/takeaway/orders', { pickup_number: 21 }],
+  ['POST /api/business/printing/jobs/1/retry', { }],
+  ['PATCH /api/business/settings', { }],
+]);
+const closingPreview = {
+  status: 'preview', cutoff_editable: false, report: {
+    business_date: '2026-12-16', cutoff_time: '04:00', timezone: 'Africa/Tunis', complete: true,
+    window: { start_local: '2026-12-16 04:00', end_local: '2026-12-17 04:00' }, blockers: [],
+    summary: { orders_count: 1, sales_millimes: 18000, cash_received_millimes: 0, card_terminal_millimes: 0,
+      expenses_millimes: 0, withdrawals_millimes: 0, deposits_millimes: 0, internal_transfers_millimes: 0,
+      unpaid_millimes: 18000, unpaid_visits_count: 1 },
+    drawers: [{ ...drawer, opening_millimes: 0, cash_received_millimes: 0, expected_millimes: 0 }],
+  },
+};
 let captured = { items: [] };
 let result = 'PENDING';
 const sendJson = (response, body, status = 200) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
@@ -185,22 +211,47 @@ createServer(async (request, response) => {
         capturedFood = { path: pathname, body: JSON.parse(await requestBody(request)) };
         return response.writeHead(204).end();
       }
+      const workspaceRoute = workspaceRoutes.get(request.method + ' ' + pathname);
+      if (workspaceRoute) {
+        const body = await requestBody(request);
+        workspaceActions.push({ path: pathname, body: body ? JSON.parse(body) : null });
+        return sendJson(response, workspaceRoute);
+      }
       if (pathname === '/api/business/dashboard') return sendJson(response, dashboard);
+      if (pathname === '/api/business/operations/tables/1/menu') return sendJson(response, {
+        visit_id: tables[0].visit_id, table: { open: true }, products: businessProducts.slice(0, 1),
+      });
+      if (pathname === '/api/business/employees' || pathname === '/api/business/closing/history') return sendJson(response, []);
+      if (pathname === '/api/business/closing/preview') return sendJson(response, closingPreview);
+      if (pathname === '/api/business/audit') return sendJson(response, { data: [], current_page: 1, last_page: 1 });
+      if (pathname === '/api/business/printing') return sendJson(response, {
+        branches: [], routes: [], categories: dashboard.categories, products: businessProducts, audit_events: [],
+        physical_output_enabled: false,
+        printers: [{ ...drawer, name: 'Fixture printer', branch_id: null, station: 'kitchen', adapter: 'simulated', active: true }],
+        jobs: [{ id: 1, branch_id: null, printer_id: 1, printer_name: 'Fixture printer', location: 'Fixture print job',
+          ticket_type: 'test', station: 'kitchen', status: 'delivery_unknown', amount_millimes: null, lines: [], changes: [],
+          attempt_count: 1, max_attempts: 3, created_at: '2026-12-16T12:00:00Z' }],
+      });
       if (pathname === '/api/business/daily-summary') return sendJson(response, {
         business_date: '2026-12-16', orders_count: 0, sales_millimes: 0,
         cash_received_millimes: 0, card_terminal_millimes: 0, other_payments_millimes: 0,
       });
       if (pathname === '/api/business/operations') return sendJson(response, {
-        role: 'owner', restaurant: dashboard.restaurant.name, requests: [], bills: [], tables: [], cash_drawers: [],
+        role: 'owner', restaurant: dashboard.restaurant.name, requests: [], tables, cash_drawers: [drawer],
+        bills: [{ id: 1, name: tables[0].name, total_millimes: 18000, paid_millimes: 0, due_millimes: 18000 }],
         table_session_mutations_enabled: false,
-        orders: [{ id: 1, table_name: 'Fixture table', status: 'accepted', total_millimes: 18000, items: [staffItem('dine-in')] }],
+        orders: [
+          { id: 1, table_name: tables[0].name, status: 'accepted', total_millimes: 18000, items: [staffItem('dine-in')] },
+          { id: 2, table_name: tables[1].name, status: 'pending', total_millimes: 18000, items: [{ ...staffItem('terrace'), id: 2 }] },
+        ],
       });
       if (pathname === '/api/business/takeaway') return sendJson(response, {
-        role: 'owner', branches: [], products: [], cash_drawers: [], payment_mode: 'pay_at_pickup',
+        role: 'owner', branches: [], products: businessProducts.slice(0, 1), cash_drawers: [drawer], payment_mode: 'pay_at_pickup',
         orders: [{ id: 1, pickup_number: 1, branch_id: null, payment_mode: 'pay_at_pickup', status: 'accepted',
           total_millimes: 18000, items: [staffItem('takeaway')], payments: { paid_millimes: 0, due_millimes: 18000 } }],
       });
     }
+    if (request.method === 'POST' && pathname === '/api/logout') return sendJson(response, {});
     if (request.method === 'POST' && pathname === '/business-modal-result') {
       businessResult = await requestBody(request);
       return response.writeHead(204).end();
@@ -242,6 +293,7 @@ createServer(async (request, response) => {
     if (pathname === '/browser-result') return response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }).end(result);
     if (pathname === '/business-modal-result') return response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }).end(businessResult);
     if (pathname === '/business-modal-check') return response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(businessPage);
+    if (pathname === '/workspace-actions') return sendJson(response, workspaceActions);
     if (pathname === '/captured-food-declaration') return sendJson(response, capturedFood);
     if (pathname === '/business-fixture') {
       const built = await readFile(new URL('index.html', businessDist));

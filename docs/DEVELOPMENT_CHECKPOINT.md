@@ -2,7 +2,20 @@
 
 Update this file at each pack boundary and whenever work is interrupted. On resume, read this file, then inspect `git status`, branch, and HEAD before changing anything. Keep failed, skipped, blocked, and unverified checks distinct from passed checks.
 
-## Active checkpoint — Lite modal dialogs (2026-12-16)
+## Active checkpoint — Lite Business navigation windows (2026-12-16)
+
+- **Goal.** Open all eight Lite owner sections in large modal windows while preserving the original POS workflows.
+- **Branch and baseline HEAD.** `feature/restoflow-lite-v1` at `7f832f4` before this checkpoint.
+- **Scope.** Dashboard, Orders, Tables & QR, Takeaway, Menu, Cash, Printing, and Settings now use the shared native dialog. Previously opened sections retain in-memory drafts until sign-out. Active section refreshes resume on reopening. Nested food dialogs retain drafts and return focus to the same workspace without releasing the page scroll lock. Cash retains its report print action.
+- **Orders.** All tables appear above compact active-order cards with an All Orders view, per-table filters, and a small food-information action. Preparation quantity editing is hidden in Lite Operations. New POS order quantities and the existing role-gated Ready and Reject actions remain available.
+- **Browser passed.** The built Business app passed 24 section openings on the loopback fixture in Arabic at 320 CSS pixels, French at 768, and English at 1280. Checks covered viewport and internal scrolling, unchanged document height and scroll position, native dialog focus and cancellation, food-information drafts, existing POS and takeaway order payloads, cashier payment payload, print-retry confirmation, settings submission, and draft cleanup at sign-out. Native Enter, Space, Tab, Shift+Tab, and nested Escape passed separately. Built QR Help and cart passed 9 cases each.
+- **Build and automated checks passed.** ESLint, `tsc -b --force`, and production builds in Business, Client, and Admin. Shared dialog ESLint, all 82 Node regressions, all three app locale parity and accessible-control checks, and Git whitespace checks passed.
+- **Laravel passed.** The full guarded SQLite `:memory:` suite ran with an isolated compiled-view path and the installed OpenSSL and Sodium configuration. It passed 236 of 254 tests with 2,601 assertions. The 18 opt-in MariaDB cases were skipped. An earlier attempt with the default runtime hit local Blade-cache and OpenSSL setup errors, resolved in the isolated rerun.
+- **Verification limits.** Browser tests used synthetic loopback endpoints. Live payment and printer hardware, the OS print preview, physical mobile devices, MariaDB, and hosted CI were outside this checkpoint.
+- **Protected scope.** The original V3 checkout and its user work were preserved. No backend routes, database schemas, pricing, payment calculations, order transitions, or financial logic changed.
+- **Next task.** Resume the separate Lite pilot prerequisites in the extraction checkpoint when release work is in scope.
+
+## Lite modal dialogs checkpoint (2026-12-16)
 
 - **Goal.** Open secondary customer and Business actions in responsive dialogs and keep the underlying page in place.
 - **Branch and baseline HEAD.** `feature/restoflow-lite-v1` at `8b42003` before this checkpoint.

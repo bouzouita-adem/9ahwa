@@ -42,17 +42,19 @@ function description(event:Event,t:Translator,locale:'fr'|'en'|'ar'):string{
  }
 }
 
-export default function FinancialAuditView({token}:{token:string}){
+export default function FinancialAuditView({token,active=true}:{token:string;active?:boolean}){
  const {locale,t}=useBusinessLocale()
  const [page,setPage]=useState(1)
  const [result,setResult]=useState<Page|null>(null)
  const [error,setError]=useState('')
- useEffect(()=>{let active=true
+ useEffect(()=>{
+  if(!active)return
+  let live=true
   api<Page>(`/business/audit?page=${page}`,'GET',undefined,token)
-   .then(value=>{if(active)setResult(value)})
-   .catch(e=>{if(active)setError(errorText(e))})
-  return()=>{active=false}
- },[page,token])
+   .then(value=>{if(live)setResult(value)})
+   .catch(e=>{if(live)setError(errorText(e))})
+  return()=>{live=false}
+ },[active,page,token])
  return <section className="panel stack">
   <div><h2>{t('financialAuditTitle')}</h2><p>{t('financialAuditDescription')}</p></div>
   {error&&<div className="error" role="alert">{error}</div>}

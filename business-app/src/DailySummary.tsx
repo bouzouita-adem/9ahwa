@@ -11,11 +11,12 @@ type Summary = {
  other_payments_millimes:number
 }
 
-export default function DailySummary({token}:{token:string}){
+export default function DailySummary({token,active=true}:{token:string;active?:boolean}){
  const {locale,t}=useBusinessLocale()
  const [summary,setSummary]=useState<Summary|null>(null)
  const [error,setError]=useState('')
  useEffect(()=>{
+  if(!active)return
   let live=true
   async function reload(){
    try{
@@ -28,7 +29,7 @@ export default function DailySummary({token}:{token:string}){
   void reload()
   const timer=window.setInterval(()=>void reload(),15000)
   return()=>{live=false;window.clearInterval(timer)}
- },[token])
+ },[active,token])
  return <section className="stack">
   <div className="row"><h2>{t('liteDashboard')}</h2>{summary&&<time dateTime={summary.business_date}>{summary.business_date}</time>}</div>
   {error&&<p className="error" role="alert">{error}</p>}

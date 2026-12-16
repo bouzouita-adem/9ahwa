@@ -9,14 +9,14 @@ type Route={id:number;branch_id:number|null;scope_key:string;match_key:string;se
 type Job={id:number;branch_id:number|null;printer_id:number|null;printer_name:string|null;actor_name:string|null;source_type:string;source_id:number|null;ticket_type:string;station:string;status:string;location:string;amount_millimes:number|null;payment_method:'cash'|'card_terminal'|null;lines:{name:string;quantity:number;station:string;options:{group_name:string|null;name:string}[]}[];changes:{name:string;previous_quantity:number;quantity:number}[];attempt_count:number;max_attempts:number;last_error:string|null;created_at:string;printed_at:string|null;sent_at:string|null}
 type PrinterAuditEvent={id:number;event_type:string;actor_name:string|null;details:Record<string,string|number|boolean|null>;created_at:string}
 type Snapshot={branches:Branch[];printers:Printer[];routes:Route[];categories:{id:number;name:string}[];products:{id:number;name:string;station:string}[];jobs:Job[];audit_events:PrinterAuditEvent[];physical_output_enabled:boolean}
-type Props={token:string;lite?:boolean}
+type Props={token:string;lite?:boolean;active?:boolean}
 const stationMessageKeys:Record<Printer['station'],string>={kitchen:'role_kitchen',bar:'role_bar',receipt:'printer_counter'}
 const statusMessageKeys:Record<string,string>={queued:'printer_status_queued',printing:'printer_status_printing',printed:'printer_status_printed',sent:'printer_status_sent',delivery_unknown:'printer_status_delivery_unknown',failed:'printer_status_failed',blocked:'printer_status_blocked'}
 const errorMessageKeys:Record<string,string>={NO_PRINTER_ROUTE:'printer_error_no_route',PRINTER_INACTIVE:'printer_error_inactive',BRANCH_INACTIVE:'printer_error_branch',PRINTER_CONFIGURATION_MISMATCH:'printer_error_mismatch',PRINT_WORKER_TIMEOUT:'printer_error_timeout',PRINT_WORKER_RECOVERED:'printer_error_recovered',PRINT_ADAPTER_FAILED:'printer_error_adapter',PRINT_PHYSICAL_OUTPUT_DISABLED:'printer_error_disabled',PRINT_DELIVERY_UNKNOWN:'printer_error_delivery_unknown',PRINT_ADDRESS_NOT_ALLOWED:'printer_error_address',PRINT_ENCODING_UNSUPPORTED:'printer_error_encoding',PRINT_CONNECT_FAILED:'printer_error_connect',PRINT_CONFIGURATION_INVALID:'printer_error_config',PRINT_TICKET_INVALID:'printer_error_ticket'}
 const ticketTypeMessageKeys:Record<string,string>={preparation:'printer_preparation',cancellation:'printer_cancellation',modification:'printer_modification',receipt:'printer_payment',test:'printer_test_ticket'}
 const auditEventMessageKeys:Record<string,string>={branch_created:'printer_audit_branch_created',branch_updated:'printer_audit_branch_updated',printer_created:'printer_audit_created',printer_updated:'printer_audit_updated',route_saved:'printer_audit_route_saved',route_deleted:'printer_audit_route_deleted',print_retry_confirmed:'printer_audit_retry',print_sent:'printer_audit_sent',print_delivery_unknown:'printer_audit_unknown',print_blocked:'printer_audit_blocked'}
 
-export default function PrinterSettings({token,lite=false}:Props){
+export default function PrinterSettings({token,lite=false,active=true}:Props){
  const {locale,t}=useBusinessLocale()
  const dateLabel=(value:string)=>new Date(value).toLocaleString(locale==='fr'?'fr-TN':locale==='ar'?'ar-TN':'en-GB')
  const [data,setData]=useState<Snapshot|null>(null)
@@ -26,7 +26,7 @@ export default function PrinterSettings({token,lite=false}:Props){
  const [selector,setSelector]=useState<'station'|'category'|'product'>('station')
  const [scope,setScope]=useState('')
  const refresh=useCallback(async()=>{try{setData(await api<Snapshot>('/business/printing','GET',undefined,token))}catch(e){setError(errorText(e))}},[token])
- useEffect(()=>{const initial=window.setTimeout(()=>void refresh(),0);const timer=window.setInterval(()=>void refresh(),7000);return()=>{window.clearTimeout(initial);window.clearInterval(timer)}},[refresh])
+ useEffect(()=>{if(!active)return;const initial=window.setTimeout(()=>void refresh(),0);const timer=window.setInterval(()=>void refresh(),7000);return()=>{window.clearTimeout(initial);window.clearInterval(timer)}},[active,refresh])
  async function act(path:string,method:string,body?:unknown){setBusy(true);setError('');setNotice('');try{await api(path,method,body,token);await refresh();setNotice(t('printer_config_saved'));return true}catch(e){setError(errorText(e));return false}finally{setBusy(false)}}
  async function form(e:FormEvent<HTMLFormElement>,path:string,method:string,build:(form:FormData)=>unknown){e.preventDefault();const el=e.currentTarget;if(await act(path,method,build(new FormData(el))))el.reset()}
  const activePrinters=(data?.printers??[]).filter(p=>p.active&&p.station===station&&(scope===''?p.branch_id===null:(p.branch_id===null||p.branch_id===Number(scope))))

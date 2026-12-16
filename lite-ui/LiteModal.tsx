@@ -9,6 +9,8 @@ type Props={
  open:boolean
  onClose:()=>void
  returnFocus:RefObject<HTMLElement|null>
+ size?:'standard'|'workspace'
+ keepMounted?:boolean
  dismissible?:boolean
  dismissOnBackdrop?:boolean
  children:ReactNode
@@ -50,7 +52,8 @@ function isBackdrop(event:PointerEvent<HTMLDialogElement>|MouseEvent<HTMLDialogE
 }
 
 export default function LiteModal({
- id,title,closeLabel,open,onClose,returnFocus,dismissible=true,dismissOnBackdrop=true,children,
+ id,title,closeLabel,open,onClose,returnFocus,size='standard',keepMounted=false,
+ dismissible=true,dismissOnBackdrop=true,children,
 }:Props){
  const titleId=useId()
  const dialog=useRef<HTMLDialogElement>(null)
@@ -71,9 +74,11 @@ export default function LiteModal({
   }
  },[open,returnFocus])
 
- return <dialog id={id} ref={dialog} className="lite-modal" aria-modal="true" aria-labelledby={titleId}
+ return <dialog id={id} ref={dialog} className={size==='workspace'?'lite-modal lite-modal--workspace':'lite-modal'} aria-modal="true" aria-labelledby={titleId}
   onCancel={event=>{
+   if(event.target!==event.currentTarget)return
    event.preventDefault()
+   event.stopPropagation()
    if(dismissible)onClose()
   }}
   onPointerDown={event=>{pressedBackdrop.current=isBackdrop(event)}}
@@ -82,13 +87,13 @@ export default function LiteModal({
    pressedBackdrop.current=false
    if(dismissible&&dismissOnBackdrop&&backdropClick)onClose()
   }}>
-  {open&&<>
+  {(open||keepMounted)&&<>
    <div className="lite-modal__header">
     <h2 id={titleId} className="lite-modal__title">{title}</h2>
     <button ref={closeButton} type="button" className="lite-modal__close" aria-label={closeLabel}
      disabled={!dismissible} onClick={onClose}>×</button>
    </div>
-   <div className="lite-modal__body">{children}</div>
+   <div className="lite-modal__body" tabIndex={size==='workspace'?0:undefined}>{children}</div>
   </>}
  </dialog>
 }

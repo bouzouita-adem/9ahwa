@@ -28,6 +28,32 @@
   animation: lite-backdrop-enter 160ms ease-out;
 }
 
+.lite-modal--workspace {
+  inline-size: min(75rem, calc(100% - 2.5rem));
+  block-size: calc(100vh - 2.5rem);
+  block-size: calc(100dvh - 2.5rem);
+  max-block-size: none;
+}
+
+.lite-modal--workspace > .lite-modal__body {
+  flex: 1;
+  background: #f3f6f4;
+  scrollbar-gutter: stable;
+}
+
+.lite-modal[open]:has(.lite-modal[open])::backdrop {
+  background: transparent;
+}
+
+@media (max-width: 650px) {
+  .lite-modal--workspace {
+    inline-size: calc(100% - 1rem);
+    block-size: calc(100vh - 1rem);
+    block-size: calc(100dvh - 1rem);
+    border-radius: .875rem;
+  }
+}
+
 .lite-modal__header {
   display: flex;
   flex: none;

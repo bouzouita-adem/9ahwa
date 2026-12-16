@@ -4,115 +4,267 @@ export async function checkBusinessModalInBrowser() {
   const results = [];
   const assert = (pass, message) => { if (!pass) throw new Error(message); };
   async function until(predicate, expected) {
-    for (let tries = 0; tries < 160; tries++) {
-      const result = predicate();
+    for (let tries = 0; tries < 200; tries++) {
+      const result = await predicate();
       if (result) return result;
       await new Promise(resolve => setTimeout(resolve, 25));
     }
     throw new Error('Timed out waiting for ' + expected + '.');
   }
 
-  const backdrop = (win, dialog) => {
-    const point = { bubbles: true, clientX: 1, clientY: 1 };
-    dialog.dispatchEvent(new win.PointerEvent('pointerdown', point));
-    dialog.dispatchEvent(new win.MouseEvent('click', point));
-  };
-
   try {
-    for (const [width, locale] of [[320, 'ar'], [1280, 'en']]) {
+    for (const [width, locale] of [[320, 'ar'], [768, 'fr'], [1280, 'en']]) {
+      const height = width === 320 ? 568 : 800;
       frame.style.width = width + 'px';
-      frame.style.height = width === 320 ? '568px' : '800px';
+      frame.style.height = height + 'px';
       const fixturePath = '/business-fixture?test=' + width + locale;
       frame.src = fixturePath;
       await until(() => frame.contentWindow.location.pathname + frame.contentWindow.location.search === fixturePath
-        && frame.contentDocument?.querySelector('#business-login-email'), 'the login form');
+        && frame.contentDocument?.querySelector('#business-login-email'), 'the sign-in form');
       const d = frame.contentDocument;
       const win = frame.contentWindow;
-      const picker = d.querySelector('.language-picker select');
-      picker.value = locale;
-      picker.dispatchEvent(new win.Event('change', { bubbles: true }));
-      await until(() => d.documentElement.lang === locale, 'the selected language');
-      assert(d.documentElement.dir === (locale === 'ar' ? 'rtl' : 'ltr'), 'Business locale direction is wrong.');
-
-      const setValue = (field, type, value) => {
-        Object.getOwnPropertyDescriptor(type.prototype, 'value').set.call(field, value);
-        field.dispatchEvent(new win.Event('input', { bubbles: true }));
+      const root = d.documentElement;
+      const setValue = (field, value) => {
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value').set.call(field, value);
+        field.dispatchEvent(new win.Event(field.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
       };
+      const cancel = dialog => dialog.dispatchEvent(new win.Event('cancel', { bubbles: true, cancelable: true }));
+      const backdrop = dialog => {
+        const point = { bubbles: true, clientX: 1, clientY: 1 };
+        dialog.dispatchEvent(new win.PointerEvent('pointerdown', point));
+        dialog.dispatchEvent(new win.MouseEvent('click', point));
+      };
+
+      setValue(d.querySelector('.language-picker select'), locale);
+      await until(() => root.lang === locale, 'the selected language');
+      assert(root.dir === (locale === 'ar' ? 'rtl' : 'ltr'), 'Business locale direction is wrong.');
       const email = d.querySelector('#business-login-email');
-      setValue(email, win.HTMLInputElement, 'owner@example.test');
-      setValue(d.querySelector('#business-login-password'), win.HTMLInputElement, 'synthetic-browser-password');
+      setValue(email, 'owner@example.test');
+      setValue(d.querySelector('#business-login-password'), 'synthetic-browser-password');
       email.form.requestSubmit();
-      const nav = await until(() => d.querySelector('nav.tabs'), 'the owner navigation');
-      const navigate = async index => {
-        const tab = nav.querySelectorAll('button')[index];
-        tab.click();
-        await until(() => tab.classList.contains('active'), 'the selected Business tab');
+      const nav = await until(() => d.querySelector('nav.lite-workspace-nav'), 'the workspace navigation');
+      const buttons = [...nav.querySelectorAll('button')];
+      assert(buttons.length === 8 && !d.querySelector('dialog:modal'), 'The launcher must start with eight closed workspaces.');
+      assert(!d.querySelector('#business-product-name'), 'Menu content was mounted on the launcher.');
+
+      // Make the launcher scrollable so every open and close is measured away from the top.
+      d.body.style.minHeight = '1400px';
+      win.scrollTo({ top: 72, behavior: 'instant' });
+      const pageY = win.scrollY;
+      const pageHeight = root.scrollHeight;
+      assert(pageY > 0, 'The background did not start scrolled.');
+      async function open(index) {
+        const button = buttons[index];
+        const dialog = d.getElementById(button.getAttribute('aria-controls'));
+        assert(button.getAttribute('aria-haspopup') === 'dialog' && dialog && !dialog.open,
+          'The launcher does not control a closed native dialog.');
+        button.click();
+        await until(() => dialog.matches(':modal'), button.textContent + ' to open');
+        await until(() => dialog.getAnimations().every(animation => animation.playState === 'finished'), 'the dialog entrance');
+        const title = d.getElementById(dialog.getAttribute('aria-labelledby'));
+        const rect = dialog.getBoundingClientRect();
+        const body = dialog.querySelector('.lite-modal__body');
+        assert(title?.textContent === button.textContent && dialog.getAttribute('aria-modal') === 'true'
+          && d.activeElement.matches('.lite-modal__close'), 'Wrong dialog title, semantics, or initial focus.');
+        assert(win.getComputedStyle(dialog).direction === root.dir, 'Workspace dialog lost its direction.');
+        assert(rect.left >= 0 && rect.top >= 0 && rect.right <= width + 1 && rect.bottom <= height + 1
+          && rect.width >= width * .9 && rect.height >= height * .9, 'Workspace is not sized for the viewport.');
+        assert(body.scrollWidth <= body.clientWidth + 1
+          && root.scrollHeight === pageHeight && win.scrollY === pageY && root.style.overflow === 'hidden',
+          'Opening the workspace resized or scrolled the launcher, or overflowed horizontally.');
+        return dialog;
+      }
+      async function close(dialog, index, method = 'button') {
+        if (method === 'escape') cancel(dialog);
+        else if (method === 'backdrop') backdrop(dialog);
+        else dialog.querySelector('.lite-modal__close').click();
+        await until(() => !dialog.matches(':modal'), 'the workspace to close');
+        assert(d.activeElement === buttons[index] && win.scrollY === pageY && root.scrollHeight === pageHeight
+          && root.style.overflow === '', 'Closing the workspace failed to restore the launcher and its focus.');
+      }
+
+      const selectors = ['time', '.lite-order-filters', '#business-new-table-name', 'select[name=payment_mode]',
+        '#business-product-name', '#rf-close-print', '#retry-printer-1', '#business-restaurant-name'];
+      for (const [index, selector] of selectors.entries()) {
+        const workspace = await open(index);
+        await until(() => workspace.querySelector(selector), buttons[index].textContent + ' content');
+        await close(workspace, index, ['button', 'escape', 'backdrop'][index % 3]);
+      }
+
+      const menu = await open(4);
+      const menuBody = menu.querySelector('.lite-modal__body');
+      assert(menuBody.scrollHeight > menuBody.clientHeight, 'Long Menu content did not overflow internally.');
+      menuBody.scrollTop = menuBody.scrollHeight;
+      assert(menuBody.scrollTop > 0 && win.scrollY === pageY, 'Scrolling the Menu dialog moved the launcher.');
+      const productDraft = menu.querySelector('#business-product-name');
+      setValue(productDraft, 'Draft product');
+      const product = menu.querySelector('article:has(button[aria-haspopup=dialog])');
+      const editors = [...product.querySelectorAll('button[aria-haspopup=dialog]')];
+      assert(editors.length > 1, 'Product and option editors must have separate actions.');
+
+      const innerDialog = async (workspace, trigger) => {
+        trigger.click();
+        const dialog = d.getElementById(trigger.getAttribute('aria-controls'));
+        await until(() => dialog.matches(':modal'), 'the nested food information dialog');
+        assert(workspace.matches(':modal') && d.activeElement === dialog.querySelector('.lite-modal__close'),
+          'The nested dialog replaced its workspace or failed to take focus.');
+        return dialog;
       };
-      const getModal = () => d.querySelector('dialog:modal');
-
-      await navigate(4);
-      const product = await until(() => d.querySelector('article:has(button[aria-haspopup="dialog"])'), 'the product editor');
-      const [optionEditor] = product.querySelectorAll('button[aria-haspopup="dialog"]');
-      const productEditor = [...product.querySelectorAll('button[aria-haspopup="dialog"]')].at(-1);
-      assert(optionEditor !== productEditor, 'The product and option editors did not have distinct controls.');
-      win.scrollTo({top: 160, behavior: 'instant'});
-      const scroll = win.scrollY;
-      const height = d.documentElement.scrollHeight;
-      productEditor.click();
-      const editor = await until(getModal, 'the product dialog');
-      const body = editor.querySelector('.lite-modal__body');
-      const bounds = editor.getBoundingClientRect();
-      assert(bounds.top >= 0 && bounds.bottom <= win.innerHeight
-        && win.scrollY === scroll && d.documentElement.scrollHeight === height, 'Business modal displaced the page or overflowed.');
-      assert(win.getComputedStyle(editor).direction === d.documentElement.dir, 'Business dialog lost its locale direction.');
+      const innerClosed = async (workspace, dialog, trigger) => {
+        await until(() => !dialog.open, 'the nested dialog to close');
+        assert(workspace.matches(':modal') && d.activeElement === trigger && win.scrollY === pageY
+          && root.style.overflow === 'hidden', 'Closing the nested dialog released the workspace, scroll lock or focus.');
+      };
+      const productEditor = editors.at(-1);
+      let editor = await innerDialog(menu, productEditor);
+      const declaration = () => editor.querySelector('textarea[name=food_'+locale+']');
       if (width === 320) {
-        assert(body.scrollHeight > body.clientHeight, 'The long mobile editor must scroll inside the modal.');
-        body.scrollTop = body.scrollHeight;
-        assert(body.scrollTop > 0 && win.scrollY === scroll, 'Internal scrolling moved the background.');
+        const body = editor.querySelector('.lite-modal__body');
+        assert(body.scrollHeight > body.clientHeight, 'The mobile food editor did not scroll internally.');
       }
-      const draft = editor.querySelector('textarea[name="food_'+locale+'"]');
-      setValue(draft, win.HTMLTextAreaElement, 'Verified synthetic declaration');
-      await until(() => draft.value === 'Verified synthetic declaration', 'the edited declaration');
-      backdrop(win, editor);
-      assert(editor.open, 'A backdrop click discarded an unsaved food declaration.');
+      const text = 'Verified synthetic declaration '+locale;
+      setValue(declaration(), text);
+      await until(() => editor.querySelector('button[type=reset]'), 'the unsaved declaration state');
+      backdrop(editor);
+      assert(editor.open, 'The backdrop dismissed an unsaved declaration.');
+      cancel(editor);
+      await innerClosed(menu, editor, productEditor);
+      await close(menu, 4, 'escape');
+      const tables = await open(2);
+      setValue(tables.querySelector('#business-new-table-name'), 'Draft table');
+      await close(tables, 2);
+      const resumedMenu = await open(4);
+      assert(resumedMenu === menu && productDraft.value === 'Draft product', 'The Menu draft was lost after switching sections.');
+      editor = await innerDialog(resumedMenu, productEditor);
+      assert(declaration().value === text, 'The nested declaration draft was lost after switching sections.');
       editor.querySelector('form').requestSubmit();
-      await until(() => editor.querySelector('[role="status"]')?.textContent, 'the saved declaration status');
-      const save = await (await fetch('/captured-food-declaration')).json();
-      assert(save?.path === '/api/business/products/1/food-info'
-        && save.body.food_information[locale] === 'Verified synthetic declaration'
-        && Object.hasOwn(save.body, 'allergen_declarations'), 'The editor changed its save endpoint or payload.');
+      await until(() => editor.querySelector('[role=status]')?.textContent, 'the saved declaration status');
+      const saved = await (await fetch('/captured-food-declaration')).json();
+      assert(saved?.path === '/api/business/products/1/food-info' && saved.body.food_information[locale] === text
+        && Object.hasOwn(saved.body, 'allergen_declarations'), 'The declaration payload changed.');
       editor.querySelector('.lite-modal__close').click();
-      await until(() => !getModal(), 'the dialog to close');
-      assert(d.activeElement === productEditor && win.scrollY === scroll && d.documentElement.style.overflow === '',
-        'Closing the editor failed to restore focus or scrolling.');
+      await innerClosed(menu, editor, productEditor);
+      const option = await innerDialog(menu, editors[0]);
+      assert(option.querySelector('textarea[name=food_'+locale+']'), 'The option editor did not open.');
+      backdrop(option);
+      await innerClosed(menu, option, editors[0]);
+      await close(menu, 4);
+      assert((await open(2)).querySelector('#business-new-table-name').value === 'Draft table', 'A table draft was lost.');
+      await close(tables, 2);
 
-      optionEditor.click();
-      const option = await until(getModal, 'the option dialog');
-      assert(option.querySelector('textarea[name="food_'+locale+'"]'), 'The option declaration editor did not open.');
-      backdrop(win, option);
-      await until(() => !getModal(), 'the dialog to close');
-      for (const [index, name] of [[1, 'dine-in'], [3, 'takeaway']]) {
-        await navigate(index);
-        const details = await until(() => {
-          const article = [...d.querySelectorAll('article')].find(item => item.textContent.includes('Fixture '+name));
-          return article?.querySelector('button[aria-haspopup="dialog"]');
-        }, 'the '+name+' food information button');
-        details.click();
-        const preview = await until(getModal, 'the '+name+' food information dialog');
-        assert(preview.textContent.includes('Fixture '+name) && preview.textContent.includes('Synthetic ingredient'),
-          'The order preview is missing its read-only food information.');
-        assert(!preview.querySelector('textarea,input'), 'The order snapshot became editable.');
-        preview.querySelector('.lite-modal__close').click();
-        await until(() => !getModal(), 'the dialog to close');
-        assert(d.activeElement === details, 'The order preview did not return focus to its item.');
+      const orders = await open(1);
+      const filters = await until(() => orders.querySelector('.lite-order-filters'), 'the Orders filters');
+      const [all, first, terrace, closed] = filters.querySelectorAll('button');
+      const cards = () => [...orders.querySelectorAll('.lite-order-card')];
+      assert(filters.parentElement.firstElementChild === filters
+        && [first.textContent, terrace.textContent, closed.textContent].join('|') === 'Fixture table|Terrace|Closed table'
+        && all.getAttribute('aria-pressed') === 'true' && cards().length === 2,
+        'Orders did not show all tables and both active orders on entry.');
+      assert(cards().every(card => !card.querySelector('input[type=number], :scope > button')),
+        'Preparation quantity editing is still present.');
+      closed.click();
+      await until(() => cards().length === 0, 'an empty closed-table view');
+      terrace.click();
+      await until(() => cards().length === 1 && cards()[0].textContent.includes('Terrace'), 'Terrace orders');
+      all.click();
+      await until(() => cards().length === 2, 'all active orders');
+      const info = cards()[0].querySelector('button.lite-order-info');
+      assert(info.textContent === 'i' && info.getAttribute('aria-label').includes('Fixture dine-in') && info.offsetWidth >= 44,
+        'The compact food information button is too small or unnamed.');
+      const preview = await innerDialog(orders, info);
+      assert(preview.textContent.includes('Synthetic ingredient') && !preview.querySelector('input,textarea'),
+        'The dine-in information did not retain its read-only snapshot.');
+      cancel(preview);
+      await innerClosed(orders, preview, info);
+
+      if (width === 1280) {
+        const actions = async () => (await fetch('/workspace-actions')).json();
+        const recorded = async (path, matches) => until(async () =>
+          (await actions()).filter(action => action.path === '/api/business/' + path).some(action => matches(action.body)), path);
+        cards()[0].querySelector('.lite-order-item button:not(.lite-order-info)').click();
+        await recorded('operations/items/1/ready', body => body === null);
+        const reject = cards()[1].querySelector('button.danger');
+        await until(() => !reject.disabled, 'the Reject button to re-enable');
+        reject.click();
+        await recorded('operations/orders/2', body => body.status === 'rejected');
+
+        const select = orders.querySelector('select');
+        setValue(select, '1');
+        const orderQty = await until(() => orders.querySelector('input[type=number]'), 'the POS order entry');
+        setValue(orderQty, '2');
+        await close(orders, 1);
+        const takeaway = await open(3);
+        const choice = await until(() => takeaway.querySelector('details input[type=checkbox]'), 'the takeaway products');
+        choice.click();
+        const pickupQty = await until(() => takeaway.querySelector('details input[type=number]'), 'the takeaway quantity');
+        setValue(pickupQty, '3');
+        const takeawayInfo = takeaway.querySelector('article button[aria-haspopup=dialog]');
+        const takeawayPreview = await innerDialog(takeaway, takeawayInfo);
+        assert(takeawayPreview.textContent.includes('Fixture takeaway'), 'Takeaway food information was lost.');
+        cancel(takeawayPreview);
+        await innerClosed(takeaway, takeawayPreview, takeawayInfo);
+        await close(takeaway, 3);
+        await open(1);
+        assert(orderQty.isConnected && orderQty.value === '2', 'The unsent POS order was lost.');
+        orderQty.form.requestSubmit();
+        await recorded('operations/tables/1/orders', body => body.items[0].quantity === 2 && Boolean(body.request_id));
+        await close(orders, 1);
+        await open(3);
+        assert(pickupQty.isConnected && pickupQty.value === '3', 'The unsent takeaway draft was lost.');
+        pickupQty.form.requestSubmit();
+        await recorded('takeaway/orders', body => body.items[0].quantity === 3 && Boolean(body.request_id));
+        await close(takeaway, 3);
+
+        const cash = await open(5);
+        const amount = cash.querySelector('#ops-payment-amount-1');
+        setValue(amount, '2.750');
+        let printCalls = 0;
+        win.print = () => printCalls++;
+        [...cash.querySelectorAll('button')].find(button => button.textContent.includes('Print / Save PDF')).click();
+        assert(printCalls === 1, 'The existing Cash report print action did not open.');
+        await close(cash, 5);
+        const printing = await open(6);
+        const retryPath = '/api/business/printing/jobs/1/retry';
+        const before = (await actions()).filter(action => action.path === retryPath).length;
+        const retry = printing.querySelector('#retry-printer-1').nextElementSibling;
+        win.confirm = () => false;
+        retry.click();
+        const after = (await actions()).filter(action => action.path === retryPath).length;
+        assert(before === after, 'Canceling the print retry confirmation sent a request.');
+        win.confirm = () => true;
+        retry.click();
+        await recorded('printing/jobs/1/retry', body => body.confirmed_not_printed && body.printer_id === 1);
+        await close(printing, 6);
+        await open(5);
+        assert(amount.value === '2.750', 'The unsubmitted payment amount was lost.');
+        amount.form.requestSubmit();
+        await recorded('operations/tables/1/payments', body => body.amount_millimes === 2750 && body.method === 'cash'
+          && body.cash_drawer_id === 1 && Boolean(body.request_id));
+        await close(cash, 5);
+
+        const settings = await open(7);
+        const name = settings.querySelector('#business-restaurant-name');
+        setValue(name, 'Draft restaurant name');
+        await close(settings, 7);
+        await open(7);
+        assert(name.value === 'Draft restaurant name', 'The Settings draft was lost.');
+        name.form.requestSubmit();
+        await recorded('settings', body => body.name === 'Draft restaurant name');
+        await close(settings, 7);
+      } else {
+        await close(orders, 1);
       }
-      results.push('PASS ' + locale + ' @ ' + width + 'px');
+
+      d.querySelector('.shell > .top button').click();
+      await until(() => d.querySelector('#business-login-email'), 'sign-out');
+      assert(!d.querySelector('dialog,.lite-workspace-nav'), 'A workspace or draft survived sign-out.');
+      results.push('PASS all 8 workspaces, ' + locale + ' @ ' + width + 'px');
     }
-    document.title = 'PASS Lite Business modal checks (2/2)';
-    report.textContent = 'PASS 2/2 Business modal cases\n' + results.join('\n');
+    document.title = 'PASS Lite Business workspace checks';
+    report.textContent = 'PASS 24/24 workspace openings\n' + results.join('\n');
   } catch (error) {
-    document.title = 'FAIL Lite Business modal checks';
-    report.textContent = 'FAIL after ' + results.length + ' cases: ' + error.message + '\n' + results.join('\n');
+    document.title = 'FAIL Lite Business workspace checks';
+    report.textContent = 'FAIL after ' + results.length + ' viewport cases: ' + error.message + '\n' + results.join('\n');
   }
   await fetch('/business-modal-result', { method: 'POST', body: report.textContent });
 }

@@ -5,9 +5,9 @@ import LiteModal from '../../lite-ui/LiteModal'
 
 type Declarations={food_information:Record<string,string|null>|null;allergen_declarations:Record<string,string|null>|null}
 export type DeclarationsSnapshot={product:Declarations;options:(Declarations&{id:number})[]}
-type Props={snapshot:DeclarationsSnapshot;options:{name:string}[];itemName:string;lite:boolean}
+type Props={snapshot:DeclarationsSnapshot;options:{name:string}[];itemName:string;lite:boolean;compact?:boolean}
 
-export default function FoodDeclarationsDetails({snapshot,options,itemName,lite}:Props){
+export default function FoodDeclarationsDetails({snapshot,options,itemName,lite,compact=false}:Props){
  const {locale}=useBusinessLocale()
  const [open,setOpen]=useState(false)
  const trigger=useRef<HTMLButtonElement>(null)
@@ -33,8 +33,9 @@ export default function FoodDeclarationsDetails({snapshot,options,itemName,lite}
  if(!lite)return <details><summary>{label}</summary>{details}</details>
 
  return <>
-  <button ref={trigger} type="button" className="secondary" aria-haspopup="dialog"
-   aria-controls={id} onClick={()=>setOpen(true)}>{label}</button>
+  <button ref={trigger} type="button" className={compact?"secondary lite-order-info":"secondary"} aria-haspopup="dialog"
+   aria-label={compact?label+' · '+itemName:undefined} title={compact?label:undefined}
+   aria-controls={id} onClick={()=>setOpen(true)}>{compact?<span aria-hidden="true">i</span>:label}</button>
   <LiteModal id={id} title={label+' · '+itemName} closeLabel={foodDeclarationsText(locale,'close')}
    open={open} returnFocus={trigger} onClose={()=>setOpen(false)}>
    <div className="stack">{details}</div>

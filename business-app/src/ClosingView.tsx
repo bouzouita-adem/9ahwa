@@ -40,7 +40,7 @@ function exportCsv(result:Result,t:Translator){
  const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8;'}))
  const link=document.createElement('a');link.href=url;link.download=`restoflow-closing-${r.business_date}.csv`;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)
 }
-export default function ClosingView({token,readOnly=false}:{token:string;readOnly?:boolean}){
+export default function ClosingView({token,readOnly=false,active=true}:{token:string;readOnly?:boolean;active?:boolean}){
  const {locale,t}=useBusinessLocale()
  const fmt=(amount:number)=>money(amount,locale)
  const [result,setResult]=useState<Result|null>(null)
@@ -94,8 +94,8 @@ export default function ClosingView({token,readOnly=false}:{token:string;readOnl
  const parsedCounts=report?.drawers.map(d=>({id:d.id,actual:parseMillimes(counts[String(d.id)]??''),expected:d.expected_millimes}))??[]
  const difference=parsedCounts.some(c=>c.actual!==null&&c.actual!==c.expected)
  const canClose=drafts&&report?.complete&&report.blockers.length===0
- return <section className="stack">
-  <style>{`@media print { body * { visibility: hidden !important; } #rf-close-print, #rf-close-print * { visibility: visible !important; } #rf-close-print { position:absolute !important; left:0; top:0; width:100%; padding:20px; background:white; color:black; } .rf-no-print { display:none !important; } }`}</style>
+ return <section className="stack rf-closing">
+  {active&&<style>{`@media print { body * { visibility: hidden !important; } #rf-close-print, #rf-close-print * { visibility: visible !important; } #rf-close-print { position:absolute !important; left:0; top:0; width:100%; padding:20px; background:white; color:black; } .rf-no-print { display:none !important; } }`}</style>}
   <section className="panel rf-no-print">
    <h2>{t('closingTitle')}</h2>
    <p>{t('closingIntro')}</p>

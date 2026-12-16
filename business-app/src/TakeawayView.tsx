@@ -14,7 +14,7 @@ type Order={id:number;pickup_number:number;branch_id:number|null;payment_mode:st
 type Drawer={id:number;name:string;is_default:boolean|number}
 type Snapshot={role:string;payment_mode:'pay_before_preparation'|'pay_at_pickup';branches:{id:number;name:string}[];products:Product[];orders:Order[];cash_drawers:Drawer[]}
 type Selection={quantity:string;optionIds:number[]}
-type Props={token:string;role:string;lite?:boolean}
+type Props={token:string;role:string;lite?:boolean;active?:boolean}
 type Translator=(key:string,values?:Record<string,string|number>)=>string
 function groupCount(group:OptionGroup,ids:number[]):number{return group.options.filter(option=>ids.includes(option.id)).length}
 function forBranch(product:Product,branchId:string):Product{
@@ -35,7 +35,7 @@ const paymentModeKeys:Record<string,string>={pay_before_preparation:'takeaway_pa
 const orderStateKeys:Record<string,string>={created:'takeaway_status_created',accepted:'takeaway_status_accepted',preparing:'takeaway_status_preparing',ready:'takeaway_status_ready',handed_over:'takeaway_status_handed_over',cancelled:'takeaway_status_cancelled'}
 const stationMessageKeys:Record<Item['station'],string>={kitchen:'role_kitchen',bar:'role_bar'}
 
-export default function TakeawayView({token,role,lite=false}:Props){
+export default function TakeawayView({token,role,lite=false,active=true}:Props){
  const {locale,t}=useBusinessLocale()
  const [snapshot,setSnapshot]=useState<Snapshot|null>(null)
  const [selection,setSelection]=useState<Record<number,Selection>>({})
@@ -56,11 +56,13 @@ export default function TakeawayView({token,role,lite=false}:Props){
   try{setSnapshot(await api<Snapshot>('/business/takeaway','GET',undefined,token))}
   catch(e){setError(errorText(e))}
  },[token])
- useEffect(()=>{let live=true
+ useEffect(()=>{
+  if(!active)return
+  let live=true
   const load=()=>api<Snapshot>('/business/takeaway','GET',undefined,token).then(data=>{if(live)setSnapshot(data)}).catch(e=>{if(live)setError(errorText(e))})
   void load();const timer=setInterval(load,4000)
   return()=>{live=false;clearInterval(timer)}
- },[token])
+ },[active,token])
 
  async function perform(path:string,method:string,data?:unknown){
   setBusy(true);setError('');setNotice('')
