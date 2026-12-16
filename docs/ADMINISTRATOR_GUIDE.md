@@ -15,7 +15,7 @@ Open the Admin App (local development default: `http://127.0.0.1:5175/`) and sig
 
 Group reports summarize recorded payments. They are not drawer balances, expenses, refunds, or profit reports. Central catalog imports copy data into a restaurant-owned menu; template edits do not silently overwrite local product settings. Subscription administration is manual: there is no billing provider or automatic charge, and plan prices/entitlements require deliberate configuration.
 
-The repository does not provide a production default Super Admin credential. The demo seeder is for local/testing only and must never be used to bootstrap an existing or production database. Initial production administrator provisioning must use a separately reviewed, secure operator procedure.
+The repository does not provide a default Super Admin credential. The demo seeder is for local/testing only and must never be used to bootstrap an existing or production database. Source currently contains a target-confirmed `super-admin:bootstrap` command draft, but it has not completed focused testing or operator review. Its current cache lock is not safe for concurrent processes when configured with the `array` store. Do not invoke this draft in any environment until the lock strategy is corrected and tested; no Super Admin account was created during this development work. Production onboarding remains gated on successful tests and a separately reviewed operator procedure.
 
 ### Restaurant Owner — Business App
 
