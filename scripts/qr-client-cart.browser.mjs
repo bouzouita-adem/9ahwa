@@ -218,12 +218,14 @@ createServer(async (request, response) => {
         const body = JSON.parse(await requestBody(request));
         if (body.amount_millimes <= 0 || body.amount_millimes + takeawayPaid > 18000) return response.writeHead(422).end();
         takeawayPaid += body.amount_millimes;
+        if (takeawayPaid === 18000) takeawayStatus = takeawayItemStatus = 'preparing';
         workspaceActions.push({ path: pathname, body });
         return sendJson(response, { paid_millimes: takeawayPaid, due_millimes: 18000 - takeawayPaid });
       }
       if (request.method === 'POST' && pathname === '/api/business/takeaway/items/1') {
         if (takeawayPaid !== 18000) return response.writeHead(409).end();
         const body = JSON.parse(await requestBody(request));
+        if (body.status !== 'ready' || takeawayItemStatus !== 'preparing') return response.writeHead(409).end();
         takeawayStatus = takeawayItemStatus = body.status;
         workspaceActions.push({ path: pathname, body });
         return response.writeHead(204).end();

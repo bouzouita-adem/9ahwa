@@ -2,7 +2,18 @@
 
 Update this file at each pack boundary and whenever work is interrupted. On resume, read this file, then inspect `git status`, branch, and HEAD before changing anything. Keep failed, skipped, blocked, and unverified checks distinct from passed checks.
 
-## Active checkpoint — Lite takeaway payment before preparation (2026-12-16)
+## Active checkpoint — Lite takeaway cards and automatic preparation (2026-12-16)
+
+- **Goal.** Simplify Lite takeaway cards and start preparing eligible items as soon as the balance is settled.
+- **Branch and baseline.** feature/restoflow-lite-v1 at b258e1b before this checkpoint.
+- **Scope.** Lite cards show read-only ordered quantities, a compact food-information dialog trigger, and Confirm payment as the primary action once accepted and unpaid. New-order quantity entry, authorized cancellation, Ready, and Handover remain available at their existing stages.
+- **Workflow.** Final payment starts pending items and queues preparation tickets within the existing transaction. Acceptance starts zero-balance orders. For a previously paid Lite order with pending items, the existing Ready action starts preparation before marking its item ready. Split tender, payment replay, existing routing, financial audit, and order history are preserved.
+- **Verified.** ESLint, TypeScript and production builds passed in Business, Client and Admin. Locale parity, accessible labels, 82 Node tests, PHP/JavaScript syntax and Git whitespace checks passed. Synthetic browser checks passed for 24 Business workspace openings across Arabic, French and English, plus 9 QR cart and 9 Help cases. The Business test verified that full payment unlocks Ready without a separate preparation request.
+- **Laravel.** The full isolated SQLite memory suite passed 238 of 256 tests with 2,698 assertions. The 18 MariaDB cases were skipped. Tests covered automatic preparation, simulated ticket deduplication, role restrictions, and payment replay.
+- **Boundaries.** Dine-in logic and the original V3 checkout were preserved. No protected database, live terminal, or physical printer was involved.
+- **Next task.** Resume the separate Lite pilot checks when release work is in scope.
+
+## Lite takeaway payment before preparation checkpoint (2026-12-16)
 
 - **Goal.** Require the full balance before any new Lite takeaway order can be prepared, printed for preparation, or handed over.
 - **Branch and baseline HEAD.** `feature/restoflow-lite-v1` at `a205b50` before this checkpoint.

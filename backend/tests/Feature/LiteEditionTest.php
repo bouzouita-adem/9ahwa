@@ -285,6 +285,8 @@ final class LiteEditionTest extends TestCase
         $this->postJson($preparation, ['status' => 'ready'])->assertConflict();
         $this->patchJson($orders, ['status' => 'handed_over'])->assertConflict();
         $this->assertSame(0, $kitchenTickets->count());
+        $this->assertDatabaseHas('takeaway_orders', ['id' => $id, 'status' => 'accepted']);
+        $this->assertDatabaseHas('takeaway_order_items', ['id' => $item, 'prep_status' => 'pending']);
 
         $final = ['request_id' => (string) Str::uuid(), 'amount_millimes' => 4000, 'method' => 'card_terminal'];
         $this->authenticate($this->cashier)->postJson($orders.'/payments', $final)->assertOk()
@@ -293,9 +295,12 @@ final class LiteEditionTest extends TestCase
         $this->assertSame('preparation', $ticket->ticket_type);
         $this->assertSame('printed', $ticket->status);
         $this->assertSame(2, json_decode($ticket->payload, true, 512, JSON_THROW_ON_ERROR)['lines'][0]['quantity']);
-        $this->postJson($preparation, ['status' => 'preparing'])->assertForbidden();
-        $this->authenticate($this->waiter)->postJson($preparation, ['status' => 'preparing'])->assertNoContent();
-        $this->postJson($preparation, ['status' => 'ready'])->assertNoContent();
+        $this->assertDatabaseHas('takeaway_orders', ['id' => $id, 'status' => 'preparing']);
+        $this->assertDatabaseHas('takeaway_order_items', ['id' => $item, 'prep_status' => 'preparing']);
+        $this->postJson($preparation, ['status' => 'ready'])->assertForbidden();
+        $this->postJson($orders.'/payments', $final)->assertOk()->assertJsonPath('duplicate', true);
+        $this->assertSame(1, $kitchenTickets->count());
+        $this->authenticate($this->waiter)->postJson($preparation, ['status' => 'ready'])->assertNoContent();
         $this->patchJson($orders, ['status' => 'handed_over'])->assertNoContent();
         $this->authenticate($this->cashier)->postJson($orders.'/payments', $final)->assertOk()
             ->assertJsonPath('duplicate', true);

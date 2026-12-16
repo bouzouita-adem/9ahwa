@@ -91,3 +91,13 @@ button.lite-order-info {
   .lite-modal--workspace[open]:has(#rf-close-print) > .lite-modal__body { overflow: visible; padding: 0; }
   .lite-modal--workspace[open] #rf-close-print { position: static !important; }
 }
+
+.lite-takeaway-card .eyebrow, .lite-takeaway-card .error { margin: 0; }
+.lite-takeaway-payment {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  align-items: end;
+  gap: .45rem;
+}
+.lite-takeaway-payment label { min-inline-size: 0; margin: 0; }
+.lite-takeaway-payment button { grid-column: 1 / -1; }

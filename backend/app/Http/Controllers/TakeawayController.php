@@ -379,11 +379,16 @@ class TakeawayController extends Controller
                 $updates += ['preparing_by' => $actor->id, 'preparing_at' => now()];
             }
             DB::table('takeaway_orders')->where('id', $id)->update($updates);
+            $lite = config('edition.mode') === 'lite';
             if ($data['status'] === 'accepted'
-                && ((config('edition.mode') !== 'lite' && $order->payment_mode === TakeawayPayments::AT_PICKUP)
-                    || TakeawayPayments::totals($restaurantId, $order, true)['due_millimes'] === 0)
-                && PrintQueue::enqueueTakeaway($restaurantId, $id, 'preparation', (int) $actor->id) > 0) {
-                DB::afterCommit(fn () => ProcessPrintQueue::dispatch());
+                && ((!$lite && $order->payment_mode === TakeawayPayments::AT_PICKUP)
+                    || TakeawayPayments::totals($restaurantId, $order, true)['due_millimes'] === 0)) {
+                if ($lite) {
+                    $this->startLitePreparation($id, (int) $actor->id, 'accepted');
+                }
+                if (PrintQueue::enqueueTakeaway($restaurantId, $id, 'preparation', (int) $actor->id) > 0) {
+                    DB::afterCommit(fn () => ProcessPrintQueue::dispatch());
+                }
             }
         });
 
@@ -444,6 +449,17 @@ class TakeawayController extends Controller
         return response()->noContent();
     }
 
+    private function startLitePreparation(int $orderId, int $actorId, string $status): void
+    {
+        $now = now();
+        $started = ['preparing_by' => $actorId, 'preparing_at' => $now, 'updated_at' => $now];
+        DB::table('takeaway_order_items')->where('takeaway_order_id', $orderId)->where('prep_status', 'pending')
+            ->update($started + ['prep_status' => 'preparing']);
+        if ($status === 'accepted') {
+            DB::table('takeaway_orders')->where('id', $orderId)->update($started + ['status' => 'preparing']);
+        }
+    }
+
     public function updateItem(Request $request, int $itemId): Response
     {
         $lite = config('edition.mode') === 'lite';
@@ -463,7 +479,8 @@ class TakeawayController extends Controller
                 ->where('id', $item->order_id)->lockForUpdate()->first();
             abort_unless($order && in_array($order->status, ['accepted', 'preparing'], true), 409,
                 'La commande doit être acceptée avant préparation.');
-            abort_unless($data['status'] === 'preparing' || $item->prep_status === 'preparing', 409,
+            abort_unless($data['status'] === 'preparing' || $item->prep_status === 'preparing'
+                || ($lite && $item->prep_status === 'pending'), 409,
                 'L’article doit être en préparation avant d’être marqué prêt.');
             if (TakeawayPayments::requiresPaymentBeforePreparation($order->payment_mode)) {
                 abort_if(TakeawayPayments::totals($restaurantId, $order, true)['due_millimes'] > 0, 409,
@@ -485,6 +502,13 @@ class TakeawayController extends Controller
                 return;
             }
 
+            // Older paid Lite orders can still have pending items from before automatic preparation.
+            if ($lite && $item->prep_status === 'pending') {
+                $this->startLitePreparation((int) $order->id, (int) $actor->id, $order->status);
+                if (PrintQueue::enqueueTakeaway($restaurantId, (int) $order->id, 'preparation', (int) $actor->id) > 0) {
+                    DB::afterCommit(fn () => ProcessPrintQueue::dispatch());
+                }
+            }
             DB::table('takeaway_order_items')->where('id', $itemId)->update([
                 'prep_status' => 'ready', 'ready_by' => $actor->id, 'ready_at' => now(), 'updated_at' => now(),
             ]);
@@ -579,6 +603,9 @@ class TakeawayController extends Controller
                 $lite = config('edition.mode') === 'lite';
                 $queued = $lite ? PrintQueue::releaseTakeawayPaymentHold($restaurantId, $id) : 0;
                 if ($order->status === 'accepted' || ($lite && $order->status === 'preparing')) {
+                    if ($lite) {
+                        $this->startLitePreparation($id, (int) $actor->id, $order->status);
+                    }
                     $queued += PrintQueue::enqueueTakeaway($restaurantId, $id, 'preparation', (int) $actor->id);
                 }
                 if ($queued > 0) {
