@@ -2,12 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\ProcessPrintQueue;
 use App\Models\User;
 use App\Support\PrintQueueProcessor;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -241,29 +243,166 @@ final class LiteEditionTest extends TestCase
         $this->assertDatabaseCount('restaurant_orders', 0);
     }
 
-    public function test_waiter_can_prepare_takeaway_and_handover_still_requires_payment(): void
+    public function test_lite_takeaway_requires_full_payment_before_preparation_and_printing(): void
     {
+        DB::table('restaurants')->where('id', $this->restaurant)->update(['takeaway_payment_mode' => 'pay_at_pickup']);
         $this->authenticate($this->owner)->patchJson('/api/business/takeaway/payment-mode', [
             'payment_mode' => 'pay_at_pickup',
-        ])->assertSuccessful();
+        ])->assertNotFound();
+        $this->patchJson('/api/business/takeaway/payment-mode', [
+            'payment_mode' => 'pay_before_preparation',
+        ])->assertNotFound();
+        $this->getJson('/api/business/takeaway')->assertOk()->assertJsonPath('payment_mode', 'pay_before_preparation');
+        $this->postJson('/api/business/printing/printers', [
+            'name' => 'Synthetic takeaway bar', 'station' => 'bar', 'adapter' => 'simulated',
+        ])->assertCreated();
+
         $order = $this->authenticate($this->waiter)->postJson('/api/business/takeaway/orders', [
+            'request_id' => (string) Str::uuid(), 'payment_mode' => 'pay_at_pickup',
+            'items' => [['product_id' => $this->product, 'quantity' => 1]],
+        ])->assertCreated()->assertJsonPath('status', 'created');
+        $id = $order->json('id');
+        $orders = '/api/business/takeaway/orders/'.$id;
+        $item = DB::table('takeaway_order_items')->where('takeaway_order_id', $id)->value('id');
+        $preparation = '/api/business/takeaway/items/'.$item;
+        $kitchenTickets = DB::table('print_jobs')->where('restaurant_id', $this->restaurant)
+            ->where('source_type', 'takeaway')->where('source_id', $id)->whereIn('ticket_type', ['preparation', 'modification']);
+
+        $this->assertDatabaseHas('takeaway_orders', ['id' => $id, 'payment_mode' => 'pay_before_preparation']);
+        $this->assertDatabaseHas('restaurants', ['id' => $this->restaurant, 'takeaway_payment_mode' => 'pay_at_pickup']);
+        $this->authenticate($this->cashier)->postJson($orders.'/payments', [
+            'request_id' => (string) Str::uuid(), 'amount_millimes' => 3000, 'method' => 'cash',
+        ])->assertConflict();
+        $this->authenticate($this->waiter)->patchJson($orders, ['status' => 'accepted'])->assertNoContent();
+        $this->postJson($preparation, ['status' => 'preparing'])->assertConflict();
+        $this->patchJson($orders.'/items', ['items' => [['item_id' => $item, 'quantity' => 2]]])->assertNoContent();
+        $this->assertSame(0, $kitchenTickets->count());
+
+        $partial = ['request_id' => (string) Str::uuid(), 'amount_millimes' => 2000, 'method' => 'cash'];
+        $this->authenticate($this->cashier)->postJson($orders.'/payments', $partial)->assertOk()
+            ->assertJsonPath('due_millimes', 4000);
+        $this->authenticate($this->waiter)->postJson($preparation, ['status' => 'preparing'])->assertConflict();
+        $this->postJson($preparation, ['status' => 'ready'])->assertConflict();
+        $this->patchJson($orders, ['status' => 'handed_over'])->assertConflict();
+        $this->assertSame(0, $kitchenTickets->count());
+
+        $final = ['request_id' => (string) Str::uuid(), 'amount_millimes' => 4000, 'method' => 'card_terminal'];
+        $this->authenticate($this->cashier)->postJson($orders.'/payments', $final)->assertOk()
+            ->assertJsonPath('due_millimes', 0);
+        $ticket = $kitchenTickets->sole();
+        $this->assertSame('preparation', $ticket->ticket_type);
+        $this->assertSame('printed', $ticket->status);
+        $this->assertSame(2, json_decode($ticket->payload, true, 512, JSON_THROW_ON_ERROR)['lines'][0]['quantity']);
+        $this->postJson($preparation, ['status' => 'preparing'])->assertForbidden();
+        $this->authenticate($this->waiter)->postJson($preparation, ['status' => 'preparing'])->assertNoContent();
+        $this->postJson($preparation, ['status' => 'ready'])->assertNoContent();
+        $this->patchJson($orders, ['status' => 'handed_over'])->assertNoContent();
+        $this->authenticate($this->cashier)->postJson($orders.'/payments', $final)->assertOk()
+            ->assertJsonPath('duplicate', true);
+        $this->assertSame(1, $kitchenTickets->count());
+        $this->assertDatabaseHas('takeaway_orders', ['id' => $id, 'status' => 'handed_over']);
+        $this->assertDatabaseCount('table_payments', 2);
+        $this->assertSame(2, DB::table('financial_audit_events')->where('event_type', 'payment_recorded')->count());
+    }
+
+    public function test_lite_protects_legacy_unpaid_takeaway_jobs_and_keeps_payment_and_order_history(): void
+    {
+        Queue::fake([ProcessPrintQueue::class]);
+        config(['edition.mode' => 'v3']);
+        $this->authenticate($this->owner)->patchJson('/api/business/takeaway/payment-mode', [
+            'payment_mode' => 'pay_at_pickup',
+        ])->assertNoContent();
+        $printerId = $this->postJson('/api/business/printing/printers', [
+            'name' => 'Synthetic legacy bar', 'station' => 'bar', 'adapter' => 'simulated',
+        ])->assertCreated()->json('id');
+        $orderBody = [
             'request_id' => (string) Str::uuid(),
             'items' => [['product_id' => $this->product, 'quantity' => 1]],
-        ])->assertCreated();
-        $id = $order->json('id');
-        $this->assertGreaterThan(0, $order->json('pickup_number'));
-        $this->authenticate($this->waiter)->patchJson("/api/business/takeaway/orders/{$id}", ['status' => 'accepted'])
-            ->assertNoContent();
+        ];
+        $id = $this->postJson('/api/business/takeaway/orders', $orderBody)->assertCreated()->json('id');
+        $orders = '/api/business/takeaway/orders/'.$id;
+        $this->patchJson($orders, ['status' => 'accepted'])->assertNoContent();
         $item = DB::table('takeaway_order_items')->where('takeaway_order_id', $id)->value('id');
-        $this->postJson("/api/business/takeaway/items/{$item}", ['status' => 'preparing'])->assertNoContent();
-        $this->postJson("/api/business/takeaway/items/{$item}", ['status' => 'ready'])->assertNoContent();
-        $this->patchJson("/api/business/takeaway/orders/{$id}", ['status' => 'handed_over'])->assertConflict();
-        $this->authenticate($this->cashier)->postJson("/api/business/takeaway/orders/{$id}/payments", [
-            'request_id' => (string) Str::uuid(), 'amount_millimes' => 3000, 'method' => 'cash',
-        ])->assertSuccessful();
-        $this->authenticate($this->waiter)->patchJson("/api/business/takeaway/orders/{$id}", ['status' => 'handed_over'])
-            ->assertNoContent();
-        $this->assertDatabaseHas('takeaway_orders', ['id' => $id, 'status' => 'handed_over']);
+        $preparation = '/api/business/takeaway/items/'.$item;
+        $this->patchJson($orders.'/items', ['items' => [['item_id' => $item, 'quantity' => 2]]])->assertNoContent();
+        $this->postJson($preparation, ['status' => 'preparing'])->assertNoContent();
+
+        config(['edition.mode' => 'lite']);
+        $this->patchJson($orders.'/items', ['items' => [['item_id' => $item, 'quantity' => 3]]])->assertNoContent();
+        $this->authenticate($this->cashier)->postJson($orders.'/payments', [
+            'request_id' => (string) Str::uuid(), 'amount_millimes' => 1000, 'method' => 'cash',
+        ])->assertOk()->assertJsonPath('due_millimes', 8000);
+        $payments = DB::table('table_payments')->where('takeaway_order_id', $id);
+        $originalPayment = (array) $payments->sole();
+        $audit = DB::table('financial_audit_events')->where('event_type', 'payment_recorded');
+        $originalAudit = (array) $audit->sole();
+        $tickets = DB::table('print_jobs')->where('source_type', 'takeaway')->where('source_id', $id);
+        $prepTicket = (clone $tickets)->where('ticket_type', 'preparation')->sole();
+        DB::table('print_jobs')->where('id', $prepTicket->id)->update(['status' => 'failed']);
+
+        $this->authenticate($this->waiter)->postJson('/api/business/takeaway/orders', $orderBody)->assertOk()
+            ->assertJsonPath('id', $id)->assertJsonPath('duplicate', true);
+        $this->getJson('/api/business/takeaway')->assertOk()
+            ->assertJsonPath('payment_mode', 'pay_before_preparation')
+            ->assertJsonPath('orders.0.payment_mode', 'pay_at_pickup')
+            ->assertJsonPath('orders.0.status', 'preparing')
+            ->assertJsonPath('orders.0.payments.due_millimes', 8000);
+        $this->postJson($preparation, ['status' => 'ready'])->assertConflict();
+        $this->patchJson($orders, ['status' => 'handed_over'])->assertConflict();
+        $retry = '/api/business/printing/jobs/'.$prepTicket->id.'/retry';
+        $this->authenticate($this->owner)->postJson($retry, ['printer_id' => $printerId])->assertConflict();
+        $processor = app(PrintQueueProcessor::class);
+        $this->assertSame(0, $processor->processPending()['printed']);
+        $this->assertDatabaseHas('print_jobs', ['source_type' => 'takeaway', 'source_id' => $id,
+            'ticket_type' => 'modification', 'status' => 'blocked', 'attempt_count' => 0,
+            'last_error' => 'TAKEAWAY_PAYMENT_REQUIRED']);
+        $this->assertDatabaseHas('print_jobs', ['id' => $prepTicket->id, 'status' => 'failed', 'attempt_count' => 0]);
+
+        $this->authenticate($this->cashier)->postJson($orders.'/payments', [
+            'request_id' => (string) Str::uuid(), 'amount_millimes' => 8000, 'method' => 'cash',
+        ])->assertOk()->assertJsonPath('due_millimes', 0);
+        $this->authenticate($this->owner)->postJson($retry, ['printer_id' => $printerId])->assertNoContent();
+        $this->assertSame(3, $processor->processPending()['printed']);
+        $this->assertSame(3, $tickets->count());
+        $this->assertSame($originalPayment, (array) (clone $payments)->where('id', $originalPayment['id'])->sole());
+        $this->assertSame($originalAudit, (array) (clone $audit)->where('id', $originalAudit['id'])->sole());
+
+        $this->authenticate($this->waiter)->postJson($preparation, ['status' => 'ready'])->assertNoContent();
+        $this->patchJson($orders, ['status' => 'handed_over'])->assertNoContent();
+        $this->assertDatabaseHas('takeaway_orders', ['id' => $id, 'status' => 'handed_over', 'payment_mode' => 'pay_at_pickup']);
+    }
+
+    public function test_legacy_ready_takeaway_cannot_be_handed_over_with_a_balance(): void
+    {
+        config(['edition.mode' => 'v3']);
+        $this->authenticate($this->owner)->patchJson('/api/business/takeaway/payment-mode', [
+            'payment_mode' => 'pay_at_pickup',
+        ])->assertNoContent();
+        $id = $this->postJson('/api/business/takeaway/orders', [
+            'request_id' => (string) Str::uuid(),
+            'items' => [['product_id' => $this->product, 'quantity' => 1]],
+        ])->assertCreated()->json('id');
+        $order = '/api/business/takeaway/orders/'.$id;
+        $this->patchJson($order, ['status' => 'accepted'])->assertNoContent();
+        $item = DB::table('takeaway_order_items')->where('takeaway_order_id', $id)->value('id');
+        $this->postJson('/api/business/takeaway/items/'.$item, ['status' => 'preparing'])->assertNoContent();
+        $this->postJson('/api/business/takeaway/items/'.$item, ['status' => 'ready'])->assertNoContent();
+        $originalRequest = (string) Str::uuid();
+        $this->authenticate($this->cashier)->postJson($order.'/payments', [
+            'request_id' => $originalRequest, 'amount_millimes' => 1000, 'method' => 'cash',
+        ])->assertOk()->assertJsonPath('due_millimes', 2000);
+
+        config(['edition.mode' => 'lite']);
+        $this->authenticate($this->waiter)->patchJson($order, ['status' => 'handed_over'])->assertConflict();
+        $this->assertDatabaseHas('takeaway_orders', ['id' => $id, 'status' => 'ready', 'payment_mode' => 'pay_at_pickup']);
+        $this->authenticate($this->cashier)->postJson($order.'/payments', [
+            'request_id' => (string) Str::uuid(), 'amount_millimes' => 2000, 'method' => 'cash',
+        ])->assertOk()->assertJsonPath('due_millimes', 0);
+        $this->authenticate($this->waiter)->patchJson($order, ['status' => 'handed_over'])->assertNoContent();
+        $this->assertDatabaseHas('table_payments', ['request_id' => $originalRequest,
+            'takeaway_order_id' => $id, 'amount_millimes' => 1000]);
+        $this->assertDatabaseHas('financial_audit_events', ['request_id' => $originalRequest,
+            'event_type' => 'payment_recorded', 'amount_millimes' => 1000]);
     }
 
     public function test_local_installer_requires_an_exact_fresh_lite_database_and_creates_one_owner(): void

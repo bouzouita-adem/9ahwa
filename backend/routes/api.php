@@ -97,7 +97,8 @@ Route::middleware(['auth:sanctum', EnforceEdition::class.':staff', 'throttle:120
         Route::post('/printing/printers/{id}/test',[Printing::class,'testPrint'])->whereNumber('id')->middleware('throttle:6,1');
         Route::post('/printing/jobs/{id}/retry',[Printing::class,'retry'])->whereNumber('id')->middleware('throttle:12,1');
         Route::get('/takeaway',[Takeaway::class,'index']);
-        Route::patch('/takeaway/payment-mode',[Takeaway::class,'updatePaymentMode'])->middleware('throttle:12,1');
+        Route::patch('/takeaway/payment-mode',[Takeaway::class,'updatePaymentMode'])
+            ->middleware([EnforceEdition::class.':v3', 'throttle:12,1']);
         Route::post('/takeaway/orders',[Takeaway::class,'create'])->middleware('throttle:12,1');
         Route::patch('/takeaway/orders/{id}',[Takeaway::class,'updateStatus'])->whereNumber('id');
         Route::patch('/takeaway/orders/{id}/items',[Takeaway::class,'modifyItems'])->whereNumber('id');

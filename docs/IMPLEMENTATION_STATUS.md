@@ -2,7 +2,7 @@
 
 ## RestoFlow Lite V1.0
 
-The Lite worktree includes enforced edition boundaries, staff dine-in entry, the daily dashboard, existing QR, cashier, takeaway and printer workflows, and an isolated Windows demo. The development checkpoint records executed checks and remaining field verification. [Lite installation and verification guide](RESTOFLOW_LITE.md)
+The Lite worktree includes enforced edition boundaries, staff dine-in entry, the daily dashboard, existing QR, cashier, takeaway and printer workflows, and an isolated Windows demo. New Lite takeaway orders always use pay before preparation. A remaining balance blocks preparation, its tickets, and handover on active Lite orders, including orders that retain an older payment mode in their history. The development checkpoint records executed checks and remaining field verification. [Lite installation and verification guide](RESTOFLOW_LITE.md)
 
 **Last updated:** 2026-12-10
 **Current branch:** `feature/pack-11-release-readiness`

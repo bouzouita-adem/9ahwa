@@ -83,11 +83,15 @@ export async function checkBusinessModalInBrowser() {
           && root.style.overflow === '', 'Closing the workspace failed to restore the launcher and its focus.');
       }
 
-      const selectors = ['time', '.lite-order-filters', '#business-new-table-name', 'select[name=payment_mode]',
+      const selectors = ['time', '.lite-order-filters', '#business-new-table-name', 'details form',
         '#business-product-name', '#rf-close-print', '#retry-printer-1', '#business-restaurant-name'];
       for (const [index, selector] of selectors.entries()) {
         const workspace = await open(index);
         await until(() => workspace.querySelector(selector), buttons[index].textContent + ' content');
+        if (index === 3) {
+          assert(!workspace.querySelector('select[name=payment_mode],option[value=pay_at_pickup]'),
+            'Lite exposed the takeaway payment-mode form.');
+        }
         await close(workspace, index, ['button', 'escape', 'backdrop'][index % 3]);
       }
 
@@ -213,6 +217,36 @@ export async function checkBusinessModalInBrowser() {
         assert(pickupQty.isConnected && pickupQty.value === '3', 'The unsent takeaway draft was lost.');
         pickupQty.form.requestSubmit();
         await recorded('takeaway/orders', body => body.items[0].quantity === 3 && Boolean(body.request_id));
+        const pickupCard = [...takeaway.querySelectorAll('article')].find(card => card.textContent.includes('Fixture takeaway'));
+        const findPickupButton = text => [...pickupCard.querySelectorAll('button')].find(button => button.textContent === text);
+        const startPrep = findPickupButton('Start preparation');
+        const paymentInput = pickupCard.querySelector('form input[type=number]');
+        const recordPayment = paymentInput.form.querySelector('button');
+        await until(() => !recordPayment.disabled, 'takeaway payment controls');
+        assert(startPrep.disabled && pickupCard.textContent.includes('Full payment is required'), 'Unpaid takeaway preparation was enabled.');
+        setValue(paymentInput, '2.750');
+        paymentInput.form.requestSubmit();
+        await recorded('takeaway/orders/1/payments', body => body.amount_millimes === 2750 && Boolean(body.request_id));
+        await until(() => paymentInput.max === '15.250' && !recordPayment.disabled, 'the partial takeaway payment balance');
+        assert(startPrep.disabled, 'Partial payment enabled takeaway preparation.');
+        paymentInput.form.requestSubmit();
+        await recorded('takeaway/orders/1/payments', body => body.amount_millimes === 15250 && Boolean(body.request_id));
+        await until(() => !startPrep.disabled, 'preparation after full payment');
+        startPrep.click();
+        await recorded('takeaway/items/1', body => body.status === 'preparing');
+        const markReady = await until(() => {
+          const button = findPickupButton('Mark ready');
+          return button && !button.disabled ? button : null;
+        }, 'the Mark ready action');
+        markReady.click();
+        await recorded('takeaway/items/1', body => body.status === 'ready');
+        const handover = await until(() => {
+          const button = findPickupButton('Confirm customer handover');
+          return button && !button.disabled ? button : null;
+        }, 'the Handover action');
+        handover.click();
+        await recorded('takeaway/orders/1', body => body.status === 'handed_over');
+        await until(() => !pickupCard.isConnected, 'the handed-over order to move to history');
         await close(takeaway, 3);
 
         const cash = await open(5);

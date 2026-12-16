@@ -10,6 +10,7 @@ use App\Support\FinancialAudit;
 use App\Support\PrintQueue;
 use App\Support\ProductOptionSelection;
 use App\Support\SaasEntitlements;
+use App\Support\TakeawayPayments;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -21,7 +22,7 @@ use Throwable;
 
 class TakeawayController extends Controller
 {
-    private const PAYMENT_MODES = ['pay_before_preparation', 'pay_at_pickup'];
+    private const PAYMENT_MODES = [TakeawayPayments::BEFORE_PREPARATION, TakeawayPayments::AT_PICKUP];
 
     private const STAFF_ROLES = ['owner', 'waiter', 'cashier', 'kitchen', 'bar'];
 
@@ -61,19 +62,6 @@ class TakeawayController extends Controller
             })->all();
     }
 
-    private function paymentTotals(int $restaurantId, int $orderId, bool $lockPayments = false): array
-    {
-        $paymentsQuery = DB::table('table_payments')->where('restaurant_id', $restaurantId)
-            ->where('takeaway_order_id', $orderId)->orderBy('id');
-        $paid = $lockPayments
-            ? (int) $paymentsQuery->lockForUpdate()->get(['amount_millimes'])->sum('amount_millimes')
-            : (int) $paymentsQuery->sum('amount_millimes');
-        $total = (int) DB::table('takeaway_orders')->where('restaurant_id', $restaurantId)
-            ->where('id', $orderId)->value('total_millimes');
-
-        return ['paid_millimes' => $paid, 'due_millimes' => max(0, $total - $paid)];
-    }
-
     public function index(Request $request): array
     {
         [$restaurantId, $user] = $this->currentUser($request);
@@ -93,7 +81,7 @@ class TakeawayController extends Controller
         ]);
         foreach ($orders as $order) {
             $order->items = $this->orderItems((int) $order->id);
-            $order->payments = $this->paymentTotals($restaurantId, (int) $order->id);
+            $order->payments = TakeawayPayments::totals($restaurantId, $order);
         }
 
         $products = in_array($user->role, ['owner', 'waiter', 'cashier'], true)
@@ -169,7 +157,7 @@ class TakeawayController extends Controller
 
         return [
             'role' => $user->role,
-            'payment_mode' => $restaurant->takeaway_payment_mode,
+            'payment_mode' => TakeawayPayments::modeForNewOrders($restaurant->takeaway_payment_mode),
             'branches' => config('edition.mode') === 'lite' ? [] : DB::table('restaurant_branches')->where('restaurant_id', $restaurantId)->where('active', true)
                 ->orderBy('name')->get(['id', 'name']),
             'cash_drawers' => in_array($user->role, ['owner', 'cashier'], true)
@@ -295,7 +283,7 @@ class TakeawayController extends Controller
                 'pickup_number' => $pickupNumber,
                 'request_id' => $data['request_id'],
                 'payload_hash' => $payloadHash,
-                'payment_mode' => $restaurant->takeaway_payment_mode,
+                'payment_mode' => TakeawayPayments::modeForNewOrders($restaurant->takeaway_payment_mode),
                 'status' => 'created',
                 'total_millimes' => $total,
                 'created_by' => $actor->id,
@@ -360,7 +348,7 @@ class TakeawayController extends Controller
             }
 
             if ($data['status'] === 'handed_over') {
-                abort_unless($this->paymentTotals($restaurantId, $id, true)['due_millimes'] === 0, 409,
+                abort_unless(TakeawayPayments::totals($restaurantId, $order, true)['due_millimes'] === 0, 409,
                     'Le paiement intégral est requis avant la remise au client.');
                 DB::table('takeaway_orders')->where('id', $id)->update([
                     'status' => 'handed_over', 'handed_over_by' => $actor->id,
@@ -392,8 +380,8 @@ class TakeawayController extends Controller
             }
             DB::table('takeaway_orders')->where('id', $id)->update($updates);
             if ($data['status'] === 'accepted'
-                && ($order->payment_mode === 'pay_at_pickup'
-                    || $this->paymentTotals($restaurantId, $id, true)['due_millimes'] === 0)
+                && ((config('edition.mode') !== 'lite' && $order->payment_mode === TakeawayPayments::AT_PICKUP)
+                    || TakeawayPayments::totals($restaurantId, $order, true)['due_millimes'] === 0)
                 && PrintQueue::enqueueTakeaway($restaurantId, $id, 'preparation', (int) $actor->id) > 0) {
                 DB::afterCommit(fn () => ProcessPrintQueue::dispatch());
             }
@@ -477,8 +465,8 @@ class TakeawayController extends Controller
                 'La commande doit être acceptée avant préparation.');
             abort_unless($data['status'] === 'preparing' || $item->prep_status === 'preparing', 409,
                 'L’article doit être en préparation avant d’être marqué prêt.');
-            if ($order->payment_mode === 'pay_before_preparation') {
-                abort_if($this->paymentTotals($restaurantId, (int) $order->id, true)['due_millimes'] > 0, 409,
+            if (TakeawayPayments::requiresPaymentBeforePreparation($order->payment_mode)) {
+                abort_if(TakeawayPayments::totals($restaurantId, $order, true)['due_millimes'] > 0, 409,
                     'Le paiement intégral est requis avant la préparation.');
             }
 
@@ -541,7 +529,7 @@ class TakeawayController extends Controller
                     && ($data['method'] !== 'cash' || !isset($data['cash_drawer_id'])
                         || (int) $existing->cash_drawer_id === (int) $data['cash_drawer_id'])
                     && ($data['method'] !== 'card_terminal' || $existing->cash_drawer_id === null), 409);
-                return ['duplicate' => true] + $this->paymentTotals($restaurantId, $id);
+                return ['duplicate' => true] + TakeawayPayments::totals($restaurantId, $order);
             }
 
             abort_unless(in_array($order->status, ['accepted', 'preparing', 'ready'], true), 409,
@@ -559,7 +547,7 @@ class TakeawayController extends Controller
                     'Un paiement TPE ne peut pas être affecté à une caisse espèces.');
             }
 
-            $due = $this->paymentTotals($restaurantId, $id, true)['due_millimes'];
+            $due = TakeawayPayments::totals($restaurantId, $order, true)['due_millimes'];
             abort_unless($data['amount_millimes'] <= $due, 422, 'Montant supérieur au reste dû.');
             $paymentId = DB::table('table_payments')->insertGetId([
                 'restaurant_id' => $restaurantId, 'table_id' => null, 'visit_id' => null,
@@ -586,11 +574,16 @@ class TakeawayController extends Controller
                 }
             });
 
-            $totals = $this->paymentTotals($restaurantId, $id, true);
-            if ($order->status === 'accepted' && $order->payment_mode === 'pay_before_preparation'
-                && $totals['due_millimes'] === 0
-                && PrintQueue::enqueueTakeaway($restaurantId, $id, 'preparation', (int) $actor->id) > 0) {
-                DB::afterCommit(fn () => ProcessPrintQueue::dispatch());
+            $totals = TakeawayPayments::totals($restaurantId, $order, true);
+            if ($totals['due_millimes'] === 0 && TakeawayPayments::requiresPaymentBeforePreparation($order->payment_mode)) {
+                $lite = config('edition.mode') === 'lite';
+                $queued = $lite ? PrintQueue::releaseTakeawayPaymentHold($restaurantId, $id) : 0;
+                if ($order->status === 'accepted' || ($lite && $order->status === 'preparing')) {
+                    $queued += PrintQueue::enqueueTakeaway($restaurantId, $id, 'preparation', (int) $actor->id);
+                }
+                if ($queued > 0) {
+                    DB::afterCommit(fn () => ProcessPrintQueue::dispatch());
+                }
             }
 
             return ['duplicate' => false] + $totals;

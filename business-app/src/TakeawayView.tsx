@@ -127,7 +127,7 @@ export default function TakeawayView({token,role,lite=false,active=true}:Props){
    <div className="row"><button className={filter==='active'?'':'secondary'} onClick={()=>setFilter('active')}>{t('takeaway_active')}</button><button className={filter==='history'?'':'secondary'} onClick={()=>setFilter('history')}>{t('takeaway_history')}</button></div>
   </header>
   {error&&<div className="error" role="alert">{error}</div>}{notice&&<div className="success" role="status">{notice}</div>}
-  {isOwner&&snapshot&&<section className="panel stack"><h3>{t('takeaway_payment_mode_title')}</h3><p>{t('takeaway_existing_mode')}</p><form className="row" onSubmit={event=>{event.preventDefault();const form=new FormData(event.currentTarget);void perform('/business/takeaway/payment-mode','PATCH',{payment_mode:form.get('payment_mode')})}}>
+  {!lite&&isOwner&&snapshot&&<section className="panel stack"><h3>{t('takeaway_payment_mode_title')}</h3><p>{t('takeaway_existing_mode')}</p><form className="row" onSubmit={event=>{event.preventDefault();const form=new FormData(event.currentTarget);void perform('/business/takeaway/payment-mode','PATCH',{payment_mode:form.get('payment_mode')})}}>
     <select aria-label={t('takeaway_payment_mode_title')} name="payment_mode" defaultValue={snapshot.payment_mode}><option value="pay_before_preparation">{t('takeaway_pay_before')}</option><option value="pay_at_pickup">{t('takeaway_pay_at_pickup')}</option></select><button disabled={busy}>{t('takeaway_save_mode')}</button>
    </form></section>}
   {canCreate&&snapshot&&<details className="panel" open={filter==='active'}><summary><strong>{t('takeaway_create_order')}</strong></summary>
@@ -148,11 +148,13 @@ export default function TakeawayView({token,role,lite=false,active=true}:Props){
     <button disabled={busy||!Object.keys(selection).length}>{t('takeaway_create')}</button>
    </form>
   </details>}
-  <div className="grid">{shownOrders.map(order=><article className="panel stack" key={order.id}>
-   <div className="row"><div><div className="eyebrow">{t('takeaway_pickup',{number:order.pickup_number})}</div><h3>{orderStateKeys[order.status]?t(orderStateKeys[order.status]):order.status}</h3>{order.branch_id&&<small>{snapshot?.branches.find(branch=>branch.id===order.branch_id)?.name??t('takeaway_branch_generic')}</small>}</div><span className="pill">{paymentModeKeys[order.payment_mode]?t(paymentModeKeys[order.payment_mode]):order.payment_mode}</span></div>
+  <div className="grid">{shownOrders.map(order=>{
+   const waitingForPayment=(lite||order.payment_mode==='pay_before_preparation')&&order.payments.due_millimes>0
+   return <article className="panel stack" key={order.id}>
+   <div className="row"><div><div className="eyebrow">{t('takeaway_pickup',{number:order.pickup_number})}</div><h3>{orderStateKeys[order.status]?t(orderStateKeys[order.status]):order.status}</h3>{order.branch_id&&<small>{snapshot?.branches.find(branch=>branch.id===order.branch_id)?.name??t('takeaway_branch_generic')}</small>}</div>{(!lite||filter==='active')&&<span className="pill">{lite?t('takeaway_pay_before'):paymentModeKeys[order.payment_mode]?t(paymentModeKeys[order.payment_mode]):order.payment_mode}</span>}</div>
    {order.items.map(item=><div className="row line" key={item.id}><div><strong>{item.quantity} × {item.name}</strong>{item.selected_options.length>0&&<p>{t('takeaway_options')}: {item.selected_options.map(option=>`${option.group_name?`${option.group_name}: `:''}${option.name}`).join(', ')}</p>}{item.food_declarations_snapshot&&<FoodDeclarationsDetails lite={lite} snapshot={item.food_declarations_snapshot} options={item.selected_options} itemName={item.name}/>}<small>{t(stationMessageKeys[item.station])} · {item.prep_status==='ready'?t('ops_ready'):item.prep_status==='preparing'?t('takeaway_preparing'):t('takeaway_to_prepare')}</small></div><span>{money(item.unit_millimes*item.quantity,locale)}</span>
     {canManage&&['accepted','preparing'].includes(order.status)&&order.payments.paid_millimes===0&&<input aria-label={t('takeaway_quantity_for',{item:item.name})} type="number" min="0" max="99" disabled={item.prep_status==='ready'} value={itemQuantities[order.id]?.[item.id]??String(item.quantity)} onChange={e=>setItemQuantities(current=>({...current,[order.id]:{...current[order.id],[item.id]:e.target.value}}))}/>}
-    {canPrepare&&['accepted','preparing'].includes(order.status)&&(role==='owner'||role===item.station||(lite&&role==='waiter'))&&item.prep_status!=='ready'&&<button disabled={busy} onClick={()=>void perform(`/business/takeaway/items/${item.id}`,'POST',{status:item.prep_status==='preparing'?'ready':'preparing'})}>{item.prep_status==='preparing'?t('takeaway_mark_ready'):t('takeaway_start_preparation')}</button>}
+    {canPrepare&&['accepted','preparing'].includes(order.status)&&(role==='owner'||role===item.station||(lite&&role==='waiter'))&&item.prep_status!=='ready'&&<button disabled={busy||(lite&&waitingForPayment)} onClick={()=>void perform(`/business/takeaway/items/${item.id}`,'POST',{status:item.prep_status==='preparing'?'ready':'preparing'})}>{item.prep_status==='preparing'?t('takeaway_mark_ready'):t('takeaway_start_preparation')}</button>}
    </div>)}
    <div className="row"><strong>{t('takeaway_total')} : {money(order.total_millimes,locale)}</strong><span>{t('takeaway_paid')} : {money(order.payments.paid_millimes,locale)} · {t('takeaway_due')} : {money(order.payments.due_millimes,locale)}</span></div>
    {canManage&&['accepted','preparing'].includes(order.status)&&order.payments.paid_millimes===0&&<button disabled={busy} onClick={()=>void saveItems(order)}>{t('takeaway_save_quantities')}</button>}
@@ -165,10 +167,10 @@ export default function TakeawayView({token,role,lite=false,active=true}:Props){
     <button disabled={busy}>{t('takeaway_save_payment')}</button>
    </form>}
    {canManage&&order.status==='ready'&&<button disabled={busy||order.payments.due_millimes>0} onClick={()=>void perform(`/business/takeaway/orders/${order.id}`,'PATCH',{status:'handed_over'})}>{t('takeaway_handover')}</button>}
-   {order.payment_mode==='pay_before_preparation'&&order.payments.due_millimes>0&&['accepted','preparing'].includes(order.status)&&<p className="error">{t('takeaway_full_payment_required')}</p>}
-   {order.payment_mode==='pay_at_pickup'&&order.payments.due_millimes>0&&order.status==='ready'&&<p className="error">{t('takeaway_balance_required')}</p>}
+   {waitingForPayment&&['accepted','preparing'].includes(order.status)&&<p className="error">{t('takeaway_full_payment_required')}</p>}
+   {(lite||order.payment_mode==='pay_at_pickup')&&order.payments.due_millimes>0&&order.status==='ready'&&<p className="error">{t('takeaway_balance_required')}</p>}
    {['preparing','ready'].includes(order.status)&&<small>{t('takeaway_cancel_rule')}</small>}
-  </article>)}</div>
+  </article>})}</div>
   {!shownOrders.length&&<div className="panel">{t(filter==='active'?'takeaway_no_active':'takeaway_no_history')}</div>}
  </section>
 }

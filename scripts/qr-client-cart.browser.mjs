@@ -164,6 +164,9 @@ const businessPage = '<!doctype html><meta charset="utf-8"><title>Lite Business 
 let businessResult = 'PENDING';
 let capturedFood = null;
 const workspaceActions = [];
+let takeawayPaid = 0;
+let takeawayStatus = 'accepted';
+let takeawayItemStatus = 'pending';
 const workspaceRoutes = new Map([
   ['POST /api/business/operations/items/1/ready', { }],
   ['PATCH /api/business/operations/orders/2', { }],
@@ -211,6 +214,29 @@ createServer(async (request, response) => {
         capturedFood = { path: pathname, body: JSON.parse(await requestBody(request)) };
         return response.writeHead(204).end();
       }
+      if (request.method === 'POST' && pathname === '/api/business/takeaway/orders/1/payments') {
+        const body = JSON.parse(await requestBody(request));
+        if (body.amount_millimes <= 0 || body.amount_millimes + takeawayPaid > 18000) return response.writeHead(422).end();
+        takeawayPaid += body.amount_millimes;
+        workspaceActions.push({ path: pathname, body });
+        return sendJson(response, { paid_millimes: takeawayPaid, due_millimes: 18000 - takeawayPaid });
+      }
+      if (request.method === 'POST' && pathname === '/api/business/takeaway/items/1') {
+        if (takeawayPaid !== 18000) return response.writeHead(409).end();
+        const body = JSON.parse(await requestBody(request));
+        takeawayStatus = takeawayItemStatus = body.status;
+        workspaceActions.push({ path: pathname, body });
+        return response.writeHead(204).end();
+      }
+      if (request.method === 'PATCH' && pathname === '/api/business/takeaway/orders/1') {
+        const body = JSON.parse(await requestBody(request));
+        if (takeawayPaid !== 18000 || takeawayStatus !== 'ready' || body.status !== 'handed_over') {
+          return response.writeHead(409).end();
+        }
+        takeawayStatus = body.status;
+        workspaceActions.push({ path: pathname, body });
+        return response.writeHead(204).end();
+      }
       const workspaceRoute = workspaceRoutes.get(request.method + ' ' + pathname);
       if (workspaceRoute) {
         const body = await requestBody(request);
@@ -246,9 +272,10 @@ createServer(async (request, response) => {
         ],
       });
       if (pathname === '/api/business/takeaway') return sendJson(response, {
-        role: 'owner', branches: [], products: businessProducts.slice(0, 1), cash_drawers: [drawer], payment_mode: 'pay_at_pickup',
-        orders: [{ id: 1, pickup_number: 1, branch_id: null, payment_mode: 'pay_at_pickup', status: 'accepted',
-          total_millimes: 18000, items: [staffItem('takeaway')], payments: { paid_millimes: 0, due_millimes: 18000 } }],
+        role: 'owner', branches: [], products: businessProducts.slice(0, 1), cash_drawers: [drawer], payment_mode: 'pay_before_preparation',
+        orders: [{ id: 1, pickup_number: 1, branch_id: null, payment_mode: 'pay_at_pickup', status: takeawayStatus,
+          total_millimes: 18000, items: [{ ...staffItem('takeaway'), prep_status: takeawayItemStatus }],
+          payments: { paid_millimes: takeawayPaid, due_millimes: 18000 - takeawayPaid } }],
       });
     }
     if (request.method === 'POST' && pathname === '/api/logout') return sendJson(response, {});

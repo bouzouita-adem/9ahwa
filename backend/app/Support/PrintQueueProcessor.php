@@ -61,6 +61,14 @@ final class PrintQueueProcessor
                     })->orderBy('id')->lockForUpdate()->first();
                 if (!$job) return null;
 
+                if (PrintQueue::isWaitingForTakeawayPayment($job)) {
+                    DB::table('print_jobs')->where('id', $job->id)->update([
+                        'status' => 'blocked', 'last_error' => PrintQueue::TAKEAWAY_PAYMENT_REQUIRED,
+                        'next_attempt_at' => null, 'processing_at' => null, 'updated_at' => now(),
+                    ]);
+                    return ['blocked' => true];
+                }
+
                 $printer = $job->printer_id === null ? null : DB::table('restaurant_printers')
                     ->where('restaurant_id', $job->restaurant_id)->where('id', $job->printer_id)->first();
                 if (!$printer || !$printer->active) {

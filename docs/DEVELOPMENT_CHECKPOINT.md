@@ -2,7 +2,19 @@
 
 Update this file at each pack boundary and whenever work is interrupted. On resume, read this file, then inspect `git status`, branch, and HEAD before changing anything. Keep failed, skipped, blocked, and unverified checks distinct from passed checks.
 
-## Active checkpoint — Lite Business navigation windows (2026-12-16)
+## Active checkpoint — Lite takeaway payment before preparation (2026-12-16)
+
+- **Goal.** Require the full balance before any new Lite takeaway order can be prepared, printed for preparation, or handed over.
+- **Branch and baseline HEAD.** `feature/restoflow-lite-v1` at `a205b50` before this checkpoint.
+- **Scope.** Removed the Lite payment-mode configuration from the Business view and gated its write route to V3. New Lite orders always store `pay_before_preparation`. Partial payments remain available, with preparation and handover gated by the server-confirmed remaining balance.
+- **Existing orders and tickets.** Stored payment modes, order status history, payment rows and financial audit entries were preserved. The payment gate applies to active legacy Lite orders. The queue holds their unpaid preparation and modification jobs and releases those same jobs after full payment. Printer retries enforce the same check.
+- **Browser passed.** The built Business app passed its 24 workspace openings at 320 pixels in Arabic, 768 in French and 1280 in English. The takeaway checks covered removal of the mode form, partial payment leaving preparation disabled, full payment unlocking preparation, Ready, and handover. The built Client passed 9 QR cart and 9 Help cases. All browser endpoints were synthetic and loopback-only.
+- **Build and automated checks passed.** ESLint, `tsc -b --force`, and production builds in Business, Client and Admin. Locale parity and accessible controls passed in all three apps. All 82 Node regressions, PHP syntax, and Git whitespace checks passed.
+- **Laravel passed.** The full locked-dependency suite ran against verified process-isolated SQLite `:memory:`. It passed 238 of 256 tests with 2,693 assertions. It covered Lite and V3 takeaway rules, authorizations, payment replay, simulated ticket gating and retries, and dine-in workflows. The 18 opt-in MariaDB tests were skipped.
+- **Protected scope and limits.** The original V3 checkout and its working changes were preserved. The existing pricing, cash ledger, financial audit writes, and dine-in workflows were preserved. No database migrations or real database, payment terminal, or physical printer were involved.
+- **Next task.** Resume the separate Lite pilot checks in the extraction checkpoint when release work is in scope.
+
+## Lite Business navigation windows checkpoint (2026-12-16)
 
 - **Goal.** Open all eight Lite owner sections in large modal windows while preserving the original POS workflows.
 - **Branch and baseline HEAD.** `feature/restoflow-lite-v1` at `7f832f4` before this checkpoint.

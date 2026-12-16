@@ -2,12 +2,15 @@
 
 namespace App\Support;
 
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 final class PrintQueue
 {
+    public const TAKEAWAY_PAYMENT_REQUIRED = 'TAKEAWAY_PAYMENT_REQUIRED';
+
     public static function enqueueDineIn(int $restaurantId, int $orderId, string $ticketType = 'preparation', ?int $actorId = null, array $change = []): int
     {
         $order = DB::table('restaurant_orders as o')->join('dining_tables as t', 't.id', '=', 'o.table_id')
@@ -31,8 +34,15 @@ final class PrintQueue
     public static function enqueueTakeaway(int $restaurantId, int $orderId, string $ticketType = 'preparation', ?int $actorId = null, array $change = []): int
     {
         $order = DB::table('takeaway_orders')->where('restaurant_id', $restaurantId)->where('id', $orderId)
-            ->first(['id', 'branch_id', 'pickup_number']);
+            ->first(['id', 'branch_id', 'pickup_number', 'total_millimes']);
         if (!$order) return 0;
+
+        if (config('edition.mode') === 'lite' && $ticketType === 'preparation') {
+            if (TakeawayPayments::totals($restaurantId, $order)['due_millimes'] > 0
+                || self::takeawayJobs($restaurantId, $orderId)->where('ticket_type', 'preparation')->exists()) {
+                return 0;
+            }
+        }
 
         $items = DB::table('takeaway_order_items as i')->join('menu_products as p', 'p.id', '=', 'i.product_id')
             ->where('i.takeaway_order_id', $orderId)->orderBy('i.id')
@@ -45,6 +55,39 @@ final class PrintQueue
 
         return self::enqueueLines($restaurantId, $order->branch_id === null ? null : (int) $order->branch_id,
             'takeaway', $orderId, $ticketType, $actorId, 'Pickup #'.$order->pickup_number, $lines, $change);
+    }
+
+    public static function isWaitingForTakeawayPayment(object $job): bool
+    {
+        if (config('edition.mode') !== 'lite' || $job->source_type !== 'takeaway'
+            || !in_array($job->ticket_type, ['preparation', 'modification'], true)) {
+            return false;
+        }
+
+        $restaurantId = (int) $job->restaurant_id;
+        $order = DB::table('takeaway_orders')->where('restaurant_id', $restaurantId)->where('id', $job->source_id)
+            ->first(['id', 'total_millimes']);
+
+        return !$order || TakeawayPayments::totals($restaurantId, $order)['due_millimes'] > 0;
+    }
+
+    public static function releaseTakeawayPaymentHold(int $restaurantId, int $orderId): int
+    {
+        // Lock existing tickets, including ones the worker may be putting on hold during this payment.
+        $held = self::takeawayJobs($restaurantId, $orderId)->whereIn('ticket_type', ['preparation', 'modification'])
+            ->orderBy('id')->lockForUpdate()->get(['id', 'status', 'last_error'])
+            ->filter(static fn (object $job): bool => $job->status === 'blocked'
+                && $job->last_error === self::TAKEAWAY_PAYMENT_REQUIRED)->pluck('id');
+
+        return DB::table('print_jobs')->whereIn('id', $held)->update([
+            'status' => 'queued', 'last_error' => null, 'next_attempt_at' => null, 'updated_at' => now(),
+        ]);
+    }
+
+    private static function takeawayJobs(int $restaurantId, int $orderId): Builder
+    {
+        return DB::table('print_jobs')->where('restaurant_id', $restaurantId)->where('source_type', 'takeaway')
+            ->where('source_id', $orderId);
     }
 
     public static function enqueueDineInModification(int $restaurantId, int $orderId, int $actorId, array $changes): int
@@ -95,8 +138,14 @@ final class PrintQueue
     public static function enqueueTakeawayModification(int $restaurantId, int $orderId, int $actorId, array $changes): int
     {
         $order = DB::table('takeaway_orders')->where('restaurant_id', $restaurantId)->where('id', $orderId)
-            ->first(['branch_id', 'pickup_number']);
+            ->first(['id', 'branch_id', 'pickup_number', 'total_millimes']);
         if (!$order || $changes === []) return 0;
+        // The first preparation ticket already includes unpaid edits. If a legacy ticket exists,
+        // keep its modification in the queue, where the same payment gate applies to both tickets.
+        if (config('edition.mode') === 'lite' && TakeawayPayments::totals($restaurantId, $order)['due_millimes'] > 0
+            && !self::takeawayJobs($restaurantId, $orderId)->where('ticket_type', 'preparation')->exists()) {
+            return 0;
+        }
         [$lines, $safeChanges] = self::modificationLines($changes);
         return self::enqueueLines($restaurantId, $order->branch_id === null ? null : (int) $order->branch_id,
             'takeaway', $orderId, 'modification', $actorId, 'Pickup #'.$order->pickup_number, $lines, ['items' => $safeChanges]);

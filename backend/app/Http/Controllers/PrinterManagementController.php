@@ -340,6 +340,8 @@ final class PrinterManagementController extends Controller
             $job = DB::table('print_jobs')->where('restaurant_id', $restaurantId)->where('id', $id)
                 ->lockForUpdate()->first();
             abort_unless($job, 404);
+            abort_if(PrintQueue::isWaitingForTakeawayPayment($job), 409,
+                'Le paiement intégral est requis avant la préparation.');
             $confirmedNotPrinted = $job->status === 'delivery_unknown'
                 && in_array($data['confirmed_not_printed'] ?? null, [true, 1, '1', 'yes', 'on'], true);
             if ($job->status === 'delivery_unknown') {
