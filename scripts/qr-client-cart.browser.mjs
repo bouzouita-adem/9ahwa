@@ -172,7 +172,6 @@ const workspaceRoutes = new Map([
   ['PATCH /api/business/operations/orders/2', { }],
   ['POST /api/business/operations/tables/1/orders', { id: 31 }],
   ['POST /api/business/operations/tables/1/payments', { }],
-  ['POST /api/business/takeaway/orders', { pickup_number: 21 }],
   ['POST /api/business/printing/jobs/1/retry', { }],
   ['PATCH /api/business/settings', { }],
 ]);
@@ -213,6 +212,13 @@ createServer(async (request, response) => {
       if (request.method === 'PATCH' && pathname === '/api/business/products/1/food-info') {
         capturedFood = { path: pathname, body: JSON.parse(await requestBody(request)) };
         return response.writeHead(204).end();
+      }
+      if (request.method === 'POST' && pathname === '/api/business/takeaway/orders') {
+        const body = JSON.parse(await requestBody(request));
+        const first = !workspaceActions.some(action => action.path === pathname);
+        workspaceActions.push({ path: pathname, body });
+        return sendJson(response, first ? { message: 'Synthetic temporary failure.' } : { pickup_number: 21 },
+          first ? 503 : 201);
       }
       if (request.method === 'POST' && pathname === '/api/business/takeaway/orders/1/payments') {
         const body = JSON.parse(await requestBody(request));
@@ -274,7 +280,7 @@ createServer(async (request, response) => {
         ],
       });
       if (pathname === '/api/business/takeaway') return sendJson(response, {
-        role: 'owner', branches: [], products: businessProducts.slice(0, 1), cash_drawers: [drawer], payment_mode: 'pay_before_preparation',
+        role: 'owner', branches: [], products: [businessProducts[0], { ...businessProducts[1], name: 'Fixture plain product', options: [], option_groups: [] }], cash_drawers: [drawer], payment_mode: 'pay_before_preparation',
         orders: [{ id: 1, pickup_number: 1, branch_id: null, payment_mode: 'pay_at_pickup', status: takeawayStatus,
           total_millimes: 18000, items: [{ ...staffItem('takeaway'), prep_status: takeawayItemStatus }],
           payments: { paid_millimes: takeawayPaid, due_millimes: 18000 - takeawayPaid } }],

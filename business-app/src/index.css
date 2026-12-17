@@ -101,3 +101,49 @@ button.lite-order-info {
 }
 .lite-takeaway-payment label { min-inline-size: 0; margin: 0; }
 .lite-takeaway-payment button { grid-column: 1 / -1; }
+
+.lite-takeaway-pos__layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: .875rem;
+  align-items: start;
+}
+.lite-takeaway-pos__products {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 8rem), 1fr));
+  gap: .5rem;
+}
+button.lite-takeaway-product {
+  display: grid;
+  align-content: space-between;
+  justify-content: stretch;
+  gap: .25rem;
+  min-block-size: 5.75rem;
+  padding: .65rem;
+  border: 1px solid #dce5df;
+  background: #f7faf8;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.lite-takeaway-product > span { display: flex; justify-content: space-between; gap: .3rem; }
+.lite-takeaway-product:not(:disabled):hover { background: #e4eee8; border-color: var(--accent); }
+.lite-takeaway-pos__cart {
+  padding: .7rem;
+  border: 1px solid #dce5df;
+  border-radius: .75rem;
+  min-inline-size: 0;
+}
+.lite-takeaway-pos__lines { list-style: none; padding: 0; margin: 0; gap: .5rem; }
+.lite-takeaway-cart-line { border-block-start: 1px solid #e1e8e3; padding-block-start: .5rem; gap: .25rem; }
+.lite-takeaway-cart-line__actions { display: flex; gap: .3rem; align-items: center; flex-wrap: wrap; }
+.lite-takeaway-cart-line__actions button { min-inline-size: 2.75rem; padding-inline: .55rem; }
+.lite-takeaway-cart-line__actions span { min-inline-size: 1.25rem; text-align: center; }
+.lite-takeaway-pos button, .lite-takeaway-option { min-block-size: 2.75rem; }
+.lite-takeaway-pos__total { border-block-start: 1px solid #e1e8e3; padding-block-start: .5rem; font-weight: 750; }
+.lite-takeaway-option-group { border: 1px solid #dce5df; border-radius: .75rem; padding: .65rem; min-inline-size: 0; }
+.lite-takeaway-option-group legend { padding-inline: .25rem; font-weight: 650; }
+button.lite-takeaway-option { justify-content: space-between; gap: .5rem; text-align: start; border: 1px solid transparent; }
+button.lite-takeaway-option[aria-pressed="true"] { border-color: var(--accent); background: #d5eae1; box-shadow: inset 0 0 0 1px var(--accent); }
+@media (max-width: 700px) {
+  .lite-takeaway-pos__layout { grid-template-columns: minmax(0, 1fr); }
+}

@@ -243,6 +243,38 @@ final class LiteEditionTest extends TestCase
         $this->assertDatabaseCount('restaurant_orders', 0);
     }
 
+    public function test_lite_takeaway_merges_matching_cart_lines_and_replays_reordered_configurations(): void
+    {
+        $extra = DB::table('menu_product_options')->insertGetId([
+            'restaurant_id' => $this->restaurant, 'product_id' => $this->product,
+            'name' => 'Synthetic extra', 'price_delta_millimes' => 500, 'available' => true,
+        ]);
+        $url = '/api/business/takeaway/orders';
+        $items = [
+            ['product_id' => $this->product, 'quantity' => 1, 'option_ids' => [$extra]],
+            ['product_id' => $this->product, 'quantity' => 1],
+            ['product_id' => $this->product, 'quantity' => 2, 'option_ids' => [$extra]],
+        ];
+        $key = (string) Str::uuid();
+        $order = $this->authenticate($this->waiter)->postJson($url, ['request_id' => $key, 'items' => $items])
+            ->assertCreated()->assertJsonPath('total_millimes', 13500);
+        $id = $order->json('id');
+        $this->assertDatabaseHas('takeaway_orders', ['id' => $id, 'payment_mode' => 'pay_before_preparation']);
+        $this->assertDatabaseCount('takeaway_order_items', 2);
+        $this->assertDatabaseHas('takeaway_order_items', ['takeaway_order_id' => $id, 'quantity' => 3, 'unit_millimes' => 3500]);
+        $this->assertDatabaseHas('takeaway_order_items', ['takeaway_order_id' => $id, 'quantity' => 1, 'unit_millimes' => 3000]);
+        $this->postJson($url, ['request_id' => $key, 'items' => array_reverse($items)])
+            ->assertOk()->assertJsonPath('id', $id)->assertJsonPath('duplicate', true);
+        $items[0]['option_ids'] = [$extra, $extra];
+        $this->postJson($url, ['request_id' => (string) Str::uuid(), 'items' => $items])
+            ->assertUnprocessable()->assertJsonValidationErrors('items.0.option_ids');
+        $items[0]['option_ids'] = [$extra];
+        $items[0]['quantity'] = 99;
+        $this->postJson($url, ['request_id' => (string) Str::uuid(), 'items' => $items])
+            ->assertUnprocessable()->assertJsonValidationErrors('items.1.quantity');
+        $this->assertDatabaseCount('takeaway_orders', 1);
+    }
+
     public function test_lite_takeaway_requires_full_payment_before_preparation_and_printing(): void
     {
         DB::table('restaurants')->where('id', $this->restaurant)->update(['takeaway_payment_mode' => 'pay_at_pickup']);

@@ -2,7 +2,17 @@
 
 Update this file at each pack boundary and whenever work is interrupted. On resume, read this file, then inspect `git status`, branch, and HEAD before changing anything. Keep failed, skipped, blocked, and unverified checks distinct from passed checks.
 
-## Active checkpoint — Lite takeaway cards and automatic preparation (2026-12-16)
+## Active checkpoint — Lite takeaway POS cart (2026-12-17)
+
+- **Goal.** Give Lite staff a permanently expanded touchscreen product grid and cart for takeaway entry.
+- **Branch and baseline.** feature/restoflow-lite-v1 at 8306e8a before this checkpoint.
+- **Scope.** Plain products add directly. Customizations use the shared floating dialog. Identical configurations merge, and different configurations have separate quantities, unit prices and subtotals. The cart confirms clear, prevents empty submission, and preserves the same request ID on retry of an unchanged failed submission.
+- **Server behavior.** Lite takeaway creation normalizes and validates configuration lines with deterministic replay. Existing product quantity and request size limits remain enforced. Server pricing and the existing payment, preparation, printing and permissions were preserved. Dine-in and the original V3 checkout were unchanged.
+- **Verified.** ESLint, TypeScript and production builds passed in Business, Client and Admin. Business locale parity and accessible labels, PHP and JavaScript syntax, Git whitespace and 82 Node tests passed. The synthetic browser run passed all 24 Business workspace cases in Arabic mobile, French tablet and English desktop, plus 9 QR cart and 9 Help cases. It covered repeated product taps, option selection, line merging, clear confirmation, cart edits, retention on failure, identical retry payload and clearing on success.
+- **Laravel.** The guarded SQLite memory suite passed 239 of 257 tests with 2,717 assertions. The 18 MariaDB cases were skipped. Browser APIs were synthetic. No real terminal or physical printer was used.
+- **Next task.** Resume the separate Lite pilot checks when release work is in scope.
+
+## Lite takeaway cards and automatic preparation checkpoint (2026-12-16)
 
 - **Goal.** Simplify Lite takeaway cards and start preparing eligible items as soon as the balance is settled.
 - **Branch and baseline.** feature/restoflow-lite-v1 at b258e1b before this checkpoint.

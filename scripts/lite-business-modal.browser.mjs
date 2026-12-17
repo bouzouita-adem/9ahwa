@@ -83,12 +83,19 @@ export async function checkBusinessModalInBrowser() {
           && root.style.overflow === '', 'Closing the workspace failed to restore the launcher and its focus.');
       }
 
-      const selectors = ['time', '.lite-order-filters', '#business-new-table-name', 'details form',
+      const selectors = ['time', '.lite-order-filters', '#business-new-table-name', '.lite-takeaway-pos',
         '#business-product-name', '#rf-close-print', '#retry-printer-1', '#business-restaurant-name'];
       for (const [index, selector] of selectors.entries()) {
         const workspace = await open(index);
         await until(() => workspace.querySelector(selector), buttons[index].textContent + ' content');
         if (index === 3) {
+          assert(!workspace.querySelector('.lite-takeaway-pos details, .lite-takeaway-pos input[type=checkbox]')
+            && workspace.querySelector('.lite-takeaway-pos button[type=submit]').disabled,
+            'The takeaway composer is collapsible, uses selection checkboxes, or submits an empty cart.');
+          const grid = workspace.querySelector('.lite-takeaway-pos__layout');
+          const children = [...grid.children].map(child => child.getBoundingClientRect());
+          assert(width === 320 ? children[1].top >= children[0].bottom : Math.abs(children[1].top - children[0].top) < 1,
+            'The takeaway cart layout did not respond to the viewport.');
           assert(!workspace.querySelector('select[name=payment_mode],option[value=pay_at_pickup]'),
             'Lite exposed the takeaway payment-mode form.');
         }
@@ -198,10 +205,49 @@ export async function checkBusinessModalInBrowser() {
         setValue(orderQty, '2');
         await close(orders, 1);
         const takeaway = await open(3);
-        const choice = await until(() => takeaway.querySelector('details input[type=checkbox]'), 'the takeaway products');
-        choice.click();
-        const pickupQty = await until(() => takeaway.querySelector('details input[type=number]'), 'the takeaway quantity');
-        setValue(pickupQty, '3');
+        const pos = await until(() => takeaway.querySelector('.lite-takeaway-pos'), 'the takeaway composer');
+        const cartForm = pos.querySelector('form');
+        const create = cartForm.querySelector('button[type=submit]');
+        const amountLabel = value => new Intl.NumberFormat('en-TN', {
+          minimumFractionDigits: 3, maximumFractionDigits: 3,
+        }).format(value) + ' DT';
+        const lines = () => [...pos.querySelectorAll('.lite-takeaway-cart-line')];
+        const plain = pos.querySelector('.lite-takeaway-product:not([aria-haspopup])');
+        const configurable = pos.querySelector('.lite-takeaway-product[aria-haspopup=dialog]');
+        const clear = [...cartForm.querySelectorAll('button')].find(button => button.textContent === 'Clear cart');
+        plain.click();
+        await until(() => lines().length === 1, 'one quick-add cart line');
+        let confirmation = await innerDialog(takeaway, clear);
+        cancel(confirmation);
+        await innerClosed(takeaway, confirmation, clear);
+        assert(lines().length === 1, 'Dismissed clear confirmation emptied the cart.');
+        confirmation = await innerDialog(takeaway, clear);
+        confirmation.querySelector('button.danger').click();
+        await until(() => !confirmation.open && create.disabled, 'confirmed clear to empty the cart');
+        plain.click();
+        plain.click();
+        await until(() => lines().length === 1 && lines()[0].textContent.includes(amountLabel(36)), 'merged quick-add quantity');
+        let options = await innerDialog(takeaway, configurable);
+        options.querySelector('.lite-modal__body > div > button').click();
+        await innerClosed(takeaway, options, configurable);
+        for (let index=0; index<2; index++) {
+          options = await innerDialog(takeaway, configurable);
+          const extra = options.querySelectorAll('button[aria-pressed]')[1];
+          extra.click();
+          await until(() => extra.getAttribute('aria-pressed') === 'true', 'an extra to be selected');
+          options.querySelector('.lite-modal__body > div > button').click();
+          await innerClosed(takeaway, options, configurable);
+        }
+        assert(lines().length === 3 && lines()[2].textContent.includes(amountLabel(41))
+          && cartForm.querySelector('output').textContent.includes(amountLabel(95)), 'Configured cart lines or subtotal are incorrect.');
+        lines()[0].querySelector('button[aria-label^="Add one"]').click();
+        await until(() => lines()[0].textContent.includes(amountLabel(54)), 'cart plus');
+        lines()[0].querySelector('button[aria-label^="Remove one"]').click();
+        await until(() => lines()[0].textContent.includes(amountLabel(36)), 'cart minus');
+        lines()[0].querySelector('button[aria-label^="Remove Fixture"]').click();
+        await until(() => lines().length === 2, 'cart remove');
+        plain.click();
+        await until(() => lines().length === 3, 'quick-add after removal');
         const takeawayInfo = takeaway.querySelector('article button[aria-haspopup=dialog]');
         const takeawayPreview = await innerDialog(takeaway, takeawayInfo);
         assert(takeawayPreview.textContent.includes('Fixture takeaway'), 'Takeaway food information was lost.');
@@ -214,9 +260,18 @@ export async function checkBusinessModalInBrowser() {
         await recorded('operations/tables/1/orders', body => body.items[0].quantity === 2 && Boolean(body.request_id));
         await close(orders, 1);
         await open(3);
-        assert(pickupQty.isConnected && pickupQty.value === '3', 'The unsent takeaway draft was lost.');
-        pickupQty.form.requestSubmit();
-        await recorded('takeaway/orders', body => body.items[0].quantity === 3 && Boolean(body.request_id));
+        assert(lines().length === 3 && cartForm.querySelector('output').textContent.includes(amountLabel(77)), 'The unsent takeaway cart was lost.');
+        cartForm.requestSubmit();
+        await until(() => takeaway.querySelector('[role=alert]') && !create.disabled, 'failed creation to leave the cart intact');
+        assert(lines().length === 3, 'Failed submission cleared the cart.');
+        cartForm.requestSubmit();
+        await until(() => lines().length === 0 && create.disabled, 'successful creation to clear the cart');
+        const attempts = (await actions()).filter(action => action.path === '/api/business/takeaway/orders');
+        const [first, retriedOrder] = attempts.map(action => action.body);
+        assert(attempts.length === 2 && first.request_id && JSON.stringify(first) === JSON.stringify(retriedOrder)
+          && first.items.some(line => line.product_id === 1 && line.quantity === 1 && !line.option_ids.length)
+          && first.items.some(line => line.product_id === 1 && line.quantity === 2 && line.option_ids.includes(11)),
+          'The configured order or retry key changed.');
         const pickupCard = [...takeaway.querySelectorAll('article')].find(card => card.textContent.includes('Fixture takeaway'));
         const findPickupButton = text => [...pickupCard.querySelectorAll('button')].find(button => button.textContent === text);
         const paymentInput = pickupCard.querySelector('form input[type=number]');

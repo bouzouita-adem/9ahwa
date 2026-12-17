@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Throwable;
 
 class TakeawayController extends Controller
@@ -188,23 +189,25 @@ class TakeawayController extends Controller
     public function create(Request $request): \Illuminate\Http\JsonResponse
     {
         [$restaurantId] = $this->currentUser($request, ['owner', 'waiter', 'cashier']);
+        $lite = config('edition.mode') === 'lite';
         $data = $request->validate([
             'request_id' => 'required|uuid',
             'branch_id' => ['nullable', 'integer', Rule::exists('restaurant_branches', 'id')
                 ->where('restaurant_id', $restaurantId)->where('active', true)],
             'items' => 'required|array|min:1|max:40',
-            'items.*.product_id' => 'required|integer|min:1|distinct',
+            'items.*.product_id' => $lite ? 'required|integer|min:1' : 'required|integer|min:1|distinct',
             'items.*.quantity' => 'required|integer|min:1|max:99',
             'items.*.option_ids' => 'sometimes|array|max:20',
-            'items.*.option_ids.*' => 'integer|min:1|distinct',
+            'items.*.option_ids.*' => $lite ? 'integer|min:1' : 'integer|min:1|distinct',
         ]);
 
-        $normalizedItems = array_map(function (array $item): array {
+        $normalizedItems = $lite ? $this->normalizeLiteCart($data['items']) : array_map(function (array $item): array {
             $options = array_values(array_unique(array_map('intval', $item['option_ids'] ?? [])));
             sort($options);
             return ['product_id' => (int) $item['product_id'], 'quantity' => (int) $item['quantity'], 'option_ids' => $options];
         }, $data['items']);
-        usort($normalizedItems, fn (array $a, array $b): int => $a['product_id'] <=> $b['product_id']);
+        usort($normalizedItems, static fn (array $a, array $b): int => ($a['product_id'] <=> $b['product_id'])
+            ?: ($a['option_ids'] <=> $b['option_ids']));
         $legacyPayloadHash = hash('sha256', json_encode($normalizedItems, JSON_THROW_ON_ERROR));
         $branchId = isset($data['branch_id']) ? (int) $data['branch_id'] : null;
         $payloadHash = hash('sha256', json_encode(['branch_id' => $branchId, 'items' => $normalizedItems], JSON_THROW_ON_ERROR));
@@ -231,7 +234,7 @@ class TakeawayController extends Controller
                 abort_unless($branch, 422, 'La succursale sélectionnée est inactive.');
             }
 
-            $productIds = array_column($normalizedItems, 'product_id');
+            $productIds = array_unique(array_column($normalizedItems, 'product_id'));
             $products = DB::table('menu_products')->where('restaurant_id', $restaurantId)
                 ->whereIn('id', $productIds)->orderBy('id')->lockForUpdate()->get();
             $products = BranchProductCustomization::apply($products, $branchId, true)->keyBy('id');
@@ -325,6 +328,37 @@ class TakeawayController extends Controller
             'total_millimes' => (int) $order->total_millimes,
             'duplicate' => $result['duplicate'],
         ], $result['duplicate'] ? 200 : 201);
+    }
+
+    private function normalizeLiteCart(array $items): array
+    {
+        $configurations = [];
+        $quantities = [];
+        foreach ($items as $index => $item) {
+            $productId = (int) $item['product_id'];
+            $optionIds = array_map('intval', $item['option_ids'] ?? []);
+            if (count(array_unique($optionIds)) !== count($optionIds)) {
+                $attribute = 'items.'.$index.'.option_ids';
+                throw ValidationException::withMessages([
+                    $attribute => __('validation.distinct', ['attribute' => $attribute]),
+                ]);
+            }
+
+            $quantities[$productId] = ($quantities[$productId] ?? 0) + (int) $item['quantity'];
+            if ($quantities[$productId] > 99) {
+                $attribute = 'items.'.$index.'.quantity';
+                throw ValidationException::withMessages([
+                    $attribute => __('validation.max.numeric', ['attribute' => $attribute, 'max' => 99]),
+                ]);
+            }
+
+            sort($optionIds, SORT_NUMERIC);
+            $key = $productId.':'.implode(':', $optionIds);
+            $configurations[$key] ??= ['product_id' => $productId, 'quantity' => 0, 'option_ids' => $optionIds];
+            $configurations[$key]['quantity'] += (int) $item['quantity'];
+        }
+
+        return array_values($configurations);
     }
 
     public function updateStatus(Request $request, int $id): \Illuminate\Http\Response

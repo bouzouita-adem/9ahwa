@@ -2,6 +2,8 @@ import {useCallback,useEffect,useRef,useState} from 'react'
 import type {FormEvent} from 'react'
 import {api,errorText,money,secureUuidV4} from './api'
 import {useBusinessLocale} from './locale-context'
+import LiteTakeawayCart from './LiteTakeawayCart'
+import type {TakeawayLine} from './LiteTakeawayCart'
 import FoodDeclarationsDetails from './FoodDeclarationsDetails'
 import type {DeclarationsSnapshot} from './FoodDeclarationsDetails'
 
@@ -93,13 +95,16 @@ export default function TakeawayView({token,role,lite=false,active=true}:Props){
    const issue=selectionIssue(product,value.optionIds,t);if(issue){setError(`${effective.name} : ${issue}`);return}
   }
   const items=Object.entries(selection).map(([productId,value])=>({product_id:Number(productId),quantity:Number(value.quantity),option_ids:value.optionIds}))
-  const payload={items,branch_id:branchId?Number(branchId):null};const fingerprint=JSON.stringify(payload)
+  if(await submitOrder(items,branchId?Number(branchId):null))setSelection({})
+ }
+ async function submitOrder(items:TakeawayLine[],branch_id:number|null){
+  const payload={items,branch_id};const fingerprint=JSON.stringify(payload)
   if(createRequest.current?.fingerprint!==fingerprint)createRequest.current={fingerprint,requestId:secureUuidV4()}
   setBusy(true);setError('');setNotice('')
   try{
    const result=await api<{pickup_number:number}>('/business/takeaway/orders','POST',{...payload,request_id:createRequest.current.requestId},token)
-   createRequest.current=null;setSelection({});await refresh();setNotice(t('takeaway_created_success',{number:result.pickup_number}))
-  }catch(e){setError(errorText(e))}finally{setBusy(false)}
+   createRequest.current=null;await refresh();setNotice(t('takeaway_created_success',{number:result.pickup_number}));return true
+  }catch(e){setError(errorText(e));return false}finally{setBusy(false)}
  }
  async function payOrder(event:FormEvent<HTMLFormElement>,order:Order){
   event.preventDefault();const method=paymentModes[order.id]??'cash';const raw=paymentAmounts[order.id]??(order.payments.due_millimes/1000).toFixed(3)
@@ -130,7 +135,10 @@ export default function TakeawayView({token,role,lite=false,active=true}:Props){
   {!lite&&isOwner&&snapshot&&<section className="panel stack"><h3>{t('takeaway_payment_mode_title')}</h3><p>{t('takeaway_existing_mode')}</p><form className="row" onSubmit={event=>{event.preventDefault();const form=new FormData(event.currentTarget);void perform('/business/takeaway/payment-mode','PATCH',{payment_mode:form.get('payment_mode')})}}>
     <select aria-label={t('takeaway_payment_mode_title')} name="payment_mode" defaultValue={snapshot.payment_mode}><option value="pay_before_preparation">{t('takeaway_pay_before')}</option><option value="pay_at_pickup">{t('takeaway_pay_at_pickup')}</option></select><button disabled={busy}>{t('takeaway_save_mode')}</button>
    </form></section>}
-  {canCreate&&snapshot&&<details className="panel" open={filter==='active'}><summary><strong>{t('takeaway_create_order')}</strong></summary>
+  {lite&&canCreate&&snapshot&&<LiteTakeawayCart products={availableProducts} busy={busy}
+   checkSelection={(product,ids)=>selectionIssue(product,ids,t)}
+   onSubmit={items=>submitOrder(items,null)} onDiscard={()=>{createRequest.current=null}}/>}
+  {!lite&&canCreate&&snapshot&&<details className="panel" open={filter==='active'}><summary><strong>{t('takeaway_create_order')}</strong></summary>
    <form className="stack" onSubmit={event=>void createOrder(event)}>
     <div className="grid">{availableProducts.map(product=>{const chosen=selection[product.id];return <article className="panel stack" key={product.id}>
      <label className="row"><span><strong>{product.name}</strong><small className="block">{product.category_name} · {t(stationMessageKeys[product.station])} · {money(product.price_millimes,locale)}</small></span><input aria-label={`${t('takeaway_create_order')} · ${product.name}`} type="checkbox" style={{width:'auto'}} checked={Boolean(chosen)} onChange={()=>toggleProduct(product.id)}/></label>
